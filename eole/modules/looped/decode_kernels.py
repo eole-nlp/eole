@@ -2,7 +2,7 @@
 
 Replaces the former external vLLM SM120 adapter: expert routing, expert
 projections and dense decode projections all run on kernels that live in
-``eole.triton.inkling_decode``. Attached by
+``eole.triton.looped_decode``. Attached by
 ``TransformerDecoder.prepare_looped_inference`` on Hopper/Blackwell.
 """
 
@@ -27,7 +27,7 @@ class EoleDecodeKernels:
             and x.dtype == torch.bfloat16
             and weight.dtype == torch.bfloat16
         ):
-            from eole.triton.inkling_decode import ll_gemm
+            from eole.triton.looped_decode import ll_gemm
 
             return ll_gemm(x, weight, out_dtype=out_dtype)
         else:
@@ -65,7 +65,7 @@ class RoutedEoleExperts(nn.Module):
         self.register_buffer("correction", moe.score_correction.float())
 
     def forward(self, moe, x):
-        from eole.triton.inkling_decode import expert_down, expert_gate_up, fused_route
+        from eole.triton.looped_decode import expert_down, expert_gate_up, fused_route
         from eole.triton.looped_decoder import sum_routes
 
         weights, indices = fused_route(x, self.router, self.correction, self.num_experts_per_tok, self.route_scale)

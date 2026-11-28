@@ -10,11 +10,11 @@ def _rms(value, width: tl.constexpr, eps: tl.constexpr):
 
 
 @triton.jit
-def _gate_features(X, MESSAGE, OUT, H: tl.constexpr, EPS: tl.constexpr, BLOCK: tl.constexpr):
+def _gate_features(X, MESSAGE, OUT, H: tl.constexpr, MSTRIDE: tl.constexpr, EPS: tl.constexpr, BLOCK: tl.constexpr):
     row = tl.program_id(0)
     i = tl.arange(0, BLOCK)
     x = tl.load(X + row * H + i, i < H, 0).to(tl.float32)
-    message = tl.load(MESSAGE + row * H + i, i < H, 0).to(tl.float32)
+    message = tl.load(MESSAGE + row * MSTRIDE + i, i < H, 0).to(tl.float32)
     tl.store(OUT + row * 2 * H + i, _rms(x, H, EPS), i < H)
     tl.store(OUT + row * 2 * H + H + i, _rms(message, H, EPS), i < H)
 
@@ -46,7 +46,16 @@ def _gate_output(
 def gate_features(x, message, dtype, eps):
     rows, width = x.shape
     output = x.new_empty((rows, 2 * width), dtype=dtype)
-    _gate_features[(rows,)](x, message, output, width, eps, triton.next_power_of_2(width), num_warps=4)
+    _gate_features[(rows,)](
+        x,
+        message,
+        output,
+        width,
+        message.stride(0) if message.ndim > 1 else width,
+        eps,
+        triton.next_power_of_2(width),
+        num_warps=4,
+    )
     return output
 
 
@@ -102,6 +111,72 @@ def _conv_step(
         if tap:
             tl.store(HISTORY + i * (K - 1) + tap - 1, current, valid)
     tl.store(OUT + i, (result + value) * SCALE, valid)
+
+
+@triton.jit
+def _conv_step_residual(
+    X,
+    HISTORY,
+    TAPS,
+    DYNAMIC,
+    OUT,
+    RESIDUAL,
+    C: tl.constexpr,
+    K: tl.constexpr,
+    CHANNELS_PER_HEAD: tl.constexpr,
+    SCALE: tl.constexpr,
+    BLOCK: tl.constexpr,
+    WITH_RESIDUAL: tl.constexpr,
+):
+    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+    valid = i < C
+    value = tl.load(X + i, valid, 0).to(tl.float32)
+    result = tl.full((BLOCK,), 0, tl.float32)
+    for tap in tl.static_range(K):
+        if tap < K - 1:
+            current = tl.load(HISTORY + i * (K - 1) + tap, valid, 0)
+        else:
+            current = value
+        weight = tl.load(TAPS + i * K + tap, valid, 0)
+        if CHANNELS_PER_HEAD:
+            weight += tl.load(DYNAMIC + i // CHANNELS_PER_HEAD * K + K - 1 - tap, valid, 0).to(tl.float32)
+            result += current * weight
+        else:
+            result = tl.fma(current, weight, result)
+        # Ascending tap order consumes each value before shifting it left.
+        if tap:
+            tl.store(HISTORY + i * (K - 1) + tap - 1, current, valid)
+    result = (result + value) * SCALE
+    # Round through BF16 first so the fused epilogue matches the eager path's
+    # BF16 conv store exactly.
+    result = result.to(tl.bfloat16).to(tl.float32)
+    if WITH_RESIDUAL:
+        result += tl.load(RESIDUAL + i, valid, 0).to(tl.float32)
+    tl.store(OUT + i, result, valid)
+
+
+def conv_step_residual(x, history, taps, dynamic, heads, scale, residual, out_dtype):
+    """Single-token convolution fused with a residual add and output cast."""
+    channels, width = taps.shape
+    output = x.new_empty(x.shape, dtype=out_dtype)
+    block = 128
+    _conv_step_residual[(triton.cdiv(channels, block),)](
+        x,
+        history,
+        taps,
+        taps if dynamic is None else dynamic,
+        output,
+        residual if residual is not None else x,
+        channels,
+        width,
+        channels // heads if heads else 0,
+        1 / scale,
+        block,
+        residual is not None,
+        num_warps=4,
+        enable_fp_fusion=False,
+    )
+    return output
 
 
 def conv_step(x, history, taps, dynamic, heads, scale):

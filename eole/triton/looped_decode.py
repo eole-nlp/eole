@@ -1,4 +1,4 @@
-"""Eole-native low-latency kernels for single-token Inkling 2 Mini decode.
+"""Eole-native low-latency kernels for single-token looped-decoder (Inkling 2 Mini) decode.
 
 These kernels replace the external vLLM SM120 ops on the decode path: fused
 expert routing, block-float expert projections with a fused softcapped SwiGLU

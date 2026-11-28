@@ -103,11 +103,11 @@ the large projections), attached by `prepare_looped_inference`. Numerical
 differences across execution paths can change greedy continuations.
 
 The Orwell prompt with BF16 vocabulary weights, `EOLE_TORCH_COMPILE=1`
-(`EOLE_COMPILE_MODE=0`) and a 2,048-token output budget measured 112-116 tok/s
+(`EOLE_COMPILE_MODE=0`) and a 2,048-token output budget measured 110-116 tok/s
 (cold and warmed) on an RTX 5090 (SM120), with PyTorch 2.15.0+cu132 and Triton
 3.9; before the fused decode kernels this measured 96.7 tok/s cold and
 96.0-96.9 tok/s warmed (105-116 tok/s across repeated runs with the kernels).
-Adding `--fused-relative-attention` measured 131-135 tok/s (106.8 without it). `--dspark` measured
+Adding `--fused-relative-attention` measured 136-138 tok/s (106.8 without it). `--dspark` measured
 51.5 tok/s on the same prompt: the draft model only reached 12.1% acceptance
 and the full-block CUDA-graph verifier dominated the step time, so speculative
 decoding is not profitable for this model on this GPU. Use the same model and

@@ -7,7 +7,7 @@ from eole.config.models import TransformerDecoderConfig
 from eole.config.run import PredictConfig
 from eole.decoders.transformer import TransformerDecoder
 from eole.modules.moe.block_float_experts import BlockFloatExperts, BlockFloatExpertWeight
-from eole.modules.inkling.looped_transformer import SoftcappedLinear
+from eole.modules.looped.looped_transformer import SoftcappedLinear
 
 
 def _expert_weight(tensors, shape):
@@ -259,7 +259,7 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
 
     @torch.inference_mode()
     def test_cuda_decode_kernels_match_reference(self):
-        from eole.triton.inkling_decode import expert_down, expert_gate_up, fused_route, ll_gemm
+        from eole.triton.looped_decode import expert_down, expert_gate_up, fused_route, ll_gemm
 
         for nvfp4 in (True, False):
             with self.subTest(nvfp4=nvfp4):

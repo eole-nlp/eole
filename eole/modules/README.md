@@ -15,7 +15,7 @@ eole/modules/
 │                  dense_quantization, quantization_loading, quantization_selection,
 │                  vocabulary_quantization, and the QUANT_BACKENDS registry (__init__.py)
 ├── speculation/   mtp, dflash2, dflash2_graph, dspark (draft heads + CUDA-graph adapters)
-├── inkling/       looped_transformer, decode_kernels (Inkling 2 Mini looped decoder + native decode kernels)
+├── looped/        looped_transformer, decode_kernels (block-residual looped decoder + native decode kernels)
 ├── gdn/           gated_delta_net.py (facade), kernels.py (fast paths + PyTorch
 │                  reference kernels + dispatch + gated RMSNorm), layer.py (the
 │                  GatedDeltaNet module), gdn_ab.py (Triton ABI glue)

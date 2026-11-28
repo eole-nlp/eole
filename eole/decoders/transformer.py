@@ -51,7 +51,7 @@ class TransformerDecoderLayer(nn.Module):
 
         self.block_residual = None
         if getattr(decoder_config, "layer_loop", None) is not None:
-            from eole.modules.inkling.looped_transformer import BlockResidualLayer
+            from eole.modules.looped.looped_transformer import BlockResidualLayer
 
             self.block_residual = BlockResidualLayer(decoder_config, idx, running_config)
             self.self_attn = self.context_attn = None
@@ -526,7 +526,7 @@ class TransformerDecoder(DecoderBase):
         self.uses_layer_loop = getattr(decoder_config, "layer_loop", None) is not None
         self._visit_caches = None
         if self.uses_layer_loop:
-            from eole.modules.inkling.looped_transformer import LoopedLayerSchedule
+            from eole.modules.looped.looped_transformer import LoopedLayerSchedule
 
             self.layer_schedule = LoopedLayerSchedule(decoder_config)
             self._prefill_cache = None
@@ -583,7 +583,7 @@ class TransformerDecoder(DecoderBase):
                 layer.block_residual.prepare(self._loop_graph_supported)
                 layer.block_residual.attention.fused_attention_decode = fused_attention
                 if native_kernels:
-                    from eole.modules.inkling.decode_kernels import EoleDecodeKernels, RoutedEoleExperts
+                    from eole.modules.looped.decode_kernels import EoleDecodeKernels, RoutedEoleExperts
 
                     kernels = EoleDecodeKernels()
                     block = layer.block_residual
@@ -1207,7 +1207,7 @@ class TransformerDecoder(DecoderBase):
         return self._forward_eager(emb, tgt_pad_mask=tgt_pad_mask)
 
     def _fix_loop_caches(self, verify_width=0):
-        from eole.modules.inkling.looped_transformer import FixedVisitCache
+        from eole.modules.looped.looped_transformer import FixedVisitCache
 
         length = int(self.cache_seqlens[0])
         capacity = self._loop_cache_capacity
@@ -1435,7 +1435,7 @@ class TransformerDecoder(DecoderBase):
         if getattr(self, "layer_schedule", None) is not None:
             if self.training:
                 raise ValueError("Looped layers support inference only")
-            from eole.modules.inkling.looped_transformer import BlockResidualState, _rms
+            from eole.modules.looped.looped_transformer import BlockResidualState, _rms
 
             if return_attn:
                 raise ValueError("Looped decoder does not expose attention weights")
@@ -1726,7 +1726,7 @@ class TransformerDecoder(DecoderBase):
                     layer.context_attn._prefill_cache(enc_out)
 
     def begin_loop_verification(self):
-        from eole.modules.inkling.looped_transformer import LayerVisitCache
+        from eole.modules.looped.looped_transformer import LayerVisitCache
 
         if not self._fixed_visits and (
             self.loop_verifier_graph_supported and getattr(self, "_verify_graph_request_allowed", False)

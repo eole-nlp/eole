@@ -475,7 +475,7 @@ class BaseModel(nn.Module):
         # patched to make it work with decoder config, but might be improved
         loop = getattr(model_config.decoder, "layer_loop", None)
         if loop is not None:
-            from eole.modules.inkling.looped_transformer import SoftcappedLinear
+            from eole.modules.looped.looped_transformer import SoftcappedLinear
 
             self.generator = skip_init(
                 SoftcappedLinear,

@@ -415,11 +415,38 @@ class BlockResidualLayer(nn.Module):
             inputs = [_rms(x, self.eps, norm).to(dtype) for x, norm in zip(qkv, norms)]
 
         attended = self.attention(*inputs, positions, cache, fast_decode=fast_decode)
-        output = self.attn_conv(attended, cache, "attn", fast_decode=fast_decode).float()
-        if self.boundary:
-            blocks.append(residual)
+        if fast_decode and not cache.verifying:
+            from eole.triton.looped_decoder import conv_step_residual
+
+            if self.boundary:
+                output = conv_step_residual(
+                    attended,
+                    cache.conv["attn"],
+                    self.attn_conv.taps,
+                    None,
+                    None,
+                    self.attn_conv.scale,
+                    None,
+                    torch.float32,
+                )
+                blocks.append(residual)
+            else:
+                output = conv_step_residual(
+                    attended,
+                    cache.conv["attn"],
+                    self.attn_conv.taps,
+                    None,
+                    None,
+                    self.attn_conv.scale,
+                    residual,
+                    torch.float32,
+                )
         else:
-            output = residual.float() + output
+            output = self.attn_conv(attended, cache, "attn", fast_decode=fast_decode).float()
+            if self.boundary:
+                blocks.append(residual)
+            else:
+                output = residual.float() + output
 
         inputs = _mix(blocks, output, self.moe_query.unsqueeze(0), fast_decode=fast_decode).squeeze(-2)
         if fast_decode and messages is not None:
@@ -435,6 +462,12 @@ class BlockResidualLayer(nn.Module):
                 inputs = self.controllers(inputs, messages[..., 3, :], 3)
             normalized = _rms(inputs, self.eps, self.moe_norm).to(dtype)
         hidden = self.moe(normalized, fast_decode=fast_decode)
+        if fast_decode and not cache.verifying:
+            from eole.triton.looped_decoder import conv_step_residual
+
+            return conv_step_residual(
+                hidden, cache.conv["moe"], self.moe_conv.taps, None, None, self.moe_conv.scale, output, dtype
+            )
         return (output + self.moe_conv(hidden, cache, "moe", fast_decode=fast_decode)).to(dtype)
 
 
