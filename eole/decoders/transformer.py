@@ -570,6 +570,7 @@ class TransformerDecoder(DecoderBase):
             and torch.version.cuda is not None
             and torch.cuda.get_device_capability(first.device) >= (8, 9)
         )
+        native_kernels = self._loop_graph_supported and torch.cuda.get_device_capability(first.device) >= (9, 0)
         with torch.no_grad():
             self.layer_schedule.prepare()
             self.layer_norm.float()
@@ -581,6 +582,17 @@ class TransformerDecoder(DecoderBase):
             for layer in self.transformer_layers:
                 layer.block_residual.prepare(self._loop_graph_supported)
                 layer.block_residual.attention.fused_attention_decode = fused_attention
+                if native_kernels:
+                    from eole.modules.inkling.decode_kernels import EoleDecodeKernels, RoutedEoleExperts
+
+                    kernels = EoleDecodeKernels()
+                    block = layer.block_residual
+                    block.attention.kernels = kernels
+                    block.moe.decode_experts = RoutedEoleExperts(block.moe)
+                    if block.controllers is not None:
+                        block.controllers.kernels = kernels
+                        block.controllers.down = block.controllers.down.to(torch.bfloat16)
+                        block.controllers.up = block.controllers.up.to(torch.bfloat16)
         if not self.prefill_chunk_size and self.grouped_expert_prefill:
             self.prefill_chunk_size = 512
 

@@ -258,6 +258,72 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
                     torch.testing.assert_close(actual, expected, atol=0.03125, rtol=0.008)
 
     @torch.inference_mode()
+    def test_cuda_decode_kernels_match_reference(self):
+        from eole.triton.inkling_decode import expert_down, expert_gate_up, fused_route, ll_gemm
+
+        for nvfp4 in (True, False):
+            with self.subTest(nvfp4=nvfp4):
+                if nvfp4:
+                    gate_tensors = {
+                        "w": torch.randint(0, 256, (3, 128, 48), dtype=torch.uint8, device="cuda"),
+                        "w_scale": torch.rand(3, 128, 6, device="cuda").to(torch.float8_e4m3fn),
+                        "w_amax": torch.tensor([1.0, 2.0, 3.0], device="cuda"),
+                        "w_outer_scale_denominator": torch.tensor([2.0], device="cuda"),
+                    }
+                    down_tensors = {
+                        "w": torch.randint(0, 256, (3, 96, 32), dtype=torch.uint8, device="cuda"),
+                        "w_scale": torch.rand(3, 96, 4, device="cuda").to(torch.float8_e4m3fn),
+                        "w_amax": torch.tensor([1.0, 2.0, 3.0], device="cuda"),
+                        "w_outer_scale_denominator": torch.tensor([2.0], device="cuda"),
+                    }
+                else:
+                    gate_tensors = {
+                        "w": torch.randn(3, 128, 96, device="cuda").to(torch.float8_e4m3fn),
+                        "w_scale": torch.randint(125, 129, (3, 128, 3), dtype=torch.uint8, device="cuda"),
+                    }
+                    down_tensors = {
+                        "w": torch.randn(3, 96, 64, device="cuda").to(torch.float8_e4m3fn),
+                        "w_scale": torch.randint(125, 129, (3, 96, 2), dtype=torch.uint8, device="cuda"),
+                    }
+                gate_up = _expert_weight(gate_tensors, (3, 128, 96))
+                down = _expert_weight(down_tensors, (3, 96, 64))
+                x = torch.randn(1, 96, device="cuda", dtype=torch.bfloat16)
+                selected = torch.tensor([2, 0], device="cuda", dtype=torch.int32)
+                gate_cap, up_cap = 4.0, 25.0
+
+                activated = expert_gate_up(x, selected, gate_up, gate_cap, up_cap)
+                expected_gate_up = gate_up(selected, x.dtype).float() @ x[0].float()
+                gate, up = expected_gate_up.unflatten(-1, (-1, 2)).unbind(-1)
+                expected_act = gate_cap * (gate / gate_cap).tanh() * gate.sigmoid() * up_cap * (up / up_cap).tanh()
+                torch.testing.assert_close(activated.float(), expected_act, atol=0.03125, rtol=0.008)
+
+                routes = expert_down(activated, selected, down)
+                expected_routes = torch.stack(
+                    [down(selected[r], x.dtype).float() @ activated[r].float() for r in range(2)]
+                )
+                torch.testing.assert_close(routes.float(), expected_routes, atol=0.03125, rtol=0.008)
+
+                gate_weight = torch.randn(3, 96, device="cuda", dtype=torch.float32)
+                correction = torch.randn(3, device="cuda", dtype=torch.float32) * 0.1
+                weights, indices = fused_route(x, gate_weight, correction, 2, 8.0)
+                scores = torch.nn.functional.linear(x.float(), gate_weight).sigmoid()
+                expected_indices = (scores + correction).topk(2, sorted=False).indices[0]
+                self.assertEqual(set(indices.tolist()), set(expected_indices.tolist()))
+                expected_weights = scores[0].gather(0, expected_indices)
+                expected_weights = expected_weights * (8.0 / (expected_weights.sum() + 1e-20))
+                torch.testing.assert_close(
+                    weights[torch.argsort(indices)],
+                    expected_weights[torch.argsort(expected_indices)],
+                    atol=1e-5,
+                    rtol=1e-4,
+                )
+
+                proj = torch.randn(64, 96, device="cuda", dtype=torch.bfloat16)
+                actual = ll_gemm(x, proj)
+                expected = torch.nn.functional.linear(x, proj)
+                torch.testing.assert_close(actual, expected, atol=0.03125, rtol=0.008)
+
+    @torch.inference_mode()
     def test_grouped_experts_match_reference(self):
         from eole.ops import _CPP_OPS_AVAILABLE
 
