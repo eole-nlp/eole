@@ -236,9 +236,6 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         ge=1,
         description="Maximum tokens to draft per self-speculative verification pass.",
     )
-    inkling_kernel_backend: Literal["eole", "vllm"] = Field(
-        default="eole", description="Optional vLLM Blackwell kernels for single-token Inkling decode."
-    )
     relative_attention_backend: Literal["default", "fused"] = Field(
         default="default",
         description="Use fused single-token relative attention for looped decoding on Blackwell.",

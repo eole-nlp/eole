@@ -95,15 +95,16 @@ caches above 8,192 positions and multi-token verification use the existing
 attention path.
 
 
-For the optional native Blackwell kernels, install a vLLM build that supports
-`vllm.models.inkling2` in a compatible environment, then pass
-`--kernel-backend vllm --fused-relative-attention`. This adapter uses vLLM's
-NVFP4/MXFP8 expert activation quantization and dense projection kernels inside
-Eole's existing decoder. The default backend is `eole`. Numerical differences
-can change greedy continuations. The vLLM adapter serves single-token decode,
-with the existing Eole kernels handling prefill and speculative blocks.
+Decode uses the eole-native backend only; there is no external kernel
+dependency. Numerical differences across execution paths can change greedy
+continuations.
 
-The Orwell prompt with BF16 vocabulary weights measured 149.4 tok/s on the first
-request and 152.0 tok/s on the warmed request on an RTX 5090, with PyTorch 2.15,
-Triton 3.9 and vLLM `0.34.1rc1.dev285+g6beda2a3a`. Use the same model and
+The Orwell prompt with BF16 vocabulary weights, `EOLE_TORCH_COMPILE=1`
+(`EOLE_COMPILE_MODE=0`) and a 2,048-token output budget measured 96.7 tok/s on
+the first (cold) request and 96.0-96.9 tok/s on warmed requests on an RTX 5090
+(SM120), with PyTorch 2.15.0+cu132 and Triton 3.9. Adding
+`--fused-relative-attention` measured 106.8 tok/s (+10%). `--dspark` measured
+51.5 tok/s on the same prompt: the draft model only reached 12.1% acceptance
+and the full-block CUDA-graph verifier dominated the step time, so speculative
+decoding is not profitable for this model on this GPU. Use the same model and
 2,048-token output budget to reproduce the comparison.
