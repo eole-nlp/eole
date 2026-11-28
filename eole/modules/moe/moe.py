@@ -24,7 +24,7 @@ class MoE(nn.Module):
         super().__init__()
         self.block_float = expert_format is not None
         if self.block_float:
-            from eole.modules.block_float_experts import BlockFloatExperts
+            from eole.modules.moe.block_float_experts import BlockFloatExperts
 
             self.gate = nn.Linear(model_config.hidden_size, model_config.num_experts, bias=False)
             self.gate.preserve_checkpoint_dtype = True

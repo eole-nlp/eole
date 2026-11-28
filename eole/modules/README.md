@@ -10,11 +10,12 @@ eole/modules/
 ├── mlp/           transformer_mlp, embeddings, estimator, representation, contextgate, lora
 ├── moe/           moe (layer), expert_execution (ExpertExecutor interface + registry),
 │                  moe_quant_utils, fused_moe_marlin, cached_experts, expert_cache,
-│                  host_experts, hybrid_experts, hybrid_graph, expert_placement
+│                  host_experts, hybrid_experts, hybrid_graph, expert_placement, block_float_experts
 ├── quant/         autoround/awq/bnb/gguf/compressed_float_linear, marlin_*, int8_gemv,
 │                  dense_quantization, quantization_loading, quantization_selection,
 │                  vocabulary_quantization, and the QUANT_BACKENDS registry (__init__.py)
-├── speculation/   mtp, dflash2, dflash2_graph (draft heads + CUDA-graph adapters)
+├── speculation/   mtp, dflash2, dflash2_graph, dspark (draft heads + CUDA-graph adapters)
+├── inkling/       looped_transformer, inkling_kernels (Inkling 2 Mini looped decoder + Blackwell adapter)
 ├── gdn/           gated_delta_net.py (facade), kernels.py (fast paths + PyTorch
 │                  reference kernels + dispatch + gated RMSNorm), layer.py (the
 │                  GatedDeltaNet module), gdn_ab.py (Triton ABI glue)

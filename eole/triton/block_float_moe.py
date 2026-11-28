@@ -127,7 +127,7 @@ def _grouped_gemm(
 
 def grouped_experts(experts, inputs, weights, indices, *, small_batch=False):
     """Run the two expert projections over GPU-grouped token routes."""
-    from eole.modules.moe_quant_utils import _moe_align_block_size
+    from eole.modules.moe.moe_quant_utils import _moe_align_block_size
 
     num_experts = experts.gate_up.weight.size(0)
     num_tokens, top_k = indices.shape

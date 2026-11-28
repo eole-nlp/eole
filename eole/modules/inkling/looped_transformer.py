@@ -8,7 +8,7 @@ from torch import nn
 from torch.nn import functional as F
 from torch.nn.utils import skip_init
 
-from eole.modules.moe import MoE
+from eole.modules.moe.moe import MoE
 
 
 @dataclass

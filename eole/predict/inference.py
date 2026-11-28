@@ -280,7 +280,7 @@ class Inference(object):
             }
         self.dspark = None
         if getattr(config, "dspark", False):
-            from eole.modules.dspark import DSparkDrafter
+            from eole.modules.speculation.dspark import DSparkDrafter
 
             loop = getattr(model_config.decoder, "layer_loop", None)
             if loop is None or loop.dspark is None or self.dflash2 is not None:

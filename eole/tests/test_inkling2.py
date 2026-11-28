@@ -6,8 +6,8 @@ import torch
 from eole.config.models import TransformerDecoderConfig
 from eole.config.run import PredictConfig
 from eole.decoders.transformer import TransformerDecoder
-from eole.modules.block_float_experts import BlockFloatExperts, BlockFloatExpertWeight
-from eole.modules.looped_transformer import SoftcappedLinear
+from eole.modules.moe.block_float_experts import BlockFloatExperts, BlockFloatExpertWeight
+from eole.modules.inkling.looped_transformer import SoftcappedLinear
 
 
 def _expert_weight(tensors, shape):
