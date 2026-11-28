@@ -182,7 +182,17 @@ class RelativeBiasAttention(nn.Module):
 
     def forward(self, queries, keys, values, positions, cache, *, fast_decode=False):
         q, relative, gate, sink, k, v = self._project_inputs(queries, keys, values, fast_decode)
-        q = _clip(q.unflatten(-1, (self.heads, self.head_dim)), self.qk_clip, self.query_scale, fast_decode=fast_decode)
+        q = q.unflatten(-1, (self.heads, self.head_dim))
+        relative = relative.unflatten(-1, (self.heads, -1))
+        if fast_decode and queries.size(1) == 1:
+            from eole.triton.looped_decoder import clip_heads_pair
+
+            q, relative = clip_heads_pair(
+                q, self.qk_clip, self.query_scale, relative, self.relative_clip, self.relative_scale
+            )
+        else:
+            q = _clip(q, self.qk_clip, self.query_scale, fast_decode=fast_decode)
+            relative = _clip(relative, self.relative_clip, self.relative_scale, fast_decode=fast_decode)
         k = self.k_conv(k, cache, "k", keys, fast_decode=fast_decode).unflatten(-1, (self.kv_heads, self.head_dim))
         v = self.v_conv(v, cache, "v", values, fast_decode=fast_decode).unflatten(-1, (self.kv_heads, self.head_dim))
         fused_decode = (
@@ -191,9 +201,6 @@ class RelativeBiasAttention(nn.Module):
             and positions.numel() == 1
             and not cache.verifying
             and cache.slots.numel() <= 8192
-        )
-        relative = _clip(
-            relative.unflatten(-1, (self.heads, -1)), self.relative_clip, self.relative_scale, fast_decode=fast_decode
         )
         if self.window is None:
             log_scale = 1 + self.log_alpha * ((positions + 1).float() / self.log_floor).clamp(min=1).log()

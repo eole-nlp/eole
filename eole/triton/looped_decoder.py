@@ -297,6 +297,59 @@ def _clip_head(X, SCALE, OUT, H: tl.constexpr, LIMIT: tl.constexpr, LEARNED_HEAD
     tl.store(OUT + head * H + i, x * factor, i < H)
 
 
+@triton.jit
+def _clip_pair(
+    X1,
+    S1,
+    X2,
+    S2,
+    OUT1,
+    OUT2,
+    H1: tl.constexpr,
+    H2: tl.constexpr,
+    L1: tl.constexpr,
+    L2: tl.constexpr,
+    HEADS: tl.constexpr,
+    BLOCK: tl.constexpr,
+):
+    head = tl.program_id(0) % HEADS
+    i = tl.arange(0, BLOCK)
+    if tl.program_id(0) < HEADS:
+        x = tl.load(X1 + head * H1 + i, i < H1, 0).to(tl.float32)
+        x *= tl.load(S1 + head * H1 + i, i < H1, 0)
+        l2 = tl.sqrt(tl.sum(x * x, axis=0))
+        tl.store(OUT1 + head * H1 + i, x * tl.minimum(1, L1 / (l2 + 1e-6)), i < H1)
+    else:
+        x = tl.load(X2 + head * H2 + i, i < H2, 0).to(tl.float32)
+        x *= tl.load(S2 + head * H2 + i, i < H2, 0)
+        l2 = tl.sqrt(tl.sum(x * x, axis=0))
+        tl.store(OUT2 + head * H2 + i, x * tl.minimum(1, L2 / (l2 + 1e-6)), i < H2)
+
+
+def clip_heads_pair(x1, limit1, weight1, x2, limit2, weight2):
+    """Clip two head groups (query and relative) in one launch."""
+    heads = x1.size(-2)
+    out1 = x1.new_empty(x1.shape)
+    out2 = x2.new_empty(x2.shape)
+    h1, h2 = x1.size(-1), x2.size(-1)
+    _clip_pair[(2 * heads,)](
+        x1.reshape(-1, h1).contiguous() if x1.size(1) > 1 else x1.reshape(-1),
+        weight1,
+        x2.reshape(-1, h2).contiguous() if x2.size(1) > 1 else x2.reshape(-1),
+        weight2,
+        out1.reshape(-1),
+        out2.reshape(-1),
+        h1,
+        h2,
+        limit1,
+        limit2,
+        heads,
+        triton.next_power_of_2(max(h1, h2)),
+        num_warps=1,
+    )
+    return out1, out2
+
+
 def clip_heads(x, limit, weight):
     width = x.size(-1)
     output = x.new_empty(x.shape)
