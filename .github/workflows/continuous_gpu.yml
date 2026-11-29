@@ -26,6 +26,9 @@ on:
       - eole/tests/test_continuous*gpu.py
       - eole/tests/test_dflash2.py
       - eole/tests/test_inkling2.py
+      - eole/triton/looped_decode.py
+      - eole/triton/looped_decoder.py
+      - eole/triton/relative_attention.py
       - eole/triton/block_float_moe.py
       - eole/triton/dflash2.py
       - eole/triton/fp8_kv.py

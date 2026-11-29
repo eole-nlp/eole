@@ -22,7 +22,7 @@ def _expert_weight(tensors, shape):
     return layer
 
 
-def _tiny_decoder(device="cpu", dtype=torch.float32, *, packed=False):
+def _tiny_decoder(device="cpu", dtype=torch.float32, *, packed=False, attention_backend="default"):
     cfg = TransformerDecoderConfig(
         hidden_size=32,
         layers=4,
@@ -58,8 +58,13 @@ def _tiny_decoder(device="cpu", dtype=torch.float32, *, packed=False):
         ),
     )
     running = PredictConfig(
-        model_path=["dummy"], src="dummy", beam_size=1, batch_size=1, context_length=12, prefill_chunk_size=2,
-        relative_attention_backend="default",
+        model_path=["dummy"],
+        src="dummy",
+        beam_size=1,
+        batch_size=1,
+        context_length=12,
+        prefill_chunk_size=2,
+        relative_attention_backend=attention_backend,
     )
     decoder = TransformerDecoder(cfg, running).to(device).eval()
     generator = SoftcappedLinear(32, 24, 21, 30, device=device).to(dtype)
@@ -189,6 +194,65 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
                         )
                         assert divergence.item() < 5e-4
                     assert decoder._decode_graph.graph is not None
+
+    @unittest.skipUnless(
+        torch.cuda.is_available() and torch.cuda.get_device_capability()[0] == 12,
+        "fused relative decode requires Blackwell",
+    )
+    @torch.inference_mode()
+    def test_default_fused_graph_matches_reference_across_ring_wrap(self):
+        # Exercise the configured default, including fused convolution/cache writes,
+        # rather than only testing the standalone attention kernel.
+        self.assertEqual(PredictConfig(model_path=["dummy"], src="dummy").relative_attention_backend, "fused")
+        reference, head, hidden = _tiny_decoder("cuda", torch.bfloat16, packed=True)
+        fused, _, _ = _tiny_decoder("cuda", torch.bfloat16, packed=True, attention_backend="fused")
+        self.assertTrue(
+            all(layer.block_residual.attention.fused_attention_decode for layer in fused.transformer_layers)
+        )
+        prefix = hidden[:, :5].contiguous()
+        outputs = []
+        for decoder in (reference, fused):
+            decoder._init_cache(prefix, torch.zeros((1, 1, 5), device="cuda", dtype=torch.bool))
+            decoder._loop_cache_capacity = hidden.size(1)
+            decoder._decode_graph_request_allowed = True
+            _decode(decoder, prefix)
+            outputs.append(
+                torch.cat(
+                    [
+                        head(_decode(decoder, token, step=i))[..., :21]
+                        for i, token in enumerate(hidden[:, 5:].split(1, dim=1), 5)
+                    ],
+                    dim=1,
+                )
+            )
+            self.assertIsNotNone(decoder._decode_graph.graph)
+        # Split attention retains FP32 probabilities until its value reduction;
+        # compare distributions rather than promising bit-identical BF16 logits.
+        divergence = torch.nn.functional.kl_div(
+            outputs[1].log_softmax(-1),
+            outputs[0].log_softmax(-1),
+            reduction="batchmean",
+            log_target=True,
+        ) / outputs[0].size(1)
+        self.assertLess(divergence.item(), 5e-4)
+
+    @torch.inference_mode()
+    def test_decode_dense_dispatch_matches_reference(self):
+        from eole.modules.looped.decode_kernels import EoleDecodeKernels
+
+        rng = torch.Generator(device="cuda").manual_seed(37)
+        kernels = EoleDecodeKernels()
+        # The <=4-row dot-product and 8/16-row tiled paths must both be covered.
+        # Width >=512 is required to reach the production dispatch.
+        for width in (512, 2048):
+            weight = torch.randn((128, width), device="cuda", dtype=torch.bfloat16, generator=rng)
+            for rows in (1, 2, 3, 4, 8, 16):
+                for dtype in (torch.bfloat16, torch.float32):
+                    with self.subTest(width=width, rows=rows, output_dtype=dtype):
+                        x = torch.randn((1, rows, width), device="cuda", dtype=torch.bfloat16, generator=rng)
+                        actual = kernels.linear(x, weight, out_dtype=dtype)
+                        expected = torch.nn.functional.linear(x.float(), weight.float()).to(dtype)
+                        torch.testing.assert_close(actual, expected, atol=0.03125, rtol=0.008)
 
     @torch.inference_mode()
     def test_verifier_graph_replays_across_partial_commits(self):

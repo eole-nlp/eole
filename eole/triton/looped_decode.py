@@ -136,8 +136,6 @@ def _expert_loop(
     return tl.sum(acc * (tl.arange(0, 16) == 0)[:, None].to(tl.float32), axis=0), n
 
 
-
-
 @triton.jit
 def _gate_up_decode(
     X,
@@ -264,10 +262,6 @@ def expert_down(activated, indices, projection, block_n=64, block_k=128):
     return output
 
 
-
-
-
-
 @triton.jit
 def _ll_gemm(
     A,
@@ -369,4 +363,3 @@ def ll_gemm(x, weight, out_dtype=None, block_n=64, block_k=128):
         num_stages=3,
     )
     return output.view(*x.shape[:-1], output_size)
-

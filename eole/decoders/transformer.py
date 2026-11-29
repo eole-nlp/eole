@@ -17,6 +17,7 @@ from eole.modules.attention.prefill_cache import PrefillCache
 from eole.constants import LayerNorm, PositionEncodingType
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.ops import _FLASH_ATTN_AVAILABLE
+from eole.utils.decoder_graph import decoder_compile_guards
 
 
 def _prefill_chunk_length(decoder):
@@ -171,7 +172,7 @@ class TransformerDecoderLayer(nn.Module):
                 fullgraph=True,
                 dynamic=False,
                 options={
-                    "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                    "guard_filter_fn": decoder_compile_guards,
                     "triton.cudagraphs": EOLE_COMPILE_MODE == "2",
                 },
             )
@@ -305,7 +306,7 @@ class TransformerDecoderLayer(nn.Module):
                         fullgraph=True,
                         dynamic=False,
                         options={
-                            "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                            "guard_filter_fn": decoder_compile_guards,
                             "triton.cudagraphs": False,
                         },
                     )
@@ -541,7 +542,7 @@ class TransformerDecoder(DecoderBase):
                 fullgraph=True,
                 dynamic=False,
                 options={
-                    "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                    "guard_filter_fn": decoder_compile_guards,
                     "triton.cudagraphs": EOLE_COMPILE_MODE == "0",
                 },
             )
@@ -1178,7 +1179,7 @@ class TransformerDecoder(DecoderBase):
                     fullgraph=True,
                     dynamic=False,
                     options={
-                        "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                        "guard_filter_fn": decoder_compile_guards,
                         "triton.cudagraphs": False,
                     },
                 )
@@ -1238,7 +1239,7 @@ class TransformerDecoder(DecoderBase):
                     fullgraph=True,
                     dynamic=False,
                     options={
-                        "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                        "guard_filter_fn": decoder_compile_guards,
                         "triton.cudagraphs": False,
                     },
                 )

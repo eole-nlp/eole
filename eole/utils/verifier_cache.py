@@ -19,6 +19,8 @@ from time import perf_counter
 
 import torch
 
+from eole.utils.decoder_graph import decoder_compile_guards
+
 from eole.utils.logging import logger
 
 
@@ -37,7 +39,7 @@ def compile_verifier(model):
         fullgraph=True,
         dynamic=False,
         options={
-            "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+            "guard_filter_fn": decoder_compile_guards,
             "triton.cudagraphs": False,
         },
     )
@@ -197,7 +199,7 @@ class CachedVerifier:
                     fullgraph=True,
                     dynamic=False,
                     options={
-                        "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                        "guard_filter_fn": decoder_compile_guards,
                         "triton.cudagraphs": False,
                     },
                 )

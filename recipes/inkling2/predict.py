@@ -25,16 +25,27 @@ def main():
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--image", action="append", default=[], help="Image path. Repeat to attach multiple images.")
     parser.add_argument("--dspark", action="store_true", help="Use the bundled DSpark drafter.")
-    parser.add_argument(
+    attention = parser.add_mutually_exclusive_group()
+    attention.add_argument(
         "--fused-relative-attention",
-        action="store_true",
-        default=True,
-        help="Enable the fused Blackwell relative-attention decoder (default).",
+        dest="relative_attention_backend",
+        action="store_const",
+        const="fused",
+        help="Use fused Blackwell single-token relative attention (default).",
     )
-    parser.add_argument(
+    attention.add_argument(
         "--legacy-relative-attention",
-        action="store_true",
-        help="Opt out of the fused relative-attention decoder and use the legacy eager path.",
+        dest="relative_attention_backend",
+        action="store_const",
+        const="default",
+        help="Use the reference relative-attention path.",
+    )
+    parser.set_defaults(relative_attention_backend="fused")
+    parser.add_argument(
+        "--repeat",
+        type=int,
+        default=1,
+        help="Repeat the request on one engine to measure first-use and warmed performance.",
     )
     parser.add_argument("--draft-tokens", type=int, help="Maximum DSpark proposals per verification.")
     parser.add_argument("--max-new-tokens", type=int, default=128)
@@ -44,6 +55,8 @@ def main():
     args = parser.parse_args()
     if args.draft_tokens is not None and (not args.dspark or args.draft_tokens < 1):
         parser.error("--draft-tokens requires --dspark and a positive count")
+    if args.repeat < 1:
+        parser.error("--repeat must be positive")
     if args.max_new_tokens < 1:
         parser.error("--max-new-tokens must be positive")
 
@@ -60,7 +73,7 @@ def main():
         compute_dtype="bf16",
         report_time=True,
         dspark=args.dspark,
-        relative_attention_backend="default" if args.legacy_relative_attention else "fused",
+        relative_attention_backend=args.relative_attention_backend,
         data_type="image" if args.image else "text",
         **({"self_speculative_num_tokens": args.draft_tokens} if args.draft_tokens is not None else {}),
     )
@@ -77,8 +90,11 @@ def main():
             # The corpus expands only these placeholders and preserves literal user braces.
             prompt = prompt.replace("{", "{{").replace("}", "}}")
             prompt = {"text": prompt.replace(marker, markers, 1), "images": images}
-        _, _, predictions = engine.infer_list([prompt])
-        print(predictions[0][0])
+        for request in range(args.repeat):
+            if args.repeat > 1:
+                print(f"Request {request + 1}/{args.repeat}", flush=True)
+            _, _, predictions = engine.infer_list([prompt])
+            print(predictions[0][0])
     finally:
         engine.terminate()
 

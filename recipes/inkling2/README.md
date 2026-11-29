@@ -88,27 +88,60 @@ can add first-use latency. Different reduction orders across execution
 paths can change greedy output.
 
 
-On Blackwell, add `--fused-relative-attention` to try the fused KV update
-and split relative attention during single-token graph decode. The backend
-uses FP32 accumulation across splits and can change greedy output. Fixed
-caches above 8,192 positions and multi-token verification use the existing
-attention path.
+On Blackwell, single-token graph decode uses fused KV updates and split
+relative attention by default. Set `--legacy-relative-attention` (or
+`relative_attention_backend="default"`) to use the reference attention path.
+Fixed caches above 8,192 positions and multi-token verification use the
+reference attention path automatically. The fused backend retains FP32
+probabilities through its value reduction, which can change greedy output.
 
+Decode has no vLLM dependency. On Hopper/Blackwell, the native kernels in
+`eole/triton/looped_decode.py` provide routing, block-float expert projections
+with softcapped SwiGLU, and small-batch BF16 dense projections. The supporting
+normalization, convolution and gate kernels live in `looped_decoder.py`;
+the split relative-attention kernel lives in `relative_attention.py`.
 
-Decode uses the eole-native backend only; there is no external kernel
-dependency. On Hopper/Blackwell GPUs, single-token decode runs on the fused
-kernels in `eole/triton/inkling_decode.py` (fused routing, block-float expert
-projections with a fused softcapped SwiGLU epilogue, and a dense BF16 GEMM for
-the large projections), attached by `prepare_looped_inference`. Numerical
-differences across execution paths can change greedy continuations.
+## RTX 5090 benchmark
 
-The Orwell prompt with BF16 vocabulary weights, `EOLE_TORCH_COMPILE=1`
-(`EOLE_COMPILE_MODE=0`) and a 2,048-token output budget measured 110-116 tok/s
-(cold and warmed) on an RTX 5090 (SM120), with PyTorch 2.15.0+cu132 and Triton
-3.9; before the fused decode kernels this measured 96.7 tok/s cold and
-96.0-96.9 tok/s warmed (105-116 tok/s across repeated runs with the kernels).
-Adding `--fused-relative-attention` measured 136-138 tok/s (106.8 without it). `--dspark` measured
-51.5 tok/s on the same prompt: the draft model only reached 12.1% acceptance
-and the full-block CUDA-graph verifier dominated the step time, so speculative
-decoding is not profitable for this model on this GPU. Use the same model and
-2,048-token output budget to reproduce the comparison.
+Measured November 29, 2026 with the official mixed NVFP4/MXFP8 checkpoint
+converted to Eole, a native BF16 vocabulary head, PyTorch 2.15.0+cu132,
+Triton 3.9.0, compile mode 0, and one sequence. Every setting used the prompt
+"Generate a 500 word text talking about George Orwell.", reasoning effort
+`none`, and a 2,048-token output limit. Each setting ran in a fresh process
+with three consecutive requests on the same engine.
+
+| Setting | First-request decode tok/s | Warmed requests, tok/s | Mean warmed tok/s | Warmed draft acceptance |
+| --- | ---: | ---: | ---: | ---: |
+| Plain, reference attention | 118.5 | 121.5 / 120.7 | 121.1 | — |
+| Plain, fused attention (default) | 143.1 | 148.1 / 147.5 | **147.8** | — |
+| DSpark, 3 drafts | 54.7 | 57.9 / 57.8 | 57.9 | 23.9% |
+| DSpark, 7 drafts | 46.1 | 48.1 / 48.0 | 48.1 | 10.7% |
+
+Decode throughput uses Eole's first-to-last-token interval and excludes
+prefill and model loading. The first request includes decode graph warmup
+and capture, but uses an existing local Triton kernel cache; it is not a
+measurement of first-ever compilation. Warmed prefill was 0.13–0.16 s for
+this short prompt. The default fused path was about 22% faster than reference
+attention. DSpark's low acceptance and verification cost made it slower
+than plain decoding on this workload; other prompts can behave differently.
+
+The plain runs generated 1,056–1,436 decode tokens; DSpark generated 1,125
+with three drafts and 1,242 with seven. BF16 reductions and atomic routing
+can produce different greedy continuations, including between repeated
+requests. These results measure throughput, not output equivalence or a
+quality evaluation. The tests compare kernel/reference math, distributions,
+ring wraparound, and speculative state commits within numerical tolerances.
+
+To reproduce the repeated-request measurement, run from the checkout:
+
+```bash
+EOLE_TORCH_COMPILE=1 EOLE_COMPILE_MODE=0 PYTHONPATH=. \
+  python recipes/inkling2/predict.py --model /path/to/Inkling-2-Mini-eole \
+    --repeat 3 --max-new-tokens 2048 \
+    "Generate a 500 word text talking about George Orwell."
+```
+
+Add `--legacy-relative-attention` for the reference row, or `--dspark
+--draft-tokens 3` / `--dspark --draft-tokens 7` for the speculative rows.
+All rows use native BF16 vocabulary weights; no INT8/INT4 head quantization
+is applied. The native expert checkpoint formats remain NVFP4/MXFP8.
