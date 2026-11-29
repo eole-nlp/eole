@@ -91,8 +91,15 @@ class MoE(nn.Module):
     def forward(self, x, *, fast_decode=False):
         if self.block_float:
             flat = x.reshape(-1, x.size(-1))
-            if fast_decode and flat.size(0) == 1 and getattr(self, "decode_experts", None) is not None:
-                return self.decode_experts(self, flat).view_as(x)
+            if fast_decode and flat.size(0) <= 8 and getattr(self, "decode_experts", None) is not None:
+                # Short verification blocks (up to 8 tokens) are faster through
+                # the per-token fused route + expert kernels than through the
+                # grouped prefill GEMM: measured 204us vs 331us at M=4.
+                if flat.size(0) == 1:
+                    return self.decode_experts(self, flat).view_as(x)
+                return torch.cat(
+                    [self.decode_experts(self, flat[m : m + 1]) for m in range(flat.size(0))], dim=0
+                ).view_as(x)
             weights, indices = self.route(flat)
             return self.experts(flat, weights, indices, fast_decode=fast_decode).view_as(x)
 
