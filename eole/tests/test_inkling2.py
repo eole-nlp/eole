@@ -58,7 +58,8 @@ def _tiny_decoder(device="cpu", dtype=torch.float32, *, packed=False):
         ),
     )
     running = PredictConfig(
-        model_path=["dummy"], src="dummy", beam_size=1, batch_size=1, context_length=12, prefill_chunk_size=2
+        model_path=["dummy"], src="dummy", beam_size=1, batch_size=1, context_length=12, prefill_chunk_size=2,
+        relative_attention_backend="default",
     )
     decoder = TransformerDecoder(cfg, running).to(device).eval()
     generator = SoftcappedLinear(32, 24, 21, 30, device=device).to(dtype)

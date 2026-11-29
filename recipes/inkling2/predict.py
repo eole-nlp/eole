@@ -26,7 +26,15 @@ def main():
     parser.add_argument("--image", action="append", default=[], help="Image path. Repeat to attach multiple images.")
     parser.add_argument("--dspark", action="store_true", help="Use the bundled DSpark drafter.")
     parser.add_argument(
-        "--fused-relative-attention", action="store_true", help="Enable the fused Blackwell relative-attention decoder."
+        "--fused-relative-attention",
+        action="store_true",
+        default=True,
+        help="Enable the fused Blackwell relative-attention decoder (default).",
+    )
+    parser.add_argument(
+        "--legacy-relative-attention",
+        action="store_true",
+        help="Opt out of the fused relative-attention decoder and use the legacy eager path.",
     )
     parser.add_argument("--draft-tokens", type=int, help="Maximum DSpark proposals per verification.")
     parser.add_argument("--max-new-tokens", type=int, default=128)
@@ -52,7 +60,7 @@ def main():
         compute_dtype="bf16",
         report_time=True,
         dspark=args.dspark,
-        relative_attention_backend="fused" if args.fused_relative_attention else "default",
+        relative_attention_backend="default" if args.legacy_relative_attention else "fused",
         data_type="image" if args.image else "text",
         **({"self_speculative_num_tokens": args.draft_tokens} if args.draft_tokens is not None else {}),
     )

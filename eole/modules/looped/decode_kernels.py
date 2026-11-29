@@ -21,8 +21,7 @@ class EoleDecodeKernels:
         if weight.dim() == 3:
             out = torch.bmm(x, weight.transpose(1, 2))
         elif (
-            weight.size(0) >= 2048
-            and x.size(-1) >= 512
+            x.size(-1) >= 512
             and x.reshape(-1, x.size(-1)).size(0) <= 16
             and x.dtype == torch.bfloat16
             and weight.dtype == torch.bfloat16
@@ -70,6 +69,8 @@ class RoutedEoleExperts(nn.Module):
 
         weights, indices = fused_route(x, self.router, self.correction, self.num_experts_per_tok, self.route_scale)
         experts = moe.experts
-        activated = expert_gate_up(x, indices, experts.gate_up, experts.gate_softcap, experts.up_softcap)
+        activated = expert_gate_up(
+            x, indices, experts.gate_up, experts.gate_softcap, experts.up_softcap
+        )
         routes = expert_down(activated, indices, experts.down)
         return sum_routes(routes, weights, x.shape)

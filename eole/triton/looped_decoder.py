@@ -179,6 +179,109 @@ def conv_step_residual(x, history, taps, dynamic, heads, scale, residual, out_dt
     return output
 
 
+@triton.jit
+def _conv_kv_step(
+    K, V, HK, HV, TAPS_K, TAPS_V, DW_K, DW_V, IN_K, IN_V,
+    OK, OV, KC, VC, POS,
+    C: tl.constexpr, D: tl.constexpr, KW: tl.constexpr, H,
+    SCALE: tl.constexpr, BLOCK: tl.constexpr, CAP: tl.constexpr,
+    W: tl.constexpr, CLIP: tl.constexpr, EPS: tl.constexpr,
+    CPH: tl.constexpr, FUSED: tl.constexpr,
+):
+    # One block per (part, head): convolve k or v, then either store the BF16
+    # result or clip/normalize and write the current KV cache slot directly.
+    i = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+    part = tl.program_id(1)
+    valid = i < C
+    head = i // D
+    if part == 0:
+        x = tl.load(K + i, valid, 0).to(tl.float32)
+        hist, taps, dw, inp = HK, TAPS_K, DW_K, IN_K
+        out = OK
+    else:
+        x = tl.load(V + i, valid, 0).to(tl.float32)
+        hist, taps, dw, inp = HV, TAPS_V, DW_V, IN_V
+        out = OV
+    result = tl.full((BLOCK,), 0, tl.float32)
+    for tap in tl.static_range(KW):
+        if tap < KW - 1:
+            current = tl.load(hist + i * (KW - 1) + tap, valid, 0)
+        else:
+            current = x
+        weight = tl.load(taps + i * KW + tap, valid, 0)
+        if CPH:
+            acc = tl.zeros((BLOCK,), tl.float32)
+            for h0 in range(0, H, BLOCK):
+                h = h0 + tl.arange(0, BLOCK)
+                acc += (
+                    tl.load(dw + (head * KW + (KW - 1 - tap)) * H + h, h < H, 0).to(tl.float32)
+                    * tl.load(inp + h, h < H, 0).to(tl.float32)
+                )
+            weight += tl.sum(acc, axis=0)
+            result += current * weight
+        else:
+            result = tl.fma(current, weight, result)
+        if tap:
+            tl.store(hist + i * (KW - 1) + tap - 1, current, valid)
+    result = (result + x) * SCALE
+    result = result.to(tl.bfloat16).to(tl.float32)
+    if not FUSED:
+        tl.store(out + i, result, valid)
+    else:
+        p = tl.load(POS)
+        if W:
+            p = p % CAP
+        dim = i % D
+        if part == 0:
+            k = result * tl.minimum(1.0, CLIP / (tl.sqrt(tl.sum(result * result, 0)) + 1e-6))
+            tl.store(KC + (head * CAP + p) * D + dim, k, valid)
+        else:
+            v = result * tl.rsqrt(tl.sum(result * result, 0) / D + EPS)
+            tl.store(VC + (head * CAP + p) * D + dim, v, valid)
+
+
+def conv_kv_step(k, v, hk, hv, taps_k, taps_v, dw_k, dw_v, in_k, in_v, pos, kc, vc, window, clip, eps, scale, fused):
+    """Fused single-token k/v convolution, optional in-kernel KV cache write."""
+    channels = k.numel()
+    heads, dim = kc.size(0), kc.size(-1)
+    out_k = k.new_empty(k.shape)
+    out_v = v.new_empty(v.shape)
+    block = dim
+    cph = channels // heads if dw_k is not None else 0
+    _conv_kv_step[(triton.cdiv(channels, block), 2)](
+        k.reshape(-1),
+        v.reshape(-1),
+        hk,
+        hv,
+        taps_k,
+        taps_v,
+        dw_k if dw_k is not None else taps_k,
+        dw_v if dw_v is not None else taps_v,
+        in_k if in_k is not None else k.reshape(-1),
+        in_v if in_v is not None else v.reshape(-1),
+        out_k.reshape(-1),
+        out_v.reshape(-1),
+        kc,
+        vc,
+        pos,
+        channels,
+        dim,
+        taps_k.size(-1),
+        in_k.size(-1) if in_k is not None else channels,
+        1 / scale,
+        block,
+        kc.size(-2),
+        window or 0,
+        clip,
+        eps,
+        cph,
+        fused,
+        num_warps=4,
+        enable_fp_fusion=False,
+    )
+    return out_k, out_v
+
+
 def conv_step(x, history, taps, dynamic, heads, scale):
     channels, width = taps.shape
     output = x.new_empty(x.shape)

@@ -237,7 +237,7 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         description="Maximum tokens to draft per self-speculative verification pass.",
     )
     relative_attention_backend: Literal["default", "fused"] = Field(
-        default="default",
+        default="fused",
         description="Use fused single-token relative attention for looped decoding on Blackwell.",
     )
     dspark: bool = Field(default=False, description="Enable the model's bundled DSpark drafter for greedy decoding.")

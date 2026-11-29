@@ -136,6 +136,8 @@ def _expert_loop(
     return tl.sum(acc * (tl.arange(0, 16) == 0)[:, None].to(tl.float32), axis=0), n
 
 
+
+
 @triton.jit
 def _gate_up_decode(
     X,
@@ -262,6 +264,10 @@ def expert_down(activated, indices, projection, block_n=64, block_k=128):
     return output
 
 
+
+
+
+
 @triton.jit
 def _ll_gemm(
     A,
@@ -297,8 +303,51 @@ def _ll_gemm(
     )
 
 
+@triton.jit
+def _ll_dotprod(A, B, C, M, N, K, MAXM: tl.constexpr, BS: tl.constexpr, VEC: tl.constexpr):
+    # One CTA per output column: threads stripe K with vectorized loads and
+    # reduce across lanes, so a single-token projection streams weights at
+    # full bandwidth with one CTA per column (vLLM ll_bf16 dotprod style).
+    n = tl.program_id(0)
+    lane = tl.arange(0, BS)
+    for m in tl.static_range(MAXM):
+        acc = tl.zeros((BS,), tl.float32)
+        for k0 in range(0, K, BS * VEC):
+            k = k0 + lane[:, None] * VEC + tl.arange(0, VEC)[None, :]
+            b = tl.load(B + n * K + k, k < K, 0).to(tl.float32)
+            a = tl.load(A + m * K + k, (k < K) & (m < M), 0).to(tl.float32)
+            acc += tl.sum(a * b, axis=1)
+        total = tl.sum(acc, axis=0)
+        if m < M:
+            tl.store(C + m * N + n, total.to(C.dtype.element_ty))
+
+
+def ll_gemm_dotprod(x, weight, out_dtype=None, bs=256, vec=8):
+    """Dot-product GEMM for decode-sized batches: one CTA per output column."""
+    flat = x.reshape(-1, x.size(-1))
+    rows, input_size = flat.shape
+    output_size = weight.size(0)
+    maxm = 1 if rows == 1 else 4
+    output = flat.new_empty((rows, output_size), dtype=out_dtype or x.dtype)
+    _ll_dotprod[(output_size,)](
+        flat.contiguous(),
+        weight.contiguous(),
+        output,
+        rows,
+        output_size,
+        input_size,
+        maxm,
+        bs,
+        vec,
+        num_warps=bs // 32,
+    )
+    return output.view(*x.shape[:-1], output_size)
+
+
 def ll_gemm(x, weight, out_dtype=None, block_n=64, block_k=128):
     """BF16 projection for decode-sized batches (M <= 16) with FP32 accumulate."""
+    if x.size(-1) >= 512 and x.reshape(-1, x.size(-1)).size(0) <= 4:
+        return ll_gemm_dotprod(x, weight, out_dtype=out_dtype)
     flat = x.reshape(-1, x.size(-1))
     rows, input_size = flat.shape
     output_size = weight.size(0)
@@ -320,3 +369,4 @@ def ll_gemm(x, weight, out_dtype=None, block_n=64, block_k=128):
         num_stages=3,
     )
     return output.view(*x.shape[:-1], output_size)
+
