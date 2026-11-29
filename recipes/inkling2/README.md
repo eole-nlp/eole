@@ -145,3 +145,62 @@ Add `--legacy-relative-attention` for the reference row, or `--dspark
 --draft-tokens 3` / `--dspark --draft-tokens 7` for the speculative rows.
 All rows use native BF16 vocabulary weights; no INT8/INT4 head quantization
 is applied. The native expert checkpoint formats remain NVFP4/MXFP8.
+
+
+### Shared code, English and translation fixtures
+
+The benchmark runner reuses all three message bundles from
+[`mtp-sampling-fixtures.json`](../qwen38/mtp-sampling-fixtures.json): Python
+photo-archive tooling, an English mystery, and Chinese-to-English translation.
+System and user messages are preserved and rendered with Inkling's own chat
+template, with reasoning effort `none`.
+
+It matches the Qwen front-page benchmark's batch-one greedy selection,
+64,000-token configured context limit, 2,048-token output cap,
+`TRITON_DEFAULT_FP_FUSION=1`, 128-token warmup per fixture, and three measured
+repetitions. Medians exclude prefill and the first output token; request-local
+graph capture remains inside decode timing. Speculative phase-event profiling
+is disabled, matching the Qwen benchmark. The earlier Orwell diagnostic table
+had phase profiling enabled.
+
+| Mode | Code tok/s | English tok/s | Translation tok/s |
+| --- | ---: | ---: | ---: |
+| Plain, fused attention (default) | 148.8 | 147.9 | 147.6 |
+| DSpark, 3 drafts | 83.5 | 99.1 | 86.6 |
+| DSpark, 7 drafts | 85.5 | 105.3 | 73.1 |
+
+| DSpark proposals | Code acceptance | English acceptance | Translation acceptance |
+| --- | ---: | ---: | ---: |
+| DSpark, 3 drafts | 49.1% | 64.5% | 51.7% |
+| DSpark, 7 drafts | 30.7% | 41.8% | 24.6% |
+
+Acceptance is the fraction of proposed draft tokens accepted, median over
+three runs. Plain decoding was faster on all three fixtures. Seven proposals
+helped code and English slightly relative to three, but hurt translation.
+These are execution-speed measurements, not a quality evaluation.
+All code and English runs reached the output cap; translation runs generated
+1,659–2,047 decode tokens, excluding the first. Peak allocated VRAM was
+18.55–18.68 GiB for plain decoding and 19.17–19.31 GiB for DSpark.
+
+Inkling bounds its actual per-visit cache allocation to the prompt plus output
+budget, within the configured context limit. Setting 64,000 therefore does not
+force a 64K cache allocation as in Qwen's fixed-cache path. Inkling also keeps
+its BF16 vocabulary head; the Qwen front-page table uses INT8 vocabulary heads.
+The models, tokenizers and speculative architectures differ, so these tables
+compare throughput on shared workloads rather than model quality or identical
+execution paths.
+
+Run all three decode modes from the checkout:
+
+```bash
+for mode in plain dspark3 dspark7; do
+  EOLE_TORCH_COMPILE=1 EOLE_COMPILE_MODE=0 TRITON_DEFAULT_FP_FUSION=1 PYTHONPATH=. \
+    python recipes/inkling2/benchmark.py --model /path/to/Inkling-2-Mini-eole \
+      --mode "$mode" --output "/tmp/inkling-benchmark/$mode.json"
+done
+```
+
+The JSON reports store every repetition's token count, decode time, acceptance,
+peak allocated GPU memory, and generated text, plus environment and fixture
+metadata. They are written to the selected output directory and are not bundled
+with the recipe.

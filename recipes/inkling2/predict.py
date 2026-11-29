@@ -9,14 +9,18 @@ from eole.config.run import PredictConfig
 from eole.inference_engine import InferenceEnginePY
 
 
-def render_prompt(template, prompt, reasoning_effort):
+def render_messages(template, messages, reasoning_effort):
     # Generation tags mark spans for HF's training mask. They don't emit any text.
     template = re.sub(r"{%-?\s*(?:end)?generation\s*-?%}", "", template)
     env = ImmutableSandboxedEnvironment()
     return env.from_string(template).render(
-        messages=[{"role": "user", "content": prompt}],
+        messages=messages,
         reasoning_effort=reasoning_effort,
     )
+
+
+def render_prompt(template, prompt, reasoning_effort):
+    return render_messages(template, [{"role": "user", "content": prompt}], reasoning_effort)
 
 
 def main():

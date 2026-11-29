@@ -91,6 +91,24 @@ def _decode(decoder, hidden, *, step=0):
 
 
 class TestLoopedDecoder(unittest.TestCase):
+    def test_recipe_preserves_fixture_roles_and_generation_spans(self):
+        from recipes.inkling2.predict import render_messages, render_prompt
+
+        template = (
+            "{{ reasoning_effort }}|{% generation %}"
+            "{% for message in messages %}{{ message.role }}:{{ message.content }}|{% endfor %}"
+            "{% endgeneration %}"
+        )
+        messages = [
+            {"role": "system", "content": "Return the story alone."},
+            {"role": "user", "content": "第一章\nKeep {braces}."},
+        ]
+        self.assertEqual(
+            render_messages(template, messages, "none"),
+            "none|system:Return the story alone.|user:第一章\nKeep {braces}.|",
+        )
+        self.assertEqual(render_prompt(template, "Hello", "low"), "low|user:Hello|")
+
     def test_expert_dequantization(self):
         fp4 = {
             "w": torch.tensor([[[0x21] * 8], [[0x97] * 8]], dtype=torch.uint8),
