@@ -229,7 +229,9 @@ class RelativeBiasAttention(nn.Module):
             v = v.view(1, 1, -1).unflatten(-1, (self.kv_heads, self.head_dim))
         else:
             k = self.k_conv(k, cache, "k", keys, fast_decode=fast_decode).unflatten(-1, (self.kv_heads, self.head_dim))
-            v = self.v_conv(v, cache, "v", values, fast_decode=fast_decode).unflatten(-1, (self.kv_heads, self.head_dim))
+            v = self.v_conv(v, cache, "v", values, fast_decode=fast_decode).unflatten(
+                -1, (self.kv_heads, self.head_dim)
+            )
         if self.window is None:
             log_scale = 1 + self.log_alpha * ((positions + 1).float() / self.log_floor).clamp(min=1).log()
             q = (q.float() * log_scale[:, None, None]).to(q.dtype)

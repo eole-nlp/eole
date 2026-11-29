@@ -181,12 +181,33 @@ def conv_step_residual(x, history, taps, dynamic, heads, scale, residual, out_dt
 
 @triton.jit
 def _conv_kv_step(
-    K, V, HK, HV, TAPS_K, TAPS_V, DW_K, DW_V, IN_K, IN_V,
-    OK, OV, KC, VC, POS,
-    C: tl.constexpr, D: tl.constexpr, KW: tl.constexpr, H,
-    SCALE: tl.constexpr, BLOCK: tl.constexpr, CAP: tl.constexpr,
-    W: tl.constexpr, CLIP: tl.constexpr, EPS: tl.constexpr,
-    CPH: tl.constexpr, FUSED: tl.constexpr,
+    K,
+    V,
+    HK,
+    HV,
+    TAPS_K,
+    TAPS_V,
+    DW_K,
+    DW_V,
+    IN_K,
+    IN_V,
+    OK,
+    OV,
+    KC,
+    VC,
+    POS,
+    C: tl.constexpr,
+    D: tl.constexpr,
+    KW: tl.constexpr,
+    H,
+    SCALE: tl.constexpr,
+    BLOCK: tl.constexpr,
+    CAP: tl.constexpr,
+    W: tl.constexpr,
+    CLIP: tl.constexpr,
+    EPS: tl.constexpr,
+    CPH: tl.constexpr,
+    FUSED: tl.constexpr,
 ):
     # One block per (part, head): convolve k or v, then either store the BF16
     # result or clip/normalize and write the current KV cache slot directly.
@@ -213,10 +234,9 @@ def _conv_kv_step(
             acc = tl.zeros((BLOCK,), tl.float32)
             for h0 in range(0, H, BLOCK):
                 h = h0 + tl.arange(0, BLOCK)
-                acc += (
-                    tl.load(dw + (head * KW + (KW - 1 - tap)) * H + h, h < H, 0).to(tl.float32)
-                    * tl.load(inp + h, h < H, 0).to(tl.float32)
-                )
+                acc += tl.load(dw + (head * KW + (KW - 1 - tap)) * H + h, h < H, 0).to(tl.float32) * tl.load(
+                    inp + h, h < H, 0
+                ).to(tl.float32)
             weight += tl.sum(acc, axis=0)
             result += current * weight
         else:

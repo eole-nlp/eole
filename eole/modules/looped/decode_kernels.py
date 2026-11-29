@@ -69,8 +69,6 @@ class RoutedEoleExperts(nn.Module):
 
         weights, indices = fused_route(x, self.router, self.correction, self.num_experts_per_tok, self.route_scale)
         experts = moe.experts
-        activated = expert_gate_up(
-            x, indices, experts.gate_up, experts.gate_softcap, experts.up_softcap
-        )
+        activated = expert_gate_up(x, indices, experts.gate_up, experts.gate_softcap, experts.up_softcap)
         routes = expert_down(activated, indices, experts.down)
         return sum_routes(routes, weights, x.shape)

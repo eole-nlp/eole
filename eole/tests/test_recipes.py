@@ -26,21 +26,15 @@ def check_recipes(recipes_dir):
             LiveCodeBenchConfig(**config_dict)
         elif "training" in config_dict.keys() or "model" in config_dict.keys():
             # must be a TrainConfig
-            try:
-                # pop data to prevent missing data error
-                config_dict["data"] = {}
-                train_config = TrainConfig(**config_dict)
-            except Exception as e:
-                raise e
+            # Validate the config without requiring local training data.
+            config_dict["data"] = {}
+            TrainConfig(**config_dict)
         elif "models" in config_dict.keys():
             # server example config, ignore for now
             pass
         else:
             # must be a PredictConfig
-            try:
-                predict_config = PredictConfig(**config_dict)
-            except Exception as e:
-                raise e
+            PredictConfig(**config_dict)
 
 
 class TestRecipes(unittest.TestCase):
@@ -50,6 +44,10 @@ class TestRecipes(unittest.TestCase):
 
 if __name__ == "__main__":
     parser = ArgumentParser()
-    parser.add_argument("recipes_dir", nargs="?", default=os.path.join(os.path.dirname(__file__), "..", "..", "recipes"))
+    parser.add_argument(
+        "recipes_dir",
+        nargs="?",
+        default=os.path.join(os.path.dirname(__file__), "..", "..", "recipes"),
+    )
     args = parser.parse_args()
     check_recipes(args.recipes_dir)
