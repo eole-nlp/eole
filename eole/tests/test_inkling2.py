@@ -109,6 +109,52 @@ class TestLoopedDecoder(unittest.TestCase):
         )
         self.assertEqual(render_prompt(template, "Hello", "low"), "low|user:Hello|")
 
+    @torch.inference_mode()
+    def test_dspark_feature_mix_rounds_after_normalization(self):
+        from eole.modules.speculation.dspark import DSparkDrafter
+
+        torch.manual_seed(11)
+        config = SimpleNamespace(
+            hidden_size=16,
+            markov_rank=4,
+            intermediate_size=32,
+            layers=3,
+            target_visits=[0, 1, 2, 3],
+            block_size=8,
+            norm_eps=1e-6,
+            heads=2,
+            kv_heads=1,
+            head_dim=8,
+            rope_theta=1000000,
+            local_layers=[0, 2],
+            sliding_window=8,
+        )
+        draft = DSparkDrafter(config, 24).to(torch.bfloat16)
+        for parameter in draft.parameters():
+            parameter.normal_(0, 0.2)
+        draft.register_buffer("mix_weights", draft.fuse_weight.float().softmax(-1))
+        features = torch.randn(1, 5, 64).to(torch.bfloat16)
+        mixed = (features.unflatten(-1, (4, 16)).float() * draft.mix_weights[-1, :, None]).sum(-2)
+        norm = draft.markov_head.dflare_norm
+        expected = torch.nn.functional.rms_norm(
+            mixed[:, -1:],
+            (16,),
+            norm.weight.float(),
+            norm.eps,
+        ).to(features.dtype)
+        draft.set_context(features, 0)
+        torch.testing.assert_close(draft.last_feature, expected, rtol=0, atol=0)
+        # Context projections must also receive the FP32-normalized mix rounded
+        # once, rather than an already-rounded weighted sum.
+        for i, layer in enumerate(draft.layers):
+            mixed = (features.unflatten(-1, (4, 16)).float() * draft.mix_weights[i, :, None]).sum(-2)
+            norm = layer.dflare_norm
+            context = torch.nn.functional.rms_norm(mixed, (16,), norm.weight.float(), norm.eps).to(features.dtype)
+            positions = torch.arange(5)
+            expected_kv = layer.self_attn.context_kv(context, draft._rope(positions, features.device))
+            for actual, reference in zip(draft.cache[i], expected_kv):
+                torch.testing.assert_close(actual, reference, rtol=0, atol=0)
+
     def test_expert_dequantization(self):
         fp4 = {
             "w": torch.tensor([[[0x21] * 8], [[0x97] * 8]], dtype=torch.uint8),
@@ -274,25 +320,48 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
 
     @torch.inference_mode()
     def test_verifier_graph_replays_across_partial_commits(self):
+        for width in (3, 4, 8):
+            with self.subTest(verify_width=width):
+                self._check_verifier_graph_commits(width)
+
+    def _check_verifier_graph_commits(self, verify_width):
         from eole.ops import _CPP_OPS_AVAILABLE
 
         if not _CPP_OPS_AVAILABLE:
             self.skipTest("requires Eole MoE routing extension")
         prefix_length = 5
-        eager, _, _ = _tiny_decoder("cuda", torch.bfloat16)
+        # Width 3 retains the independent PyTorch-reference comparison.
+        # Production widths additionally isolate graph replay/commit correctness
+        # from BF16 differences between packed and dequantized expert kernels.
+        eager, _, _ = _tiny_decoder("cuda", torch.bfloat16, packed=verify_width != 3)
         packed, head, hidden = _tiny_decoder("cuda", torch.bfloat16, packed=True)
-        hidden = hidden.repeat(1, 3, 1)
+        hidden = hidden.repeat(1, 6, 1)
         prefix = hidden[:, :prefix_length].contiguous()
         for decoder in (eager, packed):
             decoder._loop_cache_capacity = hidden.size(1)
             decoder._dspark_visits = (1, 3)
-            decoder._init_cache(prefix, torch.zeros((1, 1, prefix_length), device="cuda", dtype=torch.bool))
+            decoder._init_cache(
+                prefix,
+                torch.zeros((1, 1, prefix_length), device="cuda", dtype=torch.bool),
+            )
             _decode(decoder, prefix)
+        if verify_width != 3:
+            eager._fix_loop_caches(verify_width)
+            eager._verify_graph_sequence_length = 0  # Same kernels without graph replay.
         packed._verify_graph_request_allowed = True
-        packed._verify_graph_sequence_length = 3
+        packed._verify_graph_sequence_length = verify_width
         start = prefix_length
         capture = None
-        for cycle, (width, committed) in enumerate(((3, 1), (3, 2), (3, 0), (2, 1), (3, 3), (3, 2))):
+        for cycle, (width, committed) in enumerate(
+            (
+                (verify_width, 1),
+                (verify_width, 2),
+                (verify_width, 0),
+                (verify_width - 1, 1),
+                (verify_width, verify_width),
+                (verify_width, 2),
+            )
+        ):
             block = hidden[:, start : start + width].contiguous()
             mask = torch.zeros((1, 1, width), device="cuda", dtype=torch.bool)
             outputs = []
@@ -305,7 +374,14 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
                 self.assertEqual(decoder.cache_seqlens.item(), start + committed)
                 outputs.append(head(output)[..., :21])
                 self.assertEqual(attn["dspark_features"].shape, (1, width, 96))
-            torch.testing.assert_close(outputs[0], outputs[1], atol=0.04, rtol=0.04)
+            tolerance = 0.04 if verify_width == 3 else 1e-4
+            torch.testing.assert_close(
+                outputs[0],
+                outputs[1],
+                atol=tolerance,
+                rtol=tolerance,
+                msg=lambda message: f"cycle={cycle}, width={width}, committed={committed}\n{message}",
+            )
             if cycle == 2:
                 capture = packed._verify_graph.graph
                 self.assertIsNotNone(capture)

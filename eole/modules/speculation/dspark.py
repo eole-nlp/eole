@@ -179,16 +179,18 @@ class DSparkDrafter(nn.Module):
             features.device,
         )
         for i, layer in enumerate(self.layers):
-            context = (targets.float() * weights[i, :, None]).sum(dim=-2).to(features.dtype)
-            k, v = layer.self_attn.context_kv(_norm(context, layer.dflare_norm), rope)
+            # Mix and normalize in FP32; the projection input is the first BF16 round.
+            context = (targets.float() * weights[i, :, None]).sum(dim=-2)
+            context = _norm(context, layer.dflare_norm).to(features.dtype)
+            k, v = layer.self_attn.context_kv(context, rope)
             if self.cache[i] is not None:
                 k, v = (torch.cat((old, new), dim=1) for old, new in zip(self.cache[i], (k, v)))
             if i in self.config.local_layers:
                 window = self.config.sliding_window
                 k, v = k[:, -window:].contiguous(), v[:, -window:].contiguous()
             self.cache[i] = k, v
-        last = (targets[:, -1:].float() * weights[-1, :, None]).sum(dim=-2).to(features.dtype)
-        self.last_feature = _norm(last, self.markov_head.dflare_norm)
+        last = (targets[:, -1:].float() * weights[-1, :, None]).sum(dim=-2)
+        self.last_feature = _norm(last, self.markov_head.dflare_norm).to(features.dtype)
 
     def draft(self, target, anchor, start, count):
         normalized_anchor = target.decoder.layer_schedule.normalize_embedding(target.tgt_emb(anchor))

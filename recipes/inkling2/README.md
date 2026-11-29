@@ -103,6 +103,8 @@ the split relative-attention kernel lives in `relative_attention.py`.
 
 ## RTX 5090 benchmark
 
+Measurement snapshot: `a17c0402` (before the later short-block expert optimization).
+
 Measured November 29, 2026 with the official mixed NVFP4/MXFP8 checkpoint
 converted to Eole, a native BF16 vocabulary head, PyTorch 2.15.0+cu132,
 Triton 3.9.0, compile mode 0, and one sequence. Every setting used the prompt
@@ -204,3 +206,36 @@ The JSON reports store every repetition's token count, decode time, acceptance,
 peak allocated GPU memory, and generated text, plus environment and fixture
 metadata. They are written to the selected output directory and are not bundled
 with the recipe.
+
+
+### Verifier audit
+
+A controlled comparison of the recurrent draft head against the reference's
+folded-head kernels produced identical proposals for 281/281 sampled tokens.
+A reconstruction using reference-style feature mixing and residual normalization
+agreed on approximately 97–99% of sampled proposals. This is not a universal
+bit-exactness guarantee. Target block verification and sequential evaluation
+from identical caches changed 3 greedy decisions in 128 sampled positions;
+BF16 kernel/reduction differences remain observable.
+
+The audit corrected an intermediate BF16 round in DFlare feature mixing:
+weighted target features and their RMS normalization now stay FP32 until the
+projection input. Tests also cover graph replay and partial state commits at
+four- and eight-token verification widths, retaining the independent PyTorch
+comparison at width three.
+
+A fixed-block RTX 5090 microprofile (80 synthetic prefix tokens, 336 cache
+positions, 12 warmed graph replays, committing two inputs per replay) measured
+target verification plus commit at 15.9 ms for four tokens and 24.3 ms for eight. Expert gate/up and down projections
+occupied 6.4/12.7 ms of GPU time respectively. The current expert kernels unpack
+FP4 weights into BF16 and run BF16 matrix products; short verification blocks
+repeat these kernels per token. Native FP4 batched expert multiplication is the
+next performance target. The precision correction alone does not establish a
+throughput gain.
+
+As an independent check on the same code prompt and official checkpoint,
+the isolated vLLM reference with seven drafts accepted 32–37% of proposals
+and decoded at 305–331 tok/s in two 2,048-token requests. Eole's earlier
+seven-draft code acceptance was 30.7%. Different target kernel arithmetic and
+continuations prevent an exact per-token comparison, but modest acceptance
+alone does not account for Eole's verifier cost.
