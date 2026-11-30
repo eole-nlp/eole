@@ -94,7 +94,7 @@ setup(
     long_description_content_type="text/markdown",
     version="0.6.8",
     packages=find_packages(),
-    license_files=["LICENSE.md", "licenses/dflash-MIT.txt"],
+    license_files=["LICENSE.md", "licenses/dflash-MIT.txt", "licenses/vllm-Apache-2.0.txt"],
     package_data={"eole.server": ["web/*"]},
     ext_modules=ext_modules,
     cmdclass=cmdclass,

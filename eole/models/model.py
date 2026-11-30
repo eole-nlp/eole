@@ -259,6 +259,8 @@ class BaseModel(nn.Module):
         decoder = getattr(self, "decoder", None)
         if getattr(decoder, "layer_schedule", None) is not None:
             decoder.prepare_looped_inference(running_config)
+        elif getattr(running_config, "block_float_expert_backend", "weight_only") == "native_fp4":
+            raise ValueError("native_fp4 expert execution currently requires a compatible looped model")
         for name, module in self.named_modules():
             if hasattr(module, "dropout_p"):
                 module.dropout_p = 0.0

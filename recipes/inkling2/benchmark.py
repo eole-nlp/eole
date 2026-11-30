@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--model", required=True)
     parser.add_argument("--mode", choices=("plain", "dspark3", "dspark7"), default="plain")
     parser.add_argument("--gpu", type=int, default=0)
+    parser.add_argument("--native-fp4", action="store_true")
     parser.add_argument("--context-length", type=int, default=64000)
     parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--warmup-tokens", type=int, default=128)
@@ -47,6 +48,7 @@ def main():
         gpu_ranks=[args.gpu],
         compute_dtype="bf16",
         dspark=args.mode != "plain",
+        block_float_expert_backend="native_fp4" if args.native_fp4 else "weight_only",
         self_speculative_num_tokens=3 if args.mode == "dspark3" else 7,
         relative_attention_backend="fused",
         prefill_cache_size=0,
@@ -55,6 +57,7 @@ def main():
     )
     report = {
         "mode": args.mode,
+        "expert_backend": config.block_float_expert_backend,
         "model": args.model,
         "torch": torch.__version__,
         "triton": triton.__version__,

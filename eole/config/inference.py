@@ -201,6 +201,10 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         default="resident",
         description="Expert executor: resident GPU, fixed hybrid_int8, or adaptive INT4/INT8 CPU/GPU cache.",
     )
+    block_float_expert_backend: Literal["weight_only", "native_fp4"] = Field(
+        default="weight_only",
+        description="Resident looped expert arithmetic: native_fp4 uses W4A4 on SM120/121 NVFP4 experts.",
+    )
     moe_gpu_experts: int = Field(
         default=16,
         ge=0,

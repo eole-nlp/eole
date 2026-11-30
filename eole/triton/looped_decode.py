@@ -17,16 +17,20 @@ def _route_logits(X, GW, OUT, H, E: tl.constexpr, NUM_EXPERTS, CHUNK: tl.constex
     # Partial expert logits for one slice of the hidden dimension.
     experts = tl.arange(0, E)
     k = tl.program_id(0) * CHUNK + tl.arange(0, CHUNK)
-    x = tl.load(X + k, k < H, 0).to(tl.float32)
+    row = tl.program_id(1)
+    x = tl.load(X + row * H + k, k < H, 0).to(tl.float32)
     gw = tl.load(GW + experts[:, None] * H + k[None, :], (experts < NUM_EXPERTS)[:, None] & (k[None, :] < H), 0)
-    tl.atomic_add(OUT + experts, tl.sum(gw * x[None, :], axis=1), experts < NUM_EXPERTS)
+    tl.atomic_add(OUT + row * NUM_EXPERTS + experts, tl.sum(gw * x[None, :], axis=1), experts < NUM_EXPERTS)
 
 
 @triton.jit
 def _route_select(LOGITS, CORR, WEIGHTS, INDICES, E: tl.constexpr, NUM_EXPERTS, TOP_K: tl.constexpr, ROUTE_SCALE):
     # One block: sigmoid, bias correction, top-k and route normalization.
+    row = tl.program_id(0)
+    WEIGHTS += row * TOP_K
+    INDICES += row * TOP_K
     tid = tl.arange(0, E)
-    scores = tl.sigmoid(tl.load(LOGITS + tid, tid < NUM_EXPERTS, 0))
+    scores = tl.sigmoid(tl.load(LOGITS + row * NUM_EXPERTS + tid, tid < NUM_EXPERTS, 0))
     ranked = scores + tl.load(CORR + tid, tid < NUM_EXPERTS, -1e30)
     total = tl.zeros((E,), tl.float32)
     for r in tl.static_range(TOP_K):
@@ -42,10 +46,17 @@ def _route_select(LOGITS, CORR, WEIGHTS, INDICES, E: tl.constexpr, NUM_EXPERTS, 
 
 
 def fused_route(x, gate_weight, score_correction, top_k, route_scale):
+    """Single-token adapter for the batched router."""
+    weights, indices = fused_route_batch(x, gate_weight, score_correction, top_k, route_scale)
+    return weights[0], indices[0]
+
+
+def fused_route_batch(x, gate_weight, score_correction, top_k, route_scale):
     """Sigmoid gate, bias-corrected top-k and route normalization on device."""
     experts, hidden = gate_weight.shape
-    logits = x.new_zeros((experts,), dtype=torch.float32)
-    _route_logits[(triton.cdiv(hidden, 64),)](
+    rows = x.numel() // hidden
+    logits = x.new_zeros((rows, experts), dtype=torch.float32)
+    _route_logits[(triton.cdiv(hidden, 64), rows)](
         x.reshape(-1).contiguous(),
         gate_weight,
         logits,
@@ -55,9 +66,9 @@ def fused_route(x, gate_weight, score_correction, top_k, route_scale):
         64,
         num_warps=4,
     )
-    weights = x.new_empty((top_k,), dtype=torch.float32)
-    indices = torch.empty((top_k,), dtype=torch.int32, device=x.device)
-    _route_select[(1,)](
+    weights = x.new_empty((rows, top_k), dtype=torch.float32)
+    indices = torch.empty((rows, top_k), dtype=torch.int32, device=x.device)
+    _route_select[(rows,)](
         logits,
         score_correction,
         weights,

@@ -22,7 +22,9 @@ def _expert_weight(tensors, shape):
     return layer
 
 
-def _tiny_decoder(device="cpu", dtype=torch.float32, *, packed=False, attention_backend="default"):
+def _tiny_decoder(
+    device="cpu", dtype=torch.float32, *, packed=False, attention_backend="default", expert_backend="weight_only"
+):
     cfg = TransformerDecoderConfig(
         hidden_size=32,
         layers=4,
@@ -65,6 +67,7 @@ def _tiny_decoder(device="cpu", dtype=torch.float32, *, packed=False, attention_
         context_length=12,
         prefill_chunk_size=2,
         relative_attention_backend=attention_backend,
+        block_float_expert_backend=expert_backend,
     )
     decoder = TransformerDecoder(cfg, running).to(device).eval()
     generator = SoftcappedLinear(32, 24, 21, 30, device=device).to(dtype)
@@ -324,7 +327,17 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
             with self.subTest(verify_width=width):
                 self._check_verifier_graph_commits(width)
 
-    def _check_verifier_graph_commits(self, verify_width):
+    @unittest.skipUnless(
+        torch.cuda.is_available() and torch.cuda.get_device_capability()[0] == 12,
+        "native FP4 requires SM120/121",
+    )
+    @torch.inference_mode()
+    def test_native_fp4_verifier_graph_replays_across_partial_commits(self):
+        for width in (4, 8):
+            with self.subTest(verify_width=width):
+                self._check_verifier_graph_commits(width, expert_backend="native_fp4")
+
+    def _check_verifier_graph_commits(self, verify_width, *, expert_backend="weight_only"):
         from eole.ops import _CPP_OPS_AVAILABLE
 
         if not _CPP_OPS_AVAILABLE:
@@ -333,8 +346,8 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
         # Width 3 retains the independent PyTorch-reference comparison.
         # Production widths additionally isolate graph replay/commit correctness
         # from BF16 differences between packed and dequantized expert kernels.
-        eager, _, _ = _tiny_decoder("cuda", torch.bfloat16, packed=verify_width != 3)
-        packed, head, hidden = _tiny_decoder("cuda", torch.bfloat16, packed=True)
+        eager, _, _ = _tiny_decoder("cuda", torch.bfloat16, packed=verify_width != 3, expert_backend=expert_backend)
+        packed, head, hidden = _tiny_decoder("cuda", torch.bfloat16, packed=True, expert_backend=expert_backend)
         hidden = hidden.repeat(1, 6, 1)
         prefix = hidden[:, :prefix_length].contiguous()
         for decoder in (eager, packed):

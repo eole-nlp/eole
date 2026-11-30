@@ -91,6 +91,15 @@ class MoE(nn.Module):
     def forward(self, x, *, fast_decode=False):
         if self.block_float:
             flat = x.reshape(-1, x.size(-1))
+            if getattr(self.experts, "native_fp4", False):
+                from eole.triton.nvfp4_moe import native_experts
+
+                from eole.triton.looped_decode import fused_route_batch
+
+                weights, indices = fused_route_batch(
+                    flat, self.gate.weight, self.score_correction, self.num_experts_per_tok, self.route_scale
+                )
+                return native_experts(self.experts, flat, weights, indices).view_as(x)
             if fast_decode and flat.size(0) <= 8 and getattr(self, "decode_experts", None) is not None:
                 # Short verification blocks (up to 8 tokens) are faster through
                 # the per-token fused route + expert kernels than through the

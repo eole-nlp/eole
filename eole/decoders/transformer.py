@@ -563,7 +563,23 @@ class TransformerDecoder(DecoderBase):
                 "Looped inference requires batch_size=1, beam_size=1, one device, native weights and KV precision, "
                 "no persistent prefill cache or external drafter"
             )
+        native_fp4 = config.block_float_expert_backend == "native_fp4"
         first = self.transformer_layers[0].block_residual.attention.output.weight
+        if native_fp4:
+            from eole.ops import _CPP_OPS_AVAILABLE
+
+            if (
+                first.device.type != "cuda"
+                or first.dtype != torch.bfloat16
+                or torch.version.cuda is None
+                or torch.cuda.get_device_capability(first.device)[0] != 12
+                or not _CPP_OPS_AVAILABLE
+                or config.moe_expert_backend != "resident"
+            ):
+                raise ValueError(
+                    "native_fp4 experts require Blackwell CUDA (SM120/121), BF16 compute, "
+                    "resident experts and routing ops"
+                )
         self._loop_graph_supported = (
             self._decode_graph_enabled
             and first.device.type == "cuda"
@@ -582,6 +598,8 @@ class TransformerDecoder(DecoderBase):
             )
             for layer in self.transformer_layers:
                 layer.block_residual.prepare(self._loop_graph_supported)
+                experts = layer.block_residual.moe.experts
+                experts.native_fp4 = native_fp4 and experts.gate_up.nvfp4
                 layer.block_residual.attention.fused_attention_decode = fused_attention
                 if native_kernels:
                     from eole.modules.looped.decode_kernels import EoleDecodeKernels, RoutedEoleExperts

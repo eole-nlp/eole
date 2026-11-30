@@ -29,6 +29,11 @@ def main():
     parser.add_argument("--gpu", type=int, default=0)
     parser.add_argument("--image", action="append", default=[], help="Image path. Repeat to attach multiple images.")
     parser.add_argument("--dspark", action="store_true", help="Use the bundled DSpark drafter.")
+    parser.add_argument(
+        "--native-fp4",
+        action="store_true",
+        help="Use native Blackwell W4A4 expert arithmetic; activations are quantized as well.",
+    )
     attention = parser.add_mutually_exclusive_group()
     attention.add_argument(
         "--fused-relative-attention",
@@ -77,6 +82,7 @@ def main():
         compute_dtype="bf16",
         report_time=True,
         dspark=args.dspark,
+        block_float_expert_backend="native_fp4" if args.native_fp4 else "weight_only",
         relative_attention_backend=args.relative_attention_backend,
         data_type="image" if args.image else "text",
         **({"self_speculative_num_tokens": args.draft_tokens} if args.draft_tokens is not None else {}),

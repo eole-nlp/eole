@@ -101,112 +101,89 @@ with softcapped SwiGLU, and small-batch BF16 dense projections. The supporting
 normalization, convolution and gate kernels live in `looped_decoder.py`;
 the split relative-attention kernel lives in `relative_attention.py`.
 
-## RTX 5090 benchmark
+## Native FP4 experts on Blackwell
 
-Measurement snapshot: `a17c0402` (before the later short-block expert optimization).
-
-Measured November 29, 2026 with the official mixed NVFP4/MXFP8 checkpoint
-converted to Eole, a native BF16 vocabulary head, PyTorch 2.15.0+cu132,
-Triton 3.9.0, compile mode 0, and one sequence. Every setting used the prompt
-"Generate a 500 word text talking about George Orwell.", reasoning effort
-`none`, and a 2,048-token output limit. Each setting ran in a fresh process
-with three consecutive requests on the same engine.
-
-| Setting | First-request decode tok/s | Warmed requests, tok/s | Mean warmed tok/s | Warmed draft acceptance |
-| --- | ---: | ---: | ---: | ---: |
-| Plain, reference attention | 118.5 | 121.5 / 120.7 | 121.1 | — |
-| Plain, fused attention (default) | 143.1 | 148.1 / 147.5 | **147.8** | — |
-| DSpark, 3 drafts | 54.7 | 57.9 / 57.8 | 57.9 | 23.9% |
-| DSpark, 7 drafts | 46.1 | 48.1 / 48.0 | 48.1 | 10.7% |
-
-Decode throughput uses Eole's first-to-last-token interval and excludes
-prefill and model loading. The first request includes decode graph warmup
-and capture, but uses an existing local Triton kernel cache; it is not a
-measurement of first-ever compilation. Warmed prefill was 0.13–0.16 s for
-this short prompt. The default fused path was about 22% faster than reference
-attention. DSpark's low acceptance and verification cost made it slower
-than plain decoding on this workload; other prompts can behave differently.
-
-The plain runs generated 1,056–1,436 decode tokens; DSpark generated 1,125
-with three drafts and 1,242 with seven. BF16 reductions and atomic routing
-can produce different greedy continuations, including between repeated
-requests. These results measure throughput, not output equivalence or a
-quality evaluation. The tests compare kernel/reference math, distributions,
-ring wraparound, and speculative state commits within numerical tolerances.
-
-To reproduce the repeated-request measurement, run from the checkout:
+Use `--native-fp4` on an SM120/121 GPU (RTX 5090 or compatible RTX Blackwell)
+to execute NVFP4 expert projections with native block-scaled E2M1 matrix
+instructions:
 
 ```bash
 EOLE_TORCH_COMPILE=1 EOLE_COMPILE_MODE=0 PYTHONPATH=. \
   python recipes/inkling2/predict.py --model /path/to/Inkling-2-Mini-eole \
-    --repeat 3 --max-new-tokens 2048 \
-    "Generate a 500 word text talking about George Orwell."
+    --native-fp4 --dspark --draft-tokens 7 --max-new-tokens 2048 \
+    "Write a Python command-line tool with tests."
 ```
 
-Add `--legacy-relative-attention` for the reference row, or `--dspark
---draft-tokens 3` / `--dspark --draft-tokens 7` for the speculative rows.
-All rows use native BF16 vocabulary weights; no INT8/INT4 head quantization
-is applied. The native expert checkpoint formats remain NVFP4/MXFP8.
+For a `PredictConfig` or YAML, set `block_float_expert_backend: native_fp4`.
+The default remains `weight_only`. The native backend requires BF16 compute,
+CUDA SM120/121, and Eole's existing routing extension. It needs no additional
+weights, vLLM installation, or new C++ extension build. Triton compiles new
+kernel shapes on first use; compile modes 0 and 2 support CUDA graph replay.
 
+The 20 physical NVFP4 expert layers use W4A4 arithmetic: input and intermediate
+activations are quantized with the reference fouroversix-MAE scale selection,
+with an outer scale per row and E4M3 scales per 16 values. Routed tokens are
+grouped on the GPU for both expert projections. The four physical MXFP8 layers
+retain their weight-only BF16 activation path. Dense projections, vocabulary
+weights and KV precision retain their existing settings.
 
-### Shared code, English and translation fixtures
+Activation quantization changes the target computation, so generated text and
+draft acceptance can differ from `weight_only`; no end-to-end quality score is
+claimed. The tests compare against independently dequantized W4A4 arithmetic,
+including zero rows, partial tiles, routing and graph replay with changed inputs.
+The quantization helpers are adapted from vLLM under Apache-2.0; the license is
+included in the source and package metadata.
 
-The benchmark runner reuses all three message bundles from
-[`mtp-sampling-fixtures.json`](../qwen38/mtp-sampling-fixtures.json): Python
-photo-archive tooling, an English mystery, and Chinese-to-English translation.
-System and user messages are preserved and rendered with Inkling's own chat
-template, with reasoning effort `none`.
+## RTX 5090 benchmark
 
-It matches the Qwen front-page benchmark's batch-one greedy selection,
-64,000-token configured context limit, 2,048-token output cap,
-`TRITON_DEFAULT_FP_FUSION=1`, 128-token warmup per fixture, and three measured
-repetitions. Medians exclude prefill and the first output token; request-local
-graph capture remains inside decode timing. Speculative phase-event profiling
-is disabled, matching the Qwen benchmark. The earlier Orwell diagnostic table
-had phase profiling enabled.
+Measured November 30, 2026 with the official mixed NVFP4/MXFP8 checkpoint,
+native BF16 vocabulary weights, PyTorch 2.15.0+cu132, Triton 3.9.0, compile
+mode 0, `TRITON_DEFAULT_FP_FUSION=1`, and batch-one greedy decoding.
 
-| Mode | Code tok/s | English tok/s | Translation tok/s |
+The benchmark reuses the code, English and translation message bundles from
+[`mtp-sampling-fixtures.json`](../qwen38/mtp-sampling-fixtures.json), preserving
+system/user messages and rendering Inkling's template with reasoning effort
+`none`. Each setting uses a fresh engine, a 128-token warmup per fixture,
+a 2,048-token output cap and three measured repetitions. Values are median
+decode tokens/s, excluding prefill and the first output token. Request-local
+graph capture remains inside the decode interval; phase-event profiling is off.
+
+| Expert backend | Mode | Code tok/s | English tok/s | Translation tok/s |
+| --- | --- | ---: | ---: | ---: |
+| Weight-only (default) | Plain | **145.2** | **144.5** | **144.9** |
+| Native FP4 | Plain | 138.7 | 140.2 | 140.0 |
+| Weight-only (default) | DSpark, 7 drafts | 90.4 | 105.6 | 91.7 |
+| Native FP4 | DSpark, 7 drafts | **104.5** | **113.7** | **113.5** |
+
+Native FP4 improves seven-draft throughput by 15.5%, 7.7% and 23.8%,
+respectively, but does not yet beat plain decoding. Plain throughput decreases
+by 3–4.5%, so weight-only remains the default. Native FP4 adds activation
+quantization and changes generated continuations; these are end-to-end
+throughput measurements, not an output-equivalence or quality evaluation.
+
+| Seven-draft backend | Code acceptance | English acceptance | Translation acceptance |
 | --- | ---: | ---: | ---: |
-| Plain, fused attention (default) | 148.8 | 147.9 | 147.6 |
-| DSpark, 3 drafts | 83.5 | 99.1 | 86.6 |
-| DSpark, 7 drafts | 85.5 | 105.3 | 73.1 |
+| Weight-only | 31.9% | 40.4% | 33.4% |
+| Native FP4 | 26.9% | 28.0% | 27.9% |
 
-| DSpark proposals | Code acceptance | English acceptance | Translation acceptance |
-| --- | ---: | ---: | ---: |
-| DSpark, 3 drafts | 49.1% | 64.5% | 51.7% |
-| DSpark, 7 drafts | 30.7% | 41.8% | 24.6% |
-
-Acceptance is the fraction of proposed draft tokens accepted, median over
-three runs. Plain decoding was faster on all three fixtures. Seven proposals
-helped code and English slightly relative to three, but hurt translation.
-These are execution-speed measurements, not a quality evaluation.
-All code and English runs reached the output cap; translation runs generated
-1,659–2,047 decode tokens, excluding the first. Peak allocated VRAM was
-18.55–18.68 GiB for plain decoding and 19.17–19.31 GiB for DSpark.
-
-Inkling bounds its actual per-visit cache allocation to the prompt plus output
-budget, within the configured context limit. Setting 64,000 therefore does not
-force a 64K cache allocation as in Qwen's fixed-cache path. Inkling also keeps
-its BF16 vocabulary head; the Qwen front-page table uses INT8 vocabulary heads.
-The models, tokenizers and speculative architectures differ, so these tables
-compare throughput on shared workloads rather than model quality or identical
-execution paths.
-
-Run all three decode modes from the checkout:
+Acceptance is the median fraction of proposed tokens accepted. All 36 measured
+requests completed. JSON reports retain per-request tokens, timing, generated
+text, acceptance, peak allocated VRAM, fixture hashes and runtime metadata.
 
 ```bash
-for mode in plain dspark3 dspark7; do
+for mode in plain dspark7; do
   EOLE_TORCH_COMPILE=1 EOLE_COMPILE_MODE=0 TRITON_DEFAULT_FP_FUSION=1 PYTHONPATH=. \
     python recipes/inkling2/benchmark.py --model /path/to/Inkling-2-Mini-eole \
       --mode "$mode" --output "/tmp/inkling-benchmark/$mode.json"
 done
 ```
 
-The JSON reports store every repetition's token count, decode time, acceptance,
-peak allocated GPU memory, and generated text, plus environment and fixture
-metadata. They are written to the selected output directory and are not bundled
-with the recipe.
-
+Repeat with `--native-fp4` and a different output directory for the native rows.
+`--mode dspark3` is also supported. The configured context limit is 64,000,
+but Inkling bounds actual per-visit cache allocation to prompt plus output
+budget. It does not allocate a full fixed 64K cache as Qwen does. Model,
+tokenizer and vocabulary-head differences also apply when comparing these
+results with Qwen's front-page table, which uses INT8 vocabulary heads.
 
 ### Verifier audit
 
@@ -224,14 +201,18 @@ projection input. Tests also cover graph replay and partial state commits at
 four- and eight-token verification widths, retaining the independent PyTorch
 comparison at width three.
 
-A fixed-block RTX 5090 microprofile (80 synthetic prefix tokens, 336 cache
-positions, 12 warmed graph replays, committing two inputs per replay) measured
-target verification plus commit at 15.9 ms for four tokens and 24.3 ms for eight. Expert gate/up and down projections
-occupied 6.4/12.7 ms of GPU time respectively. The current expert kernels unpack
-FP4 weights into BF16 and run BF16 matrix products; short verification blocks
-repeat these kernels per token. Native FP4 batched expert multiplication is the
-next performance target. The precision correction alone does not establish a
-throughput gain.
+A matched fixed-block RTX 5090 microprofile uses 80 synthetic prefix tokens,
+336 cache positions and 12 warmed graph replays, committing two inputs per
+replay. It isolates target verification plus commit from the drafter and
+vocabulary projection.
+
+| Verification width | Weight-only | Native FP4 | Reduction |
+| --- | ---: | ---: | ---: |
+| 4 tokens | 15.48 ms | 11.59 ms | 25.2% |
+| 8 tokens | 23.49 ms | 13.05 ms | 44.4% |
+
+Dense BF16 projections,
+attention and the four MXFP8 expert layers remain on their existing paths.
 
 As an independent check on the same code prompt and official checkpoint,
 the isolated vLLM reference with seven drafts accepted 32–37% of proposals

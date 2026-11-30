@@ -57,6 +57,7 @@ class BlockFloatExperts(nn.Module):
     def __init__(self, cfg, weight_format):
         super().__init__()
         experts, hidden, intermediate = cfg.num_experts, cfg.hidden_size, cfg.moe_transformer_ff
+        self.native_fp4 = False
         self._grouped_prefill = False
         self._ada_small_batch_tiles = False
         self.gate_softcap = cfg.layer_loop.gate_softcap
