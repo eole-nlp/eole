@@ -97,6 +97,11 @@ class RecurrentDraftHead(nn.Module):
         self.hidden_out = skip_init(nn.Linear, rank, hidden)
         self.rnn_proj = skip_init(nn.Linear, 2 * (rank + hidden), 3 * rank)
         self.dflare_norm = nn.RMSNorm(hidden, eps=config.norm_eps)
+        # vocab @ hidden_out folded once: [vocab_size, rank]. The per-step
+        # correction then reads rank columns instead of hidden, ~9x less HBM
+        # traffic per draft step.
+        self.folded_vocab = None
+        self.folded_vocab_src = None
 
     def propose(self, hidden, feature, anchor, vocabulary):
         rank = self.markov_w1.embedding_dim
@@ -117,7 +122,10 @@ class RecurrentDraftHead(nn.Module):
             forget, candidate, latent = raw.chunk(3, dim=-1)
             gate = forget.sigmoid()
             state = gate * state + (1 - gate) * candidate.tanh()
-            bias = F.linear(self.hidden_out(latent.tanh()), vocab).float()
+            if self.folded_vocab is None or self.folded_vocab_src is not vocabulary.weight:
+                self.folded_vocab = vocabulary.weight[: vocabulary.vocab_size].float() @ self.hidden_out.weight.float()
+                self.folded_vocab_src = vocabulary.weight
+            bias = F.linear(latent.tanh().float(), self.folded_vocab)
             prev = (base[:, step] + bias).to(hidden.dtype).argmax(dim=-1)
             tokens.append(prev[:, None])
         return tokens
