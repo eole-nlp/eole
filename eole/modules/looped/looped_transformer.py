@@ -96,14 +96,24 @@ class ShortConvolution(nn.Module):
         else:
             self.dynamic_taps = self.dynamic_taps.float()
 
-    def forward(self, x, cache, name, inputs=None, *, fast_decode=False):
+    def forward(self, x, cache, name, inputs=None, *, fast_decode=False, residual=None, out_dtype=None):
         taps = self.taps if self.project_taps is None else self.dynamic_taps
         if fast_decode and isinstance(cache, FixedVisitCache):
             from eole.triton.looped_decoder import conv_chunk, conv_step
 
             dynamic = self.project_taps(inputs) if self.project_taps is not None else None
             if cache.verifying:
-                return conv_chunk(x, cache.conv[name], cache.conv_chunks[name], taps, dynamic, self.heads, self.scale)
+                return conv_chunk(
+                    x,
+                    cache.conv[name],
+                    cache.conv_chunks[name],
+                    taps,
+                    dynamic,
+                    self.heads,
+                    self.scale,
+                    residual=residual,
+                    out_dtype=out_dtype,
+                )
             return conv_step(x, cache.conv[name], taps, dynamic, self.heads, self.scale)
         channels = x.float().transpose(1, 2).contiguous()
         history = cache.conv.get(name)
@@ -196,8 +206,9 @@ class RelativeBiasAttention(nn.Module):
         fused_decode = (
             fast_decode
             and self.fused_attention_decode
-            and positions.numel() == 1
-            and not cache.verifying
+            and positions.numel() <= 16
+            and (cache.verifying or positions.numel() == 1)
+            and isinstance(cache, FixedVisitCache)
             and cache.slots.numel() <= 8192
         )
         if fast_decode and isinstance(cache, FixedVisitCache) and not cache.verifying and positions.numel() == 1:
@@ -239,7 +250,10 @@ class RelativeBiasAttention(nn.Module):
 
         profiles = (relative @ self.relative_profiles).transpose(1, 2)
         if fused_decode:
-            from eole.triton.relative_attention import relative_attention_decode
+            from eole.triton.relative_attention import relative_attention_decode, write_normalized_kv
+
+            if cache.verifying:
+                write_normalized_kv(k, v, cache.key, cache.value, positions, self.window, self.qk_clip, self.eps)
 
             output = relative_attention_decode(q, cache.key, cache.value, profiles, sink, gate, positions, self.window)
             if getattr(self, "kernels", None) is not None:
@@ -285,7 +299,7 @@ class RelativeBiasAttention(nn.Module):
         return self.output((output.float() * gate.float().sigmoid()).to(output.dtype))
 
     def _project_inputs(self, queries, keys, values, fast_decode):
-        if fast_decode and queries.size(1) == 1 and getattr(self, "kernels", None) is not None:
+        if fast_decode and queries.size(1) <= 16 and getattr(self, "kernels", None) is not None:
             return self.kernels.projections(self, queries, keys, values)
         if fast_decode and queries is keys and queries is values:
             return F.linear(queries, self.input_weight).split(self.projection_sizes, dim=-1)
@@ -477,6 +491,17 @@ class BlockResidualLayer(nn.Module):
                     residual,
                     torch.float32,
                 )
+        elif fast_decode and cache.verifying:
+            output = self.attn_conv(
+                attended,
+                cache,
+                "attn",
+                fast_decode=True,
+                residual=None if self.boundary else residual,
+                out_dtype=torch.float32,
+            )
+            if self.boundary:
+                blocks.append(residual)
         else:
             output = self.attn_conv(attended, cache, "attn", fast_decode=fast_decode).float()
             if self.boundary:
@@ -504,6 +529,8 @@ class BlockResidualLayer(nn.Module):
             return conv_step_residual(
                 hidden, cache.conv["moe"], self.moe_conv.taps, None, None, self.moe_conv.scale, output, dtype
             )
+        if fast_decode and cache.verifying:
+            return self.moe_conv(hidden, cache, "moe", fast_decode=True, residual=output, out_dtype=dtype)
         return (output + self.moe_conv(hidden, cache, "moe", fast_decode=fast_decode)).to(dtype)
 
 

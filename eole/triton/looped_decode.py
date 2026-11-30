@@ -284,17 +284,18 @@ def _ll_gemm(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     BLOCK_K: tl.constexpr,
+    PART_K: tl.constexpr,
 ):
     # Low-latency dense BF16 GEMM for tiny M: A (M, K), B (N, K) row-major,
     # C (M, N). Rows of A beyond M are masked, so M=1 broadcasts through the
     # mma M dimension while weights are streamed exactly once.
     offs_m = tl.program_id(1) * BLOCK_M + tl.arange(0, BLOCK_M)
     offs_n = tl.program_id(0) * BLOCK_N + tl.arange(0, BLOCK_N)
-    offs_k = tl.arange(0, BLOCK_K)
+    offs_k = tl.program_id(2) * PART_K + tl.arange(0, BLOCK_K)
     a_ptrs = A + offs_m[:, None] * K + offs_k[None, :]
     b_ptrs = B + offs_n[:, None] * K + offs_k[None, :]
     acc = tl.zeros((BLOCK_M, BLOCK_N), tl.float32)
-    for k0 in range(0, K, BLOCK_K):
+    for k0 in range(0, PART_K, BLOCK_K):
         k = k0 + offs_k
         a = tl.load(a_ptrs, (offs_m[:, None] < M) & (k[None, :] < K), 0).to(tl.bfloat16)
         b = tl.load(b_ptrs, (offs_n[:, None] < N) & (k[None, :] < K), 0).to(tl.bfloat16)
@@ -302,7 +303,7 @@ def _ll_gemm(
         a_ptrs += BLOCK_K
         b_ptrs += BLOCK_K
     tl.store(
-        C + offs_m[:, None] * N + offs_n[None, :],
+        C + tl.program_id(2) * M * N + offs_m[:, None] * N + offs_n[None, :],
         acc.to(C.dtype.element_ty),
         (offs_m[:, None] < M) & (offs_n[None, :] < N),
     )
@@ -359,18 +360,36 @@ def ll_gemm(x, weight, out_dtype=None, block_n=64, block_k=128):
     if output_size >= 8192 or output_size < 2048:
         block_n = 32
     block_m = 16 if rows <= 16 else 64
+    # Narrow outputs otherwise leave most SMs idle. Split K deterministically
+    # for verification-sized batches, then reduce FP32 partials before casting.
+    splits = 1
+    if rows <= 16 and input_size >= 1024 and output_size <= 3072:
+        splits = 8 if output_size < 2048 else 4
+        block_n = 32
+    partials = flat.new_empty((splits, rows, output_size), dtype=torch.float32) if splits > 1 else None
     output = flat.new_empty((rows, output_size), dtype=out_dtype or x.dtype)
-    _ll_gemm[(triton.cdiv(output_size, block_n), triton.cdiv(rows, block_m))](
+    _ll_gemm[(triton.cdiv(output_size, block_n), triton.cdiv(rows, block_m), splits)](
         flat.contiguous(),
         weight.contiguous(),
-        output,
+        output if partials is None else partials,
         rows,
         output_size,
         input_size,
         block_m,
         block_n,
         block_k,
+        triton.cdiv(input_size, splits * block_k) * block_k,
         num_warps=8,
         num_stages=3,
     )
+    if partials is not None:
+        _ll_reduce[(triton.cdiv(rows * output_size, 256),)](partials, output, splits, rows * output_size, 256)
     return output.view(*x.shape[:-1], output_size)
+
+
+@triton.jit
+def _ll_reduce(P, Y, SPLITS: tl.constexpr, SIZE: tl.constexpr, BLOCK: tl.constexpr):
+    x = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
+    split = tl.arange(0, SPLITS)
+    partials = tl.load(P + split[:, None] * SIZE + x[None, :], x[None, :] < SIZE, 0)
+    tl.store(Y + x, tl.sum(partials, 0), x < SIZE)

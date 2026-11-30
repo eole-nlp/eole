@@ -88,18 +88,26 @@ can add first-use latency. Different reduction orders across execution
 paths can change greedy output.
 
 
-On Blackwell, single-token graph decode uses fused KV updates and split
-relative attention by default. Set `--legacy-relative-attention` (or
+On Blackwell, graph decode and verification blocks up to 16 tokens use
+split relative attention by default. Single-token decode also fuses KV updates.
+Set `--legacy-relative-attention` (or
 `relative_attention_backend="default"`) to use the reference attention path.
-Fixed caches above 8,192 positions and multi-token verification use the
-reference attention path automatically. The fused backend retains FP32
-probabilities through its value reduction, which can change greedy output.
+Visits with fixed caches above 8,192 positions use the reference attention
+path automatically. The fused backend retains FP32 probabilities through its value reduction, which can change greedy output.
 
 Decode has no vLLM dependency. On Hopper/Blackwell, the native kernels in
 `eole/triton/looped_decode.py` provide routing, block-float expert projections
 with softcapped SwiGLU, and small-batch BF16 dense projections. The supporting
 normalization, convolution and gate kernels live in `looped_decoder.py`;
 the split relative-attention kernel lives in `relative_attention.py`.
+
+DSpark uses a separate fixed-buffer graph for the complete drafter, including
+committed context updates and sequential recurrent sampling. The affine
+recurrent vocabulary correction is folded once at model load, including its
+bias. Context caches contain committed target features only; rejected
+proposals never enter them. Target convolution histories are committed with
+one batched copy kernel. CPU and non-graph execution retain an eager path.
+The generation log reports whether both drafter and verifier graphs captured.
 
 ## Native FP4 experts on Blackwell
 
@@ -150,21 +158,27 @@ graph capture remains inside the decode interval; phase-event profiling is off.
 
 | Expert backend | Mode | Code tok/s | English tok/s | Translation tok/s |
 | --- | --- | ---: | ---: | ---: |
-| Weight-only (default) | Plain | **145.2** | **144.5** | **144.9** |
-| Native FP4 | Plain | 138.7 | 140.2 | 140.0 |
-| Weight-only (default) | DSpark, 7 drafts | 90.4 | 105.6 | 91.7 |
-| Native FP4 | DSpark, 7 drafts | **104.5** | **113.7** | **113.5** |
+| Weight-only (default) | Plain | 143.1 | 143.5 | 143.5 |
+| Native FP4 | Plain | 138.2 | 137.7 | 137.8 |
+| Weight-only (default) | DSpark, 7 drafts | 131.0 | 123.3 | 117.2 |
+| Native FP4 | DSpark, 7 drafts | 176.3 | 197.6 | 187.2 |
 
-Native FP4 improves seven-draft throughput by 15.5%, 7.7% and 23.8%,
-respectively, but does not yet beat plain decoding. Plain throughput decreases
-by 3–4.5%, so weight-only remains the default. Native FP4 adds activation
-quantization and changes generated continuations; these are end-to-end
-throughput measurements, not an output-equivalence or quality evaluation.
+Compared with the earlier native-FP4 seven-draft results (104.5 / 113.7 /
+113.5 tok/s), the current medians improve by approximately 69% / 74% / 65%.
+Native FP4 plus DSpark is faster than plain decoding on these fixtures;
+weight-only DSpark remains slower. Plain throughput stays close to the earlier
+baseline (about 143–145 tok/s).
+
+Generated continuations and acceptance vary between runs. Native-FP4 code
+runs ranged from 162.8 to 204.7 tok/s; the table reports the median, not the
+best run. Folding and BF16 reduction order can change proposals, while W4A4
+also changes the target computation. These are speed measurements without
+an end-to-end quality or bit-identical-output claim.
 
 | Seven-draft backend | Code acceptance | English acceptance | Translation acceptance |
 | --- | ---: | ---: | ---: |
-| Weight-only | 31.9% | 40.4% | 33.4% |
-| Native FP4 | 26.9% | 28.0% | 27.9% |
+| Weight-only | 36.5% | 33.5% | 31.3% |
+| Native FP4 | 27.8% | 34.2% | 32.4% |
 
 Acceptance is the median fraction of proposed tokens accepted. All 36 measured
 requests completed. JSON reports retain per-request tokens, timing, generated
@@ -185,38 +199,38 @@ budget. It does not allocate a full fixed 64K cache as Qwen does. Model,
 tokenizer and vocabulary-head differences also apply when comparing these
 results with Qwen's front-page table, which uses INT8 vocabulary heads.
 
-### Verifier audit
+### Correctness and performance checks
 
-A controlled comparison of the recurrent draft head against the reference's
-folded-head kernels produced identical proposals for 281/281 sampled tokens.
-A reconstruction using reference-style feature mixing and residual normalization
-agreed on approximately 97–99% of sampled proposals. This is not a universal
-bit-exactness guarantee. Target block verification and sequential evaluation
-from identical caches changed 3 greedy decisions in 128 sampled positions;
-BF16 kernel/reduction differences remain observable.
+Tests check the folded affine bias and storage precision, fixed-buffer drafting
+against eager proposals through partial appends and sliding-window wraparound,
+and graph reuse after request reset. Multi-token relative attention is compared
+against independently constructed scores, including strided projections and
+ring caches. Target graph replay and accepted-state commits cover both
+weight-only and native FP4 verification.
 
-The audit corrected an intermediate BF16 round in DFlare feature mixing:
-weighted target features and their RMS normalization now stay FP32 until the
-projection input. Tests also cover graph replay and partial state commits at
-four- and eight-token verification widths, retaining the independent PyTorch
-comparison at width three.
+On the shared code fixture, a separate vLLM reference measured 175.2 tok/s
+plain and 301.7 tok/s with seven drafts, using BF16 KV and the same official
+checkpoint. Eole is closer after these changes but remains slower. These
+figures compare the same workload, not identical generated continuations.
 
-A matched fixed-block RTX 5090 microprofile uses 80 synthetic prefix tokens,
-336 cache positions and 12 warmed graph replays, committing two inputs per
-replay. It isolates target verification plus commit from the drafter and
-vocabulary projection.
+A separate Nsight Systems trace of warmed 2,048-token code requests measures
+full eight-input speculative cycles. Times below are sums of GPU kernel
+execution, except the explicitly identified gaps; profiler overhead applies.
 
-| Verification width | Weight-only | Native FP4 | Reduction |
-| --- | ---: | ---: | ---: |
-| 4 tokens | 15.48 ms | 11.59 ms | 25.2% |
-| 8 tokens | 23.49 ms | 13.05 ms | 44.4% |
+| Cost per cycle | Eole, native FP4 | vLLM |
+| --- | ---: | ---: |
+| Target plus vocabulary kernels | 12.30 ms | 9.00 ms |
+| Drafter/context kernels | 2.41 ms | 1.56 ms |
+| Commit/other kernels | 0.05 ms | 0.09 ms |
+| Time outside kernel execution | 1.76 ms | 0.21 ms |
+| Total cycle interval | 16.53 ms | 10.86 ms |
 
-Dense BF16 projections,
-attention and the four MXFP8 expert layers remain on their existing paths.
+The NVFP4 expert matrix products themselves are approximately matched
+(3.90 versus 3.88 ms/cycle). Remaining differences are in the target's other
+operations and graph scheduling, plus the drafter. The gaps above are not all
+CPU execution time. These cycle measurements complement throughput because
+acceptance and generated continuations differ.
 
-As an independent check on the same code prompt and official checkpoint,
-the isolated vLLM reference with seven drafts accepted 32–37% of proposals
-and decoded at 305–331 tok/s in two 2,048-token requests. Eole's earlier
-seven-draft code acceptance was 30.7%. Different target kernel arithmetic and
-continuations prevent an exact per-token comparison, but modest acceptance
-alone does not account for Eole's verifier cost.
+Validation: 1,007 CPU tests run, 116 skipped, no failures; 78 focused GPU tests
+passed on RTX 5090, with the final 19 Inkling/DSpark tests repeated after the
+last safety checks. No CUDA extension rebuild is required.

@@ -171,7 +171,11 @@ def inference_backend_summary(model, compile_enabled, compile_mode, speculative=
         stencil = "compiled PyTorch stencil + SiLU" if verifier == "compiled" else "PyTorch grouped conv1d + SiLU"
         lines.append(f"Inference conv verify: {stencil}")
     if dspark:
-        lines.append("Inference DSpark: eager drafter, target cache committed through the accepted prefix")
+        requested = compiled and compile_mode in ("0", "2")
+        lines.append(
+            f"Inference DSpark: full drafter CUDA graph requested={requested}, "
+            "target cache committed through the accepted prefix"
+        )
     elif speculative:
         mtp_recurrent = "compiled layers" if compiled and compile_mode in ("2", "3") else "eager"
         lines.append(

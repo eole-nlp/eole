@@ -1238,6 +1238,11 @@ class TransformerDecoder(DecoderBase):
             size = min(window + max(0, verify_width - 1), capacity) if window else capacity
             caches.append(FixedVisitCache.from_prefill(state, size, length, verify_width))
         self._visit_caches = caches
+        self._loop_history_commit = None
+        if verify_width and caches[0].key.is_cuda:
+            from eole.triton.looped_decoder import prepare_history_commit
+
+            self._loop_history_commit = prepare_history_commit(caches)
         self._fixed_visits = True
 
     def _replay_decoder(self, emb, kwargs, *, capture=True):
@@ -1766,8 +1771,16 @@ class TransformerDecoder(DecoderBase):
         if self._fixed_visits:
             # Speculative writes cannot overwrite the live prefix. Rewinding
             # the cursor hides rejected K/V and only convolution state needs copying.
-            for state in self._visit_caches:
-                state.commit_convolutions(committed)
+            descriptor = getattr(self, "_loop_history_commit", None)
+            if descriptor is not None:
+                from eole.triton.looped_decoder import commit_histories
+
+                commit_histories(descriptor, committed)
+                for state in self._visit_caches:
+                    state.verifying = False
+            else:
+                for state in self._visit_caches:
+                    state.commit_convolutions(committed)
         elif not committed:
             self._visit_caches = saved_visits
         else:

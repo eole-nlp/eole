@@ -627,6 +627,9 @@ class GeneratorLM(Inference):
                     if drafted
                 ]
                 self._log(f"{method} acceptance by draft position: " + ", ".join(position_rates))
+                state = getattr(dspark, "_graph_state", None)
+                if state is not None:
+                    self._log(f"DSpark drafter CUDA graph captured={state.graph.graph is not None}")
                 if dspark is not None and self.model.decoder.loop_verifier_graph_supported:
                     graph = self.model.decoder._verify_graph
                     self._log(f"DSpark verifier CUDA graph captured={graph is not None and graph.graph is not None}")

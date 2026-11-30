@@ -1,5 +1,6 @@
 """Fused pointwise operations for single-token Inkling 2 Mini decode."""
 
+import torch
 import triton
 import triton.language as tl
 
@@ -331,6 +332,7 @@ def _conv_chunk(
     TAPS,
     DYNAMIC,
     OUT,
+    RESIDUAL,
     C: tl.constexpr,
     K: tl.constexpr,
     CHUNK_STRIDE: tl.constexpr,
@@ -359,12 +361,15 @@ def _conv_chunk(
             # accepted prefix's new history is one contiguous slice per channel.
             tl.store(CHUNK + channel * CHUNK_STRIDE + tap, left, valid & (token == 0))
     tl.store(CHUNK + channel * CHUNK_STRIDE + K - 1 + token, x, valid)
-    tl.store(OUT + token * C + channel, (result + x) * SCALE, valid)
+    value = ((result + x) * SCALE).to(X.dtype.element_ty)
+    if RESIDUAL is not None:
+        value = value.to(tl.float32) + tl.load(RESIDUAL + token * C + channel, valid, 0).to(tl.float32)
+    tl.store(OUT + token * C + channel, value, valid)
 
 
-def conv_chunk(x, history, chunk, taps, dynamic, heads, scale):
+def conv_chunk(x, history, chunk, taps, dynamic, heads, scale, residual=None, out_dtype=None):
     channels, width = taps.shape
-    output = x.new_empty(x.shape)
+    output = x.new_empty(x.shape, dtype=out_dtype or x.dtype)
     block = 128
     _conv_chunk[(triton.cdiv(channels, block), x.size(1))](
         x.contiguous(),
@@ -373,6 +378,7 @@ def conv_chunk(x, history, chunk, taps, dynamic, heads, scale):
         taps,
         taps if dynamic is None else dynamic,
         output,
+        residual,
         channels,
         width,
         chunk.size(-1),
@@ -632,3 +638,40 @@ def sum_routes(values, weights, shape):
         values, weights, output, width, top, 128, triton.next_power_of_2(top), num_warps=4
     )
     return output
+
+
+@triton.jit
+def _commit_histories(TABLE, COMMITTED, B: tl.constexpr):
+    """Copy every visit's accepted convolution suffix in one launch."""
+    visit = tl.program_id(1)
+    desc = TABLE + visit * 5
+    destination = tl.load(desc).to(tl.pointer_type(tl.float32))
+    source = tl.load(desc + 1).to(tl.pointer_type(tl.float32))
+    size = tl.load(desc + 2)
+    width = tl.load(desc + 3)
+    chunk_width = tl.load(desc + 4)
+    x = tl.program_id(0) * B + tl.arange(0, B)
+    offset = x // width * chunk_width + COMMITTED + x % width
+    value = tl.load(source + offset, (x < size) & (COMMITTED > 0), 0)
+    tl.store(destination + x, value, (x < size) & (COMMITTED > 0))
+
+
+def prepare_history_commit(visits):
+    """Describe stable FP32 buffers once; the visits retain their storage lifetime."""
+    buffers = [(history, state.conv_chunks[name]) for state in visits for name, history in state.conv.items()]
+    if not buffers or any(
+        a.dtype != torch.float32
+        or b.dtype != torch.float32
+        or not a.is_contiguous()
+        or not b.is_contiguous()
+        or a.size(-1) == 0
+        for a, b in buffers
+    ):
+        return None
+    rows = [[a.data_ptr(), b.data_ptr(), a.numel(), a.size(-1), b.size(-1)] for a, b in buffers]
+    return torch.tensor(rows, dtype=torch.int64, device=buffers[0][0].device), max(a.numel() for a, b in buffers)
+
+
+def commit_histories(descriptor, committed):
+    table, size = descriptor
+    _commit_histories[(triton.cdiv(size, 256), table.size(0))](table, committed, 256, num_warps=4)
