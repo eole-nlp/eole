@@ -1,3 +1,4 @@
+import ast
 import os
 from typing import Dict, List, Literal
 from pydantic import Field, field_validator, model_validator
@@ -156,7 +157,10 @@ class DataConfig(VocabConfig):  # , AllTransformsConfig):
         if isinstance(v, str):
             if v == "None":
                 return None  # not sure about this patch to allow forcing encoder/decoder to None (e.g. LM) # noqa: E501
-            w = eval(v)
+            try:
+                w = ast.literal_eval(v)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError(f"Invalid literal value: {v!r}") from exc
             return w
         return v
 

@@ -1,3 +1,4 @@
+import ast
 from typing import Dict, Union, Literal, Any, Annotated, List
 from pydantic import (
     Field,
@@ -706,7 +707,10 @@ class BaseModelConfig(Config):
             # not sure about this patch to allow forcing encoder/decoder to None
             if v == "None":
                 return None
-            w = eval(v)
+            try:
+                w = ast.literal_eval(v)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError(f"Invalid literal value: {v!r}") from exc
             return w
         return v
 

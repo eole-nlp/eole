@@ -1,5 +1,6 @@
 """Transforms relate to tokenization/subword."""
 
+import ast
 import re
 from eole.utils.logging import logger
 from eole.transforms import register_transform
@@ -90,9 +91,15 @@ class ONMTTokenizerConfig(BaseTokenizerConfig):
     def check_values(self):
         # TODO: this can probably be enhanced
         if isinstance(self.src_onmttok_kwargs, str):
-            self.src_onmttok_kwargs = eval(self.src_onmttok_kwargs)
+            try:
+                self.src_onmttok_kwargs = ast.literal_eval(self.src_onmttok_kwargs)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError("-src_onmttok_kwargs isn't a dict valid string.") from exc
         if isinstance(self.tgt_onmttok_kwargs, str):
-            self.tgt_onmttok_kwargs = eval(self.tgt_onmttok_kwargs)
+            try:
+                self.tgt_onmttok_kwargs = ast.literal_eval(self.tgt_onmttok_kwargs)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError("-tgt_onmttok_kwargs isn't a dict valid string.") from exc
         if not isinstance(self.src_onmttok_kwargs, dict):
             raise ValueError("-src_onmttok_kwargs isn't a dict valid string.")
         if not isinstance(self.tgt_onmttok_kwargs, dict):
