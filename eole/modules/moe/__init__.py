@@ -1,1 +1,1 @@
-"""eole.modules.moe: Mixture-of-experts layer, executor interface/registry and expert placement/caching."""
+"""eole.modules.moe.moe: Mixture-of-experts layer, executor interface/registry and expert placement/caching."""
