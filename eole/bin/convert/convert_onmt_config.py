@@ -1,3 +1,4 @@
+import ast
 from eole.bin import BaseBin, register_bin
 import yaml
 from eole.config.run import TrainConfig
@@ -108,7 +109,7 @@ class OnmtConfigConverter(BaseBin):
                                 try:
                                     # handle edge cases like {src,tgt}_onmttok_kwargs
                                     # str to dict conversion
-                                    v = eval(v)
+                                    v = ast.literal_eval(v)
                                 except Exception:
                                     pass
                                 new_config["transforms_configs"][t_name][k] = v
