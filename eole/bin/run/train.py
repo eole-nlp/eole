@@ -137,6 +137,12 @@ def train(config: TrainConfig):
     Args:
         config: Full TrainConfig namespace with all training parameters.
     """
+    if config.training.comet_data is not None:
+        from eole.train_comet import train_comet
+
+        init_logger(config.log_file)
+        return train_comet(config)
+
     # Initialize training setup
     setup = TrainingSetup(config)
     setup.initialize()

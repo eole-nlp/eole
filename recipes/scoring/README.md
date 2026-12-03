@@ -17,6 +17,8 @@ Hosted scorer model collections:
 
 ## Native COMET
 
+See the [COMET-26 recipe](comet26/README.md) for the WMT26-adapted Kiwi and XCOMET release.
+
 See [`comet_native/`](comet_native/) for native scoring with converted
 [Unbabel COMET](https://github.com/Unbabel/COMET) / COMET-KIWI / XCOMET models:
 

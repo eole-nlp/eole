@@ -1,0 +1,23 @@
+seed: 42
+share_vocab: true
+src_vocab: "${COMET_BASE}/vocab.txt"
+data: {}
+
+training:
+  train_from: "${COMET_BASE}"
+  model_path: "${COMET_OUT}"
+  comet_data: "${COMET_DATA}"
+
+  world_size: 1
+  gpu_ranks: [0]
+  compute_dtype: fp16
+  save_format: safetensors
+
+  train_steps: 480
+  batch_size: 64
+  valid_batch_size: ${COMET_BATCH}
+  optim: adamw
+  learning_rate: 0.00000366
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  use_amp: false

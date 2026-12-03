@@ -1,0 +1,102 @@
+{
+  "wmt26_filter_revision": "63aa5d24311a7e7e3e8173528f3771c7e8b4be78",
+  "seed": 42,
+  "held_out": {
+    "news": {
+      "rows": 6658,
+      "documents": [
+        "news_###_ct24-cs.227705",
+        "news_###_ct24-cs.227971",
+        "news_###_heraldscotland.com.122978",
+        "news_###_jingji_guancha_bao-zh-01.54560",
+        "news_###_jingji_guancha_bao-zh-01.54587",
+        "news_###_newrepublic.com.18633",
+        "news_###_radio_praha-cs.23924",
+        "news_###_respekt-cs.15663"
+      ],
+      "directions": {
+        "ces_Latn---deu_Latn": 154,
+        "ces_Latn---ukr_Cyrl": 85,
+        "ces_Latn---vie_Latn": 54,
+        "eng_Latn---arz_Arab": 503,
+        "eng_Latn---bel_Cyrl": 274,
+        "eng_Latn---ces_Latn": 116,
+        "eng_Latn---deu_Latn": 296,
+        "eng_Latn---ekk_Latn": 311,
+        "eng_Latn---hye_Armn": 306,
+        "eng_Latn---ind_Latn": 574,
+        "eng_Latn---isl_Latn": 329,
+        "eng_Latn---jpn_Jpan": 524,
+        "eng_Latn---kaz_Cyrl": 310,
+        "eng_Latn---kor_Hang": 116,
+        "eng_Latn---lij_Latn": 322,
+        "eng_Latn---lld_Latn": 179,
+        "eng_Latn---rus_Cyrl": 469,
+        "eng_Latn---sme_Latn": 102,
+        "eng_Latn---tha_Thai": 552,
+        "eng_Latn---ukr_Cyrl": 412,
+        "eng_Latn---zho_Hans": 116,
+        "eng_Latn---zho_Hant_TW": 112,
+        "zho_Hans---jpn_Jpan": 442
+      },
+      "total_domain_rows": 64641
+    },
+    "software": {
+      "rows": 5537,
+      "documents": [
+        "software_###_3-web"
+      ],
+      "directions": {
+        "eng_Latn---arz_Arab": 558,
+        "eng_Latn---bel_Cyrl": 198,
+        "eng_Latn---deu_Latn": 110,
+        "eng_Latn---ekk_Latn": 308,
+        "eng_Latn---hye_Armn": 198,
+        "eng_Latn---ind_Latn": 660,
+        "eng_Latn---isl_Latn": 368,
+        "eng_Latn---jpn_Jpan": 603,
+        "eng_Latn---kaz_Cyrl": 418,
+        "eng_Latn---lij_Latn": 374,
+        "eng_Latn---lld_Latn": 110,
+        "eng_Latn---rus_Cyrl": 385,
+        "eng_Latn---sme_Latn": 44,
+        "eng_Latn---tha_Thai": 676,
+        "eng_Latn---ukr_Cyrl": 527
+      },
+      "total_domain_rows": 53285
+    }
+  },
+  "normalized_targets": {
+    "rows": 110115,
+    "clipped_low": 5117,
+    "clipped_high": 14050,
+    "low_anchor": -2.131709290198268,
+    "high_anchor": 0.8139728875833361
+  },
+  "files": {
+    "data/dev.jsonl": {
+      "rows": 2048,
+      "sha256": "5e8e6355a6471e610a0839c4a2ad4bf6eab09701deecaf20d4fdc193c3f87ace"
+    },
+    "data/news.jsonl": {
+      "rows": 6658,
+      "sha256": "ac2a55bc34541bd159024fee7d4acbb3a227f4ade34fbfb38fb1727f68e315c7"
+    },
+    "data/software.jsonl": {
+      "rows": 5537,
+      "sha256": "3344a117c938a7cd7411c46e3bd13a552c5f1c44fd51aa5a3b1527f69cc5c44c"
+    },
+    "grouped-data/train.jsonl": {
+      "rows": 24000,
+      "sha256": "daf698f0f73f1c003ebcb5d39e3b4314ba62f265e00381e570891a8d9e52643b"
+    },
+    "cesa/z-normalized/train-outputs.jsonl": {
+      "rows": 110115,
+      "sha256": "cffc27a21dc6e38404977fdb245e88883e0b2959b2e665456717ac9897376295"
+    },
+    "anchor-rows.jsonl": {
+      "rows": 108,
+      "sha256": "349e33ac2d582db1242a67fb0fa8891f38171b07fbf37375f75c105c50dff202"
+    }
+  }
+}

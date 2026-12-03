@@ -370,7 +370,7 @@ class MultiHeadedAttention(torch.nn.Module):
                 key,
                 value,
                 attn_mask=attn_mask,
-                dropout_p=self.dropout_p,
+                dropout_p=self.dropout_p if self.training else 0.0,
                 scale=self.scale,
             )
             attn = None

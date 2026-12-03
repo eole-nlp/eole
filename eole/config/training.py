@@ -149,6 +149,10 @@ class TrainingConfig(
         default=None,
         description="Pretrained model/checkpoint weights to continue training from.",
     )
+    comet_data: str | None = Field(
+        default=None,
+        description="Prepared COMET-26 directory for native frozen-encoder joint score-head training.",
+    )
     num_workers: int = Field(
         default=2, description="Number of workers for pytorch.DataLoader objects."
     )  # dataloading related stuff (move to dataloader config ?
