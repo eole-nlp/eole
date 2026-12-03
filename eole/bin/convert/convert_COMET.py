@@ -247,7 +247,9 @@ def _read_encoder_config(assets):
 class CometConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):
-        parser.add_argument("--model", type=str, required=True, help="COMET Hugging Face model ID or local checkpoint directory")
+        parser.add_argument(
+            "--model", type=str, required=True, help="COMET Hugging Face model ID or local checkpoint directory"
+        )
         parser.add_argument("--output", type=str, required=False, help="Output directory for converted model")
         parser.add_argument("--encoder_assets", help="Local HF encoder or native Eole scorer tokenizer assets")
         parser.add_argument("--token", type=str, default=None, help="Hugging Face token for gated models")
