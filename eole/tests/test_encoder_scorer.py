@@ -454,20 +454,26 @@ class TestEncoderScorer(unittest.TestCase):
         def _fake_forward(ids):
             calls.append(ids)
             logits = torch.tensor([[[4.0, 0.0, 0.0, 0.0], [0.0, 4.0, 0.0, 0.0], [4.0, 0.0, 0.0, 0.0]]])
-            return {"score": torch.tensor([0.5]), "logits": logits}
+            return {"score": torch.tensor([0.5]), "features": torch.tensor([[len(calls)]]), "logits": logits}
 
         model._unified_forward_from_ids = _fake_forward
         model._decode_xcomet_spans = lambda probs, input_ids, offsets, **kwargs: [
             [{"severity": "minor", "start": 0, "end": 3, "confidence": 1.0, "text": "bad"}]
         ]
 
-        result = model.predict_xcomet(
-            [{"mt_ids": [0, 2, 1], "src_ids": [0, 2, 1], "ref_ids": [0, 2, 1], "mt_offsets": [(0, 0), (0, 3), (0, 0)]}]
-        )
+        rows = [
+            {"mt_ids": [0, 2, 1], "src_ids": [0, 2, 1], "ref_ids": [0, 2, 1], "mt_offsets": [(0, 0), (0, 3), (0, 0)]}
+        ]
+        result = model.predict_xcomet(rows)
 
         self.assertEqual(len(calls), 3)
         self.assertAlmostEqual(result["scores"][0], 0.5 * 0.78 + (24 / 25) * 0.22, places=6)
         self.assertEqual(result["metadata"]["error_spans"][0][0]["severity"], "minor")
+        calls.clear()
+        features, penalties, scores = model.comet_head_inputs(rows)
+        torch.testing.assert_close(features, torch.tensor([[[1], [2], [3]]]))
+        self.assertEqual(penalties, result["metadata"]["mqm_scores"])
+        self.assertEqual(scores.tolist(), result["scores"])
 
 
 class TestDtypePropagation(unittest.TestCase):

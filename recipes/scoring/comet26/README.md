@@ -45,14 +45,23 @@ Use the same YAML for every size. `COMET_BATCH` controls native feature
 extraction. The release used 48 for Kiwi-22, 24 for the XL models, and
 16 for the XXL models.
 
-The YAML opts into native frozen-encoder head training with
-`training.comet_data`. The joint objective combines same-source and
-cross-source ranking with per-view scalar regression. XCOMET retains
-its original span head and inference blend. The trainer selects on
-WMT25 preference agreement and Spearman, evaluates both WMT26
-holdouts and human-written score anchors, and verifies the native
-export. It writes the model to `$COMET_OUT/selected` and the comparison
-to `$COMET_OUT/evaluation.json`.
+`training.comet_data` selects the COMET scoring objective in the regular
+`eole train` workflow. Eole loads the checkpoint vocabulary and SentencePiece
+transform, packs the native scorer inputs, and caches the frozen encoder
+features in `$COMET_OUT/features`. Start with a new output directory when
+moving from the earlier standalone trainer or changing the checkpoint or input.
+`training.batch_size` is the number of preference pairs sampled from each
+pair pool per scoring mode. Each batch also includes scalar examples.
+
+Eole runs the training loop, optimizer, gradient accumulation, and validation.
+The COMET objective combines same-source and cross-source ranking with per-view
+scalar regression. XCOMET retains its original span head and inference blend.
+Validation runs at updates 30, 60, 120, 240, 480, and the final configured update
+when reached. The scorer exporter uses WMT25 preference agreement and Spearman
+to select a head, evaluates the WMT26 news and software holdouts and the
+human-translation anchors, and checks the exported scores against the cached
+ones. The native FP16 scorer is written to `$COMET_OUT/selected` and the
+comparison to `$COMET_OUT/evaluation.json`.
 
 Reproducing the benchmark requires the release input versions and is
 subject to GPU numerical differences. See the [benchmark manifest](benchmark-manifest.json)

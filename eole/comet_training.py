@@ -7,27 +7,20 @@ import hashlib
 import json
 from pathlib import Path
 import random
-import re
 import shutil
 import unicodedata
 
 import numpy as np
 from safetensors.torch import load_file, save_file
 from scipy.stats import rankdata
-import sentencepiece as spm
 import torch
 from torch.nn import functional as F
 
 from eole.config.run import TrainConfig
+from eole.utils import Statistics
 from eole.models.model import EncoderScoringModel
-from eole.utils.comet_scorer import (
-    build_comet_sentencepiece_transform,
-    encode_comet_texts_to_ids,
-    encode_comet_texts_to_ids_and_offsets,
-)
+from eole.utils.comet_scorer import build_comet_sentencepiece_transform, build_comet_training_rows
 from eole.utils.logging import logger
-
-EOS_TOKEN = "</s>"
 
 
 def read(path):
@@ -43,52 +36,6 @@ def key(row):
     return row["lp"], row["doc"], row["segment"], row["system"]
 
 
-def make_sp(path):
-    sp = spm.SentencePieceProcessor()
-    sp.Load(str(path))
-    return sp
-
-
-def tokenize(sp, text):
-    """Replicates Eole's SentencePieceTransform._tokenize (splits on EOS)."""
-    parts = re.split("(" + re.escape(EOS_TOKEN) + ")", text)
-    tokens = []
-    for part in parts:
-        if not part:
-            continue
-        if part == EOS_TOKEN:
-            tokens.append(EOS_TOKEN)
-        else:
-            tokens.extend(sp.encode(part, out_type=str))
-    return tokens
-
-
-class KiwiTokenizer:
-    def __init__(self, base, model):
-        self.max_length = model.max_positions
-        self.vocab = model.vocabs["src"]
-        self.bos, self.eos = model.bos_id, model.eos_id
-        self.sp = make_sp(base / "sentencepiece.bpe.model")
-
-    def row_segments(self, row):
-        cap = self.max_length - 4
-        mt = [self.bos] + self.vocab(tokenize(self.sp, row["mt"])[:cap]) + [self.eos]
-        src = [self.bos] + self.vocab(tokenize(self.sp, row["src"])[:cap]) + [self.eos]
-        return mt, src
-
-
-def encode(rows, model, tokenizer):
-    mt = encode_comet_texts_to_ids_and_offsets([row["mt"] for row in rows], tokenizer, model)
-    src = encode_comet_texts_to_ids([row["src"] for row in rows], tokenizer, model)
-    result = []
-    for row, source, target in zip(rows, src, mt):
-        item = dict(mt_ids=target["ids"], mt_offsets=target["offsets"], mt_text=row["mt"], src_ids=source)
-        if "decode_token_ids" in target:
-            item["decode_token_ids"] = target["decode_token_ids"]
-        result.append(item)
-    return result
-
-
 def combined(head, features, penalty, weights):
     raw = head(features).squeeze(-1).clamp(max=1)
     if features.shape[1] == 1:
@@ -101,7 +48,7 @@ def combined(head, features, penalty, weights):
 def predict(head, cache, weights, device, score_fn=combined):
     output = []
     with torch.inference_mode():
-        for start in range(0, len(cache["ids"]), 256):
+        for start in range(0, len(cache["features"]), 256):
             sample = slice(start, start + 256)
             output.append(
                 score_fn(head, cache["features"][sample].to(device), cache["penalty"][sample].to(device), weights).cpu()
@@ -197,67 +144,82 @@ def pair_pools(rows, paired):
     return [[torch.tensor(sorted(set(pairs))) for pairs in by_cohort.values() if pairs] for by_cohort in (same, cross)]
 
 
-def choose_pairs(pool, count, device):
-    cohorts = torch.randint(len(pool), (count,)).tolist()
-    return torch.stack([pool[i][torch.randint(len(pool[i]), ()).item()] for i in cohorts]).to(device)
+def choose_pairs(pool, count, generator):
+    cohorts = torch.randint(len(pool), (count,), generator=generator).tolist()
+    return torch.stack([pool[i][torch.randint(len(pool[i]), (), generator=generator).item()] for i in cohorts])
 
 
-def train_candidate(original, training, dev, weights, device, score_fn, config):
-    running = config.training
-    torch.manual_seed(config.seed)
-    head = deepcopy(original).float().train()
-    inference = deepcopy(original)
-    optimizer = torch.optim.AdamW(
-        head.parameters(),
-        lr=running.learning_rate,
-        betas=(running.adam_beta1, running.adam_beta2),
-        eps=running.adam_eps,
-        weight_decay=running.weight_decay,
+def training_batches(training, count, seed):
+    generator = torch.Generator().manual_seed(seed)
+    while True:
+        batch = {}
+        for mode, (cache, same, cross) in training.items():
+            same_ids, cross_ids = [choose_pairs(pool, count, generator).flatten() for pool in (same, cross)]
+            batch[mode] = cache, torch.cat((same_ids, cross_ids))
+        yield batch, 0
+
+
+def sample_mode(cache, pairs, device):
+    # Draw scalar rows on the training device, interleaved with each mode's head forward.
+    scalar_ids = torch.randint(len(cache["features"]), (len(pairs) // 2,), device=device).cpu()
+    indices = torch.cat((pairs, scalar_ids))
+    return (
+        cache["features"][indices].to(device),
+        cache["penalty"][indices].to(device),
+        cache["target"][scalar_ids].to(device),
     )
-    pair_count = running.batch_size
-    scalar_count = 2 * pair_count
-    for step in range(1, running.train_steps + 1):
-        optimizer.zero_grad(set_to_none=True)
-        for cache, same, cross in training.values():
-            same_ids, cross_ids = [choose_pairs(pool, pair_count, device).flatten() for pool in (same, cross)]
-            scalar_ids = torch.randint(len(cache["ids"]), (scalar_count,), device=device)
-            indices = torch.cat((same_ids, cross_ids, scalar_ids))
-            scores = score_fn(head, cache["features"][indices], cache["penalty"][indices], weights)
-            same_scores, cross_scores, _ = scores.split((scalar_count, scalar_count, scalar_count))
 
-            def ranking_loss(values):
-                preferred, other = values.reshape(-1, 2).unbind(1)
-                return F.softplus((other - preferred) / 0.12).mean()
 
-            raw = head(cache["features"][scalar_ids]).squeeze(-1)
-            targets = cache["target"][scalar_ids, None].expand_as(raw)
-            loss = 0.65 * ranking_loss(same_scores) + 0.35 * ranking_loss(cross_scores)
-            loss += 0.5 * F.mse_loss(raw, targets)
-            (loss / len(training)).backward()
-        if running.max_grad_norm > 0:
-            torch.nn.utils.clip_grad_norm_(head.parameters(), running.max_grad_norm)
-        optimizer.step()
-        if step not in (30, 60, 120, 240, 480, running.train_steps):
-            continue
-        inference.load_state_dict(head.state_dict())
-        val = {
-            mode: evaluation.measures(predict(inference, cache, weights, device, score_fn).numpy())
-            for mode, (cache, _, evaluation) in dev.items()
-        }
-        state = {key: value.detach().cpu().clone() for key, value in inference.state_dict().items()}
-        yield step, val, state
+def ranking_loss(values):
+    preferred, other = values.reshape(-1, 2).unbind(1)
+    return F.softplus((other - preferred) / 0.12).mean()
+
+
+class CometObjective:
+    def __init__(self, original, weights, score_fn, device):
+        self.inference = original
+        self.weights = weights
+        self.score_fn = score_fn
+        self.device = device
+        self.best = None
+
+    @staticmethod
+    def batch_size(batch):
+        # Each batch has the same number of sampled pairs and scalar examples per mode.
+        return 1
+
+    def loss(self, head, batch):
+        losses = []
+        for cache, pairs in batch.values():
+            features, penalty, target = sample_mode(cache, pairs, self.device)
+            scores = self.score_fn(head, features, penalty, self.weights)
+            same, cross, _ = scores.chunk(3)
+            raw = head(features[-len(target) :]).squeeze(-1)
+            loss = 0.65 * ranking_loss(same) + 0.35 * ranking_loss(cross)
+            loss += 0.5 * F.mse_loss(raw, target[:, None].expand_as(raw))
+            losses.append(loss)
+        loss = torch.stack(losses).mean()
+        return loss, Statistics(loss=loss.detach().item(), n_batchs=1)
+
+    def validate(self, head, development, step):
+        self.inference.load_state_dict(head.state_dict())
+        metrics, gains = {}, []
+        for mode, (cache, evaluation, baseline) in development.items():
+            scores = predict(self.inference, cache, self.weights, self.device, self.score_fn)
+            validation = evaluation.measures(scores.numpy())
+            for metric in ("preference", "spearman"):
+                gains.append(validation[metric] - baseline[metric])
+                metrics[f"{mode}/{metric}"] = validation[metric]
+        criterion = min(gains), float(np.mean(gains))
+        logger.info("COMET step %d: minimum ranking gain %.5f, mean gain %.5f", step, *criterion)
+        if self.best is None or criterion > self.best[0]:
+            state = {key: value.detach().cpu().clone() for key, value in self.inference.state_dict().items()}
+            self.best = criterion, step, state
+        return Statistics(computed_metrics=metrics)
 
 
 def kiwi_score(head, features, _penalty, _weights):
     return head(features[:, 0]).squeeze(-1).float()
-
-
-def batches(scorer, rows, batch):
-    encoded = [scorer.row_segments(row) for row in rows]
-    order = sorted(range(len(rows)), key=lambda i: min(scorer.max_length, sum(map(len, encoded[i]))))
-    for start in range(0, len(order), batch):
-        locations = order[start : start + batch]
-        yield locations, [dict(mt_ids=encoded[i][0], src_ids=encoded[i][1]) for i in locations]
 
 
 def human_anchors(run):
@@ -280,14 +242,7 @@ def human_anchors(run):
 
 
 def input_batches(mode, rows, model, tokenizer, batch_size):
-    if model.class_identifier == "unified_metric":
-        yield from batches(tokenizer, rows, batch_size)
-        return
-    prepared = encode(rows, model, tokenizer)
-    if mode == "ref":
-        refs = encode_comet_texts_to_ids([row["ref"] for row in rows], tokenizer, model)
-        for item, ref in zip(prepared, refs, strict=True):
-            item["ref_ids"] = ref
+    prepared = build_comet_training_rows(rows, tokenizer, model, with_reference=mode == "ref")
     order = sorted(
         range(len(prepared)),
         key=lambda i: min(
@@ -303,46 +258,42 @@ def input_batches(mode, rows, model, tokenizer, batch_size):
 def capture(model, tokenizer, mode, rows, batch_size):
     values, penalty = torch.empty(len(rows)), torch.zeros(len(rows))
     features = None
-    views = []
-    hook = model.estimator.register_forward_pre_hook(lambda module, args: views.append(args[0].detach()))
-    dtype = next(model.estimator.parameters()).dtype
-    try:
-        for i, (indices, inputs) in enumerate(input_batches(mode, rows, model, tokenizer, batch_size)):
-            views.clear()
-            if model.class_identifier == "xcomet_metric":
-                result = model.predict_xcomet(inputs)
-                values[indices] = torch.tensor(result["scores"])
-                penalty[indices] = torch.tensor(result["metadata"]["mqm_scores"])
-            else:
-                values[indices] = model.predict_scores(inputs).float()
-            if len(views) != (3 if mode == "ref" else 1):
-                raise ValueError(f"{mode}: unexpected number of native score views")
-            if features is None:
-                features = torch.empty((len(rows), len(views), views[0].shape[-1]), dtype=dtype)
-            features[indices] = torch.stack(views, dim=1).to(device="cpu", dtype=dtype)
-            if i % 128 == 0:
-                logger.info("%s frozen features: %d / %d", mode, i * batch_size + len(indices), len(rows))
-    finally:
-        hook.remove()
+    for i, (indices, inputs) in enumerate(input_batches(mode, rows, model, tokenizer, batch_size)):
+        batch_features, batch_penalty, batch_scores = model.comet_head_inputs(inputs)
+        values[indices] = batch_scores.cpu().float()
+        penalty[indices] = torch.tensor(batch_penalty)
+        if batch_features.shape[1] != (3 if mode == "ref" else 1):
+            raise ValueError(f"{mode}: unexpected number of native score views")
+        if features is None:
+            features = torch.empty((len(rows), *batch_features.shape[1:]), dtype=batch_features.dtype)
+        features[indices] = batch_features.cpu()
+        if i % 128 == 0:
+            logger.info("%s frozen features: %d / %d", mode, i * batch_size + len(indices), len(rows))
     if features is None or not torch.isfinite(values).all():
         raise ValueError(f"{mode}: no native scores or non-finite scores")
-    return dict(features=features, original=values, penalty=penalty, ids=list(range(len(rows))))
+    return dict(features=features, original=values, penalty=penalty)
 
 
 def cache_split(out, name, model, tokenizer, rows, modes, batch_size, base):
     result = {}
     weights = base / "model.00.safetensors"
-    identity = weights.stat()
+    assets = [weights, base / "config.json", base / "vocab.json"]
+    assets.extend(base.glob("sentencepiece*.model"))
+    if (base / "tokenizer.json").exists():
+        assets.append(base / "tokenizer.json")
+    identity = [
+        (asset.name, asset.stat().st_size, asset.stat().st_mtime_ns) for asset in sorted(assets) if asset.exists()
+    ]
     device = next(model.parameters()).device
     hardware = torch.cuda.get_device_name(device) if device.type == "cuda" else "cpu"
     for mode in modes:
         subset = [r for r in rows if mode == "qe" or "ref" in r]
         digest = hashlib.sha256(json.dumps(subset, sort_keys=True).encode()).hexdigest()
         stamp = [
+            2,
             digest,
             str(weights.resolve()),
-            identity.st_size,
-            identity.st_mtime_ns,
+            identity,
             batch_size,
             hardware,
             str(torch.__version__),
@@ -351,7 +302,9 @@ def cache_split(out, name, model, tokenizer, rows, modes, batch_size, base):
         if path.exists():
             cached = torch.load(path, weights_only=True)
             if cached.get("stamp") != stamp:
-                raise ValueError(f"Stale COMET cache at {path}. Use a new training.model_path.")
+                raise ValueError(
+                    f"Stale COMET cache at {path}. Choose a new training.model_path or remove the stale feature cache."
+                )
         else:
             cached = capture(model, tokenizer, mode, subset, batch_size)
             cached["stamp"] = stamp
@@ -362,7 +315,7 @@ def cache_split(out, name, model, tokenizer, rows, modes, batch_size, base):
     return result
 
 
-def normalized_training(root, cached_modes, device):
+def normalized_training(root, cached_modes):
     label_dir = root / "cesa/z-normalized"
     metadata = json.loads((label_dir / "manifest.json").read_text())
     low, high = metadata["low_anchor"], metadata["high_anchor"]
@@ -386,10 +339,8 @@ def normalized_training(root, cached_modes, device):
         same, cross = pair_pools(subset, mode == "ref")
         if not same or not cross:
             raise ValueError(f"{mode}: missing pairwise ranking supervision")
-        train_cache = {k: cache[k][keep].to(device) for k in ("features", "penalty", "original")}
-        train_cache.update(
-            ids=keep, target=torch.tensor([row.get("target", row["gold"] / 100) for row in subset], device=device)
-        )
+        train_cache = {k: cache[k][keep] for k in ("features", "penalty")}
+        train_cache["target"] = torch.tensor([row.get("target", row["gold"] / 100) for row in subset])
         result[mode] = train_cache, same, cross
         logger.info(
             "%s: %d training rows, %d same-source pairs, %d cross-source pairs",
@@ -401,20 +352,16 @@ def normalized_training(root, cached_modes, device):
     return result
 
 
-def scorer_components(base, device, model=None):
-    if model is None:
-        model = EncoderScoringModel.from_model_dir(str(base), device, "fp16")
+def scorer_components(base, device):
+    model = EncoderScoringModel.from_model_dir(str(base), device, "fp16")
     if model.class_identifier == "xcomet_metric":
-        return (
-            model,
-            build_comet_sentencepiece_transform(model, str(base)),
-            ("qe", "ref"),
-            model.score_weights,
-            combined,
-        )
-    if model.class_identifier == "unified_metric" and model.input_segments == ["mt", "src"]:
-        return model, KiwiTokenizer(base, model), ("qe",), None, kiwi_score
-    raise ValueError("COMET training requires a native XCOMET or source+hypothesis Kiwi checkpoint")
+        modes, weights, score_fn = ("qe", "ref"), model.score_weights, combined
+    elif model.class_identifier == "unified_metric" and model.input_segments == ["mt", "src"]:
+        modes, weights, score_fn = ("qe",), None, kiwi_score
+    else:
+        raise ValueError("COMET training requires a native XCOMET or source+hypothesis Kiwi checkpoint")
+    tokenizer = build_comet_sentencepiece_transform(model, str(base))
+    return model, tokenizer, modes, weights, score_fn
 
 
 def save_model(base, out, estimator):
@@ -455,27 +402,8 @@ def verify(selected, inputs, expected, batch_size, device):
     return dict(rows=len(errors), max_error=maximum)
 
 
-def train_comet(config: TrainConfig):
+def prepare_comet_training(config: TrainConfig, device):
     running = config.training
-    if (
-        running.world_size != 1
-        or len(running.gpu_ranks) > 1
-        or running.optim != "adamw"
-        or running.batch_type != "sents"
-        or running.accum_count != [1]
-        or running.decay_method != "none"
-    ):
-        raise ValueError(
-            "Native COMET head training requires one device, AdamW, sentence batches, "
-            "one accumulation step, and a constant learning rate"
-        )
-    if running.compute_dtype != torch.float16 or running.save_format != "safetensors":
-        raise ValueError("Native COMET head training requires FP16 scoring and safetensors export")
-    if min(running.train_steps, running.batch_size, running.valid_batch_size) < 1:
-        raise ValueError("COMET training steps and batch sizes must be positive")
-    device = torch.device("cuda", running.gpu_ranks[0]) if running.gpu_ranks else torch.device("cpu")
-    if running.train_from is None:
-        raise ValueError("COMET training requires training.train_from")
     root, base, out = map(Path, (running.comet_data, running.train_from, running.model_path))
     if (out / "selected").resolve() == base.resolve():
         raise ValueError("COMET output would overwrite the starting checkpoint")
@@ -483,66 +411,105 @@ def train_comet(config: TrainConfig):
     features = out / "features"
     features.mkdir(exist_ok=True)
     model, tokenizer, modes, weights, score_fn = scorer_components(base, device)
-    original = deepcopy(model.estimator).requires_grad_(True).eval()
+    original = deepcopy(model.estimator).eval()
+    config.model = model.model_config
+    vocabs = model.vocabs
 
-    def prepare(name, rows, view_modes=modes):
-        return cache_split(features, name, model, tokenizer, rows, view_modes, running.valid_batch_size, base)
-
-    train_features = prepare("train", read(root / "grouped-data/train.jsonl"))
-    splits = {name: prepare(name, read(root / "data" / f"{name}.jsonl")) for name in ("dev", "news", "software")}
+    train_features = cache_split(
+        features,
+        "train",
+        model,
+        tokenizer,
+        read(root / "grouped-data/train.jsonl"),
+        modes,
+        running.valid_batch_size,
+        base,
+    )
+    splits = {
+        name: cache_split(
+            features,
+            name,
+            model,
+            tokenizer,
+            read(root / "data" / f"{name}.jsonl"),
+            modes,
+            running.valid_batch_size,
+            base,
+        )
+        for name in ("dev", "news", "software")
+    }
     human, _ = human_anchors(root)
-    anchors = {name: prepare(f"{name}-human", rows, ("qe",))["qe"][0] for name, rows in human.items()}
+    anchors = {
+        name: cache_split(features, f"{name}-human", model, tokenizer, rows, ("qe",), running.valid_batch_size, base)[
+            "qe"
+        ][0]
+        for name, rows in human.items()
+    }
     del model, tokenizer
     if device.type == "cuda":
         torch.cuda.empty_cache()
-    train = normalized_training(root, train_features, device)
-    del train_features
-    development = {
-        mode: (cache, rows, Evaluation(rows, mae_protocol="esa-merged"))
-        for mode, (cache, rows) in splits["dev"].items()
-    }
-    baseline = {}
-    for mode, (cache, _, evaluation) in development.items():
+    train = normalized_training(root, train_features)
+    development = {}
+    for mode, (cache, rows) in splits.pop("dev").items():
+        evaluation = Evaluation(rows, mae_protocol="esa-merged")
         scores = predict(original, cache, weights, device, score_fn).float()
         torch.testing.assert_close(scores, cache["original"], atol=0.002, rtol=0)
-        baseline[mode] = evaluation.measures(cache["original"].numpy())
-    best = None
-    for step, validation, state in train_candidate(original, train, development, weights, device, score_fn, config):
-        gains = [validation[m][metric] - baseline[m][metric] for m in modes for metric in ("preference", "spearman")]
-        criterion = min(gains), float(np.mean(gains))
-        logger.info("COMET step %d: minimum ranking gain %.5f, mean gain %.5f", step, *criterion)
-        if best is None or criterion > best[0]:
-            best = criterion, step, state
-    _, step, state = best
-    tuned = deepcopy(original)
-    tuned.load_state_dict(state)
-    holdout = {}
-    expected = {}
-    inputs = {}
-    for domain in ("news", "software"):
-        holdout[domain] = {}
-        for mode, (cache, rows) in splits[domain].items():
-            values = predict(tuned, cache, weights, device, score_fn).numpy()
-            evaluation = Evaluation(rows)
-            m = dict(
-                rows=len(rows),
-                original=evaluation.measures(cache["original"].numpy()),
-                tuned=evaluation.measures(values),
-            )
-            if mode == "qe":
-                m["human_median"] = {
-                    "original": float(np.median(anchors[domain]["original"].numpy())),
-                    "tuned": float(np.median(predict(tuned, anchors[domain], weights, device, score_fn).numpy())),
-                }
-            holdout[domain][mode] = m
-            if domain == "news":
-                inputs[mode], expected[mode] = rows, values
-    del train, development, splits, anchors, original, tuned
-    if device.type == "cuda":
-        torch.cuda.empty_cache()
-    selected = out / "selected"
-    save_model(base, selected, state)
-    checked = verify(selected, inputs, expected, running.valid_batch_size, device)
-    summary = dict(selected_update=step, holdout=holdout, native_verification=checked)
-    (out / "evaluation.json").write_text(json.dumps(summary, indent=2) + "\n")
-    logger.info("COMET checkpoint selected at step %d. Eole scorer saved to %s", step, selected)
+        development[mode] = cache, evaluation, evaluation.measures(cache["original"].numpy())
+    objective = CometObjective(original, weights, score_fn, device)
+    batches = training_batches(train, running.batch_size, config.seed)
+    saver = CometModelSaver(base, out, objective, splits, anchors, running.valid_batch_size)
+    return deepcopy(original).float().requires_grad_(True), vocabs, objective, batches, development, saver
+
+
+class CometModelSaver:
+    """Export the WMT25-selected head with its original frozen checkpoint."""
+
+    def __init__(self, base, out, objective, splits, anchors, batch_size):
+        self.base = base
+        self.out = out
+        self.objective = objective
+        self.splits = splits
+        self.anchors = anchors
+        self.batch_size = batch_size
+
+    def save(self, step, moving_average=None):
+        if self.objective.best is None:
+            raise ValueError(f"No COMET validation result available after step {step}")
+        _, step, state = self.objective.best
+        tuned = self.objective.inference
+        tuned.load_state_dict(state)
+        self._export(step, tuned, state)
+
+    def _export(self, step, tuned, state):
+        weights, device, score_fn = self.objective.weights, self.objective.device, self.objective.score_fn
+        holdout = {}
+        expected = {}
+        inputs = {}
+        for domain in ("news", "software"):
+            holdout[domain] = {}
+            for mode, (cache, rows) in self.splits[domain].items():
+                values = predict(tuned, cache, weights, device, score_fn).numpy()
+                evaluation = Evaluation(rows)
+                m = dict(
+                    rows=len(rows),
+                    original=evaluation.measures(cache["original"].numpy()),
+                    tuned=evaluation.measures(values),
+                )
+                if mode == "qe":
+                    m["human_median"] = {
+                        "original": float(np.median(self.anchors[domain]["original"].numpy())),
+                        "tuned": float(
+                            np.median(predict(tuned, self.anchors[domain], weights, device, score_fn).numpy())
+                        ),
+                    }
+                holdout[domain][mode] = m
+                if domain == "news":
+                    inputs[mode], expected[mode] = rows, values
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        selected = self.out / "selected"
+        save_model(self.base, selected, state)
+        checked = verify(selected, inputs, expected, self.batch_size, device)
+        summary = dict(selected_update=step, holdout=holdout, native_verification=checked)
+        (self.out / "evaluation.json").write_text(json.dumps(summary, indent=2) + "\n")
+        logger.info("COMET checkpoint selected at step %d. Eole scorer saved to %s", step, selected)

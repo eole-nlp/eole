@@ -14,6 +14,7 @@ training:
   save_format: safetensors
 
   train_steps: 480
+  valid_steps: [30, 60, 120, 240, 480]
   batch_size: 64
   valid_batch_size: ${COMET_BATCH}
   optim: adamw

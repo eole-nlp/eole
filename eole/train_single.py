@@ -179,6 +179,20 @@ def main(config: TrainConfig, device_id: int):
 
         init_logger(config.log_file, log_level=logging.WARNING)
 
+    if config.training.comet_data is not None:
+        from eole.comet_training import prepare_comet_training
+
+        device = torch.device("cpu" if device_id < 0 else f"cuda:{device_id}")
+        model, vocabs, objective, train_iter, valid_iter, saver = prepare_comet_training(config, device)
+        torch.manual_seed(config.seed)
+        optim = Optimizer.from_config(model, config, use_optimi=False)
+        trainer = build_trainer(config, device_id, model, vocabs, optim, model_saver=saver, batch_objective=objective)
+        steps = config.training.train_steps
+        schedule = config.training.valid_steps
+        validation = set(range(schedule, steps, schedule) if isinstance(schedule, int) else schedule)
+        validation.add(steps)
+        return _run_training(config, trainer, train_iter, valid_iter, validation, save_checkpoint_steps=0)
+
     # Initialize training components
     initializer = TrainingInitializer(config)
     context = initializer.initialize()
@@ -236,20 +250,26 @@ def main(config: TrainConfig, device_id: int):
         device_id=device_id,
     )
 
-    # Log training start
-    _log_training_start(context.config.training)
+    _run_training(
+        context.config,
+        trainer,
+        train_iter,
+        valid_iter,
+        context.config.training.valid_steps,
+        context.config.training.save_checkpoint_steps,
+    )
 
-    # Calculate training steps
-    train_steps = _calculate_train_steps(context.config.training.train_steps, context.config.training.single_pass)
 
-    # Start training
+def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_checkpoint_steps):
+    _log_training_start(config.training)
+    train_steps = _calculate_train_steps(config.training.train_steps, config.training.single_pass)
     try:
         trainer.train(
             train_iter,
             train_steps,
-            save_checkpoint_steps=context.config.training.save_checkpoint_steps,
+            save_checkpoint_steps=save_checkpoint_steps,
             valid_iter=valid_iter,
-            valid_steps=context.config.training.valid_steps,
+            valid_steps=valid_steps,
         )
     finally:
         trainer.report_manager.close()
