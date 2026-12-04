@@ -1,4 +1,3 @@
-from functools import partial
 import os
 
 from tokenizers import Tokenizer
@@ -49,15 +48,20 @@ def build_comet_sentencepiece_transform(model, model_dir):
     return transform
 
 
-def encode_comet_texts_to_ids(texts, tokenizer, model, *, reserve_pair_space=False):
+def uses_kiwi_pair_inputs(model):
+    return getattr(model, "class_identifier", None) == "unified_metric" and model.input_segments == ["mt", "src"]
+
+
+def encode_comet_texts_to_ids(texts, tokenizer, model):
     bos_id = model.bos_id
     eos_id = model.eos_id
     max_length = model.max_length
     vocab = model.vocabs["src"]
     encoded = []
+    reserve_pair_space = uses_kiwi_pair_inputs(model)
     for text in texts:
         if reserve_pair_space:
-            # Kiwi training preserves literal EOS and reserves space for the packed pair.
+            # Kiwi preserves literal EOS and reserves space for the packed pair.
             pieces = tokenizer._tokenize(text, preserve_trailing_space=False)[: model.max_positions - 4]
         else:
             pieces = tokenizer.tokenize_string(text, side="src", is_train=False)
@@ -67,11 +71,7 @@ def encode_comet_texts_to_ids(texts, tokenizer, model, *, reserve_pair_space=Fal
 
 
 def build_comet_training_rows(rows, tokenizer, model, with_reference=False):
-    if model.class_identifier == "unified_metric":
-        encode_context = encode_target = partial(encode_comet_texts_to_ids, reserve_pair_space=True)
-    else:
-        encode_context = encode_comet_texts_to_ids
-        encode_target = encode_comet_texts_to_ids_and_offsets
+    encode_target = encode_comet_texts_to_ids if uses_kiwi_pair_inputs(model) else encode_comet_texts_to_ids_and_offsets
     return build_segment_rows(
         [row["mt"] for row in rows],
         [row["src"] for row in rows],
@@ -79,7 +79,7 @@ def build_comet_training_rows(rows, tokenizer, model, with_reference=False):
         tokenizer,
         model,
         encode_target,
-        encode_context_fn=encode_context,
+        encode_context_fn=encode_comet_texts_to_ids,
     )
 
 

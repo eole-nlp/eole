@@ -1,17 +1,42 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from copy import deepcopy
 from unittest.mock import Mock
 
+from safetensors.torch import load_file, save_file
 import torch
 from torch.nn import functional as F
 
-from eole.comet_training import CometObjective, combined, sample_mode, training_batches
+from eole.comet_training import CometObjective, combined, sample_mode, save_model, training_batches
 from eole.trainer import Trainer, TrainerConfig
 from eole.utils import Statistics
 from eole.utils.optimizers import Optimizer
 
 
 class TestCometTraining(unittest.TestCase):
+    def test_export_converts_fp32_checkpoint_and_preserves_integer_buffers(self):
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp) / "base"
+            base.mkdir()
+            out = Path(tmp) / "selected"
+            config = {"training": {"compute_dtype": "fp32"}}
+            (base / "config.json").write_text(json.dumps(config))
+            save_file(
+                {"encoder.weight": torch.ones(2), "estimator.weight": torch.ones(2), "buffer": torch.zeros(1).long()},
+                base / "model.00.safetensors",
+            )
+
+            save_model(base, out, {"weight": torch.full((2,), 0.5)})
+
+            state = load_file(out / "model.00.safetensors")
+            torch.testing.assert_close(state["encoder.weight"], torch.ones(2, dtype=torch.float16))
+            torch.testing.assert_close(state["estimator.weight"], torch.full((2,), 0.5, dtype=torch.float16))
+            self.assertEqual(state["buffer"].dtype, torch.long)
+            self.assertEqual(json.loads((out / "config.json").read_text())["training"]["compute_dtype"], "fp16")
+            self.assertEqual(json.loads((base / "config.json").read_text()), config)
+
     def test_shared_trainer_matches_joint_head_update_with_accumulation(self):
         generator = torch.Generator().manual_seed(7)
         device = torch.device("cpu")

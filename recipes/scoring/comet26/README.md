@@ -31,6 +31,12 @@ authored or human-post-edited references.
 
 ## Convert the original model and train
 
+Install SciPy for the ranking metrics used during training and evaluation.
+
+```bash
+python -m pip install scipy
+```
+
 ```bash
 export COMET_BASE=/path/to/native-base
 export COMET_OUT=/path/to/training-output

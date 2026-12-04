@@ -370,12 +370,20 @@ def save_model(base, out, estimator):
     state = load_file(str(base / name))
     for key, value in estimator.items():
         key = f"estimator.{key}"
-        state[key] = value.to(state[key].dtype)
+        state[key] = value
+    for key, value in state.items():
+        if value.is_floating_point():
+            state[key] = value.to(torch.float16)
     temporary = out / "model.safetensors.tmp"
     save_file(state, str(temporary), metadata={"format": "pt"})
     temporary.replace(out / name)
+    config = json.loads((base / "config.json").read_text())
+    config.setdefault("training", {})["compute_dtype"] = "fp16"
+    temporary_config = out / "config.json.tmp"
+    temporary_config.write_text(json.dumps(config, indent=2) + "\n")
+    temporary_config.replace(out / "config.json")
     for asset in base.iterdir():
-        if asset.is_file() and asset.name != name:
+        if asset.is_file() and asset.name not in {name, "config.json"}:
             path = out / asset.name
             if not path.exists():
                 try:
