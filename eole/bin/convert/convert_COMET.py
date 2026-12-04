@@ -225,23 +225,49 @@ def _convert_state_dict(state_dict, model_config):
     return converted
 
 
+def _read_encoder_config(assets):
+    with open(os.path.join(assets, "config.json"), encoding="utf-8") as stream:
+        config = json.load(stream)
+    model = config.get("model", {})
+    if model.get("architecture") != "transformer_encoder_scorer":
+        return config, False
+    encoder = model["encoder"]
+    return {
+        "architectures": [model["encoder_architecture"]],
+        "hidden_size": encoder["hidden_size"],
+        "num_hidden_layers": encoder["layers"],
+        "num_attention_heads": encoder["heads"],
+        "intermediate_size": encoder["transformer_ff"],
+        "max_position_embeddings": model["embeddings"]["n_positions"],
+        "layer_norm_eps": encoder["norm_eps"],
+    }, True
+
+
 @register_bin(name="COMET")
 class CometConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):
-        parser.add_argument("--model", type=str, required=True, help="COMET HF model id")
+        parser.add_argument(
+            "--model", type=str, required=True, help="COMET Hugging Face model ID or local checkpoint directory"
+        )
         parser.add_argument("--output", type=str, required=False, help="Output directory for converted model")
+        parser.add_argument("--encoder_assets", help="Local HF encoder or native Eole scorer tokenizer assets")
         parser.add_argument("--token", type=str, default=None, help="Hugging Face token for gated models")
         parser.add_argument("--dtype", choices=["fp32", "fp16", "bf16"], default="fp32")
 
     @classmethod
     def run(cls, args):
         model_root = os.environ.get("EOLE_MODEL_DIR")
-        default_output = os.path.join(model_root, "comet", _slug(args.model)) if model_root else _slug(args.model)
+        name = os.path.basename(os.path.normpath(args.model)) if os.path.isdir(args.model) else _slug(args.model)
+        default_output = os.path.join(model_root, "comet", name) if model_root else name
         output_dir = args.output or default_output
         os.makedirs(output_dir, exist_ok=True)
 
-        snapshot_dir = snapshot_download(repo_id=args.model, token=args.token)
+        snapshot_dir = args.model
+        if not os.path.isdir(snapshot_dir):
+            snapshot_dir = snapshot_download(
+                repo_id=args.model, token=args.token, allow_patterns=["hparams.yaml", "checkpoints/model.ckpt"]
+            )
         model_ckpt = os.path.join(snapshot_dir, "checkpoints", "model.ckpt")
         hparams_file = os.path.join(snapshot_dir, "hparams.yaml")
         if not os.path.exists(model_ckpt) or not os.path.exists(hparams_file):
@@ -251,11 +277,14 @@ class CometConverter(BaseBin):
             hparams = yaml.safe_load(f)
         _validate_class_identifier(hparams["class_identifier"])
 
-        encoder_snapshot = snapshot_download(repo_id=hparams["pretrained_model"], token=args.token)
-        with open(os.path.join(encoder_snapshot, "config.json"), encoding="utf-8") as f:
-            encoder_config = json.load(f)
-
-        model_config = _build_model_config(args.model, hparams, encoder_config)
+        encoder_snapshot = args.encoder_assets or snapshot_download(
+            repo_id=hparams["pretrained_model"],
+            token=args.token,
+            allow_patterns=["config.json", "tokenizer*.json", "special_tokens_map.json", "sentencepiece*.model"],
+        )
+        encoder_config, native_assets = _read_encoder_config(encoder_snapshot)
+        model_id = name if os.path.isdir(args.model) else args.model
+        model_config = _build_model_config(model_id, hparams, encoder_config)
         train_config = {
             "src_vocab": "dummy",
             "tgt_vocab": "dummy",
@@ -281,7 +310,13 @@ class CometConverter(BaseBin):
                 os.remove(path)
 
         _copy_tokenizer_assets(encoder_snapshot, output_dir)
-        _build_vocab(encoder_snapshot, output_dir, args.token)
+        if native_assets:
+            for filename in ("vocab.json", "vocab.txt"):
+                src = os.path.join(encoder_snapshot, filename)
+                if os.path.isfile(src):
+                    shutil.copyfile(src, os.path.join(output_dir, filename))
+        else:
+            _build_vocab(encoder_snapshot, output_dir, args.token)
         save_file(converted, os.path.join(output_dir, "model.00.safetensors"))
 
         with open(os.path.join(output_dir, "config.json"), "w", encoding="utf-8") as f:

@@ -6,6 +6,7 @@ from eole.config.config import Config
 from eole.config.data import NestedAllTransformsConfig
 from eole.transforms import get_transforms_cls, make_transforms
 from eole.transforms.tokenize import BaseTokenizerConfig
+from eole.utils.scorer import build_segment_rows
 
 
 class CometScorerTransformConfig(Config):
@@ -47,17 +48,39 @@ def build_comet_sentencepiece_transform(model, model_dir):
     return transform
 
 
+def uses_kiwi_pair_inputs(model):
+    return getattr(model, "class_identifier", None) == "unified_metric" and model.input_segments == ["mt", "src"]
+
+
 def encode_comet_texts_to_ids(texts, tokenizer, model):
     bos_id = model.bos_id
     eos_id = model.eos_id
     max_length = model.max_length
     vocab = model.vocabs["src"]
     encoded = []
+    reserve_pair_space = uses_kiwi_pair_inputs(model)
     for text in texts:
-        pieces = tokenizer.tokenize_string(text, side="src", is_train=False)
+        if reserve_pair_space:
+            # Kiwi preserves literal EOS and reserves space for the packed pair.
+            pieces = tokenizer._tokenize(text, preserve_trailing_space=False)[: model.max_positions - 4]
+        else:
+            pieces = tokenizer.tokenize_string(text, side="src", is_train=False)
         ids = [vocab.lookup_token(piece) for piece in pieces]
         encoded.append(([bos_id] + ids + [eos_id])[:max_length])
     return encoded
+
+
+def build_comet_training_rows(rows, tokenizer, model, with_reference=False):
+    encode_target = encode_comet_texts_to_ids if uses_kiwi_pair_inputs(model) else encode_comet_texts_to_ids_and_offsets
+    return build_segment_rows(
+        [row["mt"] for row in rows],
+        [row["src"] for row in rows],
+        [row["ref"] for row in rows] if with_reference else None,
+        tokenizer,
+        model,
+        encode_target,
+        encode_context_fn=encode_comet_texts_to_ids,
+    )
 
 
 def _piece_offsets(text, pieces):

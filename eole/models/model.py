@@ -1907,11 +1907,11 @@ class EncoderScoringModel(BaseModel):
         sentemb = embeddings[:, 0, :]
         score = self.estimator(sentemb).view(-1)
         if self.class_identifier != "xcomet_metric":
-            return {"score": score}
+            return {"score": score, "features": sentemb}
         word_layer = self.word_layer if self.word_layer is not None else len(hidden_states) - 1
         if word_layer < 0 or word_layer >= len(hidden_states):
             raise ValueError(f"Invalid xCOMET word_layer={word_layer}; model returned {len(hidden_states)} layers")
-        return {"score": score, "logits": self.hidden2tag(hidden_states[word_layer])}
+        return {"score": score, "features": sentemb, "logits": self.hidden2tag(hidden_states[word_layer])}
 
     def _unified_forward_score_from_ids(self, ids_batch):
         return self._unified_forward_from_ids(ids_batch)["score"]
@@ -2004,6 +2004,10 @@ class EncoderScoringModel(BaseModel):
             return {"scores": [], "metadata": {"error_spans": []}}
         if self.class_identifier != "xcomet_metric":
             raise ValueError("predict_xcomet requires class_identifier='xcomet_metric'.")
+        scores, metadata, _ = self._xcomet_forward(rows)
+        return {"scores": scores.detach().cpu().tolist(), "metadata": metadata}
+
+    def _xcomet_forward(self, rows):
         mt = [r["mt_ids"] for r in rows]
         src = [r.get("src_ids", [self.bos_id, self.eos_id]) for r in rows]
         ref = [r.get("ref_ids", [self.bos_id, self.eos_id]) for r in rows]
@@ -2056,7 +2060,20 @@ class EncoderScoringModel(BaseModel):
         final_scores = regression_scores + mqm_scores.to(regression_scores.device) * self.score_weights[3]
         metadata["mqm_scores"] = mqm_scores.detach().cpu().tolist()
         metadata["error_spans"] = error_spans
-        return {"scores": final_scores.detach().cpu().tolist(), "metadata": metadata}
+        return final_scores, metadata, outputs
+
+    @torch.inference_mode()
+    def comet_head_inputs(self, rows):
+        """Return frozen native views, span penalties and scores for head training."""
+        if self.class_identifier == "xcomet_metric":
+            scores, metadata, outputs = self._xcomet_forward(rows)
+            features = torch.stack([output["features"] for output in outputs], dim=1)
+            return features, metadata["mqm_scores"], scores
+        if self.class_identifier != "unified_metric" or self.input_segments != ["mt", "src"]:
+            raise ValueError("COMET head inputs require XCOMET or source+hypothesis Kiwi")
+        segments = [[row[name] for row in rows] for name in ("mt_ids", "src_ids")]
+        result = self._unified_forward_from_ids(self._concat_segments_from_ids(segments))
+        return result["features"].unsqueeze(1), [0.0] * len(rows), result["score"]
 
     @torch.inference_mode()
     def predict_scores(self, rows):

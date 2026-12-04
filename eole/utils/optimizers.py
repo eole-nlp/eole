@@ -23,7 +23,7 @@ except ImportError:
     OPTIMI_AVAILABLE = False
 
 
-def build_torch_optimizer(model: Module, config: Any) -> TorchOptimizer:
+def build_torch_optimizer(model: Module, config: Any, *, use_optimi: bool = True) -> TorchOptimizer:
     """Builds the PyTorch optimizer.
 
     We use the default parameters for Adam that are suggested by
@@ -40,7 +40,7 @@ def build_torch_optimizer(model: Module, config: Any) -> TorchOptimizer:
     betas = (config.adam_beta1, config.adam_beta2)  # Use tuple instead of list
 
     # Use optimi if available and not using AMP (optimi doesn't support AMP well)
-    optim_module = torch.optim if (config.use_amp or not OPTIMI_AVAILABLE) else optimi
+    optim_module = optimi if use_optimi and OPTIMI_AVAILABLE and not config.use_amp else torch.optim
 
     # Dictionary mapping optimizer names to their configurations
     optimizer_configs = {
@@ -325,13 +325,16 @@ class Optimizer:
         self._scaler: Optional[GradScaler] = None
 
     @classmethod
-    def from_config(cls, model: Module, config: Any, metadata: Optional[dict] = None) -> Optimizer:
+    def from_config(
+        cls, model: Module, config: Any, metadata: Optional[dict] = None, *, use_optimi: bool = True
+    ) -> Optimizer:
         """Build optimizer from configuration.
 
         Args:
             model: The model to optimize.
             config: The configuration object.
             metadata: Optional checkpoint metadata to load states from.
+            use_optimi: Allow the optional Optimi backend.
 
         Returns:
             An Optimizer instance.
@@ -347,7 +350,7 @@ class Optimizer:
         use_amp = running_config.use_amp and running_config.compute_dtype in [torch.float16, torch.bfloat16]
 
         optimizer = cls(
-            build_torch_optimizer(model, running_config),
+            build_torch_optimizer(model, running_config, use_optimi=use_optimi),
             running_config.learning_rate,
             learning_rate_decay_fn=make_learning_rate_decay_fn(config, running_config),
             max_grad_norm=running_config.max_grad_norm,

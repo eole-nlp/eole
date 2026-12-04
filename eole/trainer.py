@@ -83,6 +83,7 @@ class BatchProcessor:
         zero_out_prompt_loss: bool,
         estim_loss_lambda: float,
         accum_count: int,
+        batch_objective=None,
     ):
         self.model = model
         self.train_loss = train_loss
@@ -93,6 +94,7 @@ class BatchProcessor:
         self.zero_out_prompt_loss = zero_out_prompt_loss
         self.estim_loss_lambda = estim_loss_lambda
         self.accum_count = accum_count
+        self.batch_objective = batch_objective
 
     def process_batch(
         self,
@@ -103,19 +105,18 @@ class BatchProcessor:
         report_stats: eole.utils.Statistics,
     ) -> bool:
         """Process a single batch. Returns False if batch should be skipped."""
-        src = batch["src"]
-        src_len = batch["srclen"]
-        tgt = batch["tgt"]
-
-        # Update token counts
-        n_tokens = src_len.sum().item()
-        report_stats.n_src_tokens += n_tokens
-        total_stats.n_src_tokens += n_tokens
-
-        kwargs = {"images": batch["images"], "prefix_len": batch["prefix_len"]}
-
         try:
-            loss, batch_stats = self._compute_loss(src, tgt, src_len, batch, normalization, accum_count, kwargs)
+            if self.batch_objective is None:
+                src, tgt, src_len = batch["src"], batch["tgt"], batch["srclen"]
+                n_tokens = src_len.sum().item()
+                report_stats.n_src_tokens += n_tokens
+                total_stats.n_src_tokens += n_tokens
+                kwargs = {"images": batch["images"], "prefix_len": batch["prefix_len"]}
+                loss, batch_stats = self._compute_loss(src, tgt, src_len, batch, normalization, accum_count, kwargs)
+            else:
+                with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
+                    loss, batch_stats = self.batch_objective.loss(self.model, batch)
+                    loss = loss / normalization
 
             if loss is not None:
                 self.optim.backward(loss)
@@ -132,8 +133,8 @@ class BatchProcessor:
                 logger.warning(
                     "Step %d, CUDA OOM - batch removed (src shape: %s, tgt shape: %s)",
                     self.optim.training_step,
-                    src.shape if hasattr(src, "shape") else "unknown",
-                    tgt.shape if hasattr(tgt, "shape") else "unknown",
+                    getattr(batch.get("src"), "shape", "unknown"),
+                    getattr(batch.get("tgt"), "shape", "unknown"),
                 )
                 clear_gpu_cache()
 
@@ -228,6 +229,7 @@ class Trainer:
         report_manager=None,
         model_saver=None,
         earlystopper=None,
+        batch_objective=None,
     ):
         self.model = model
         self.train_loss = train_loss
@@ -239,6 +241,7 @@ class Trainer:
         self.report_manager = report_manager
         self.model_saver = model_saver
         self.earlystopper = earlystopper
+        self.batch_objective = batch_objective
         self.moving_average = None
 
         # Initialize scheduled parameters
@@ -259,6 +262,7 @@ class Trainer:
             zero_out_prompt_loss=config.zero_out_prompt_loss,
             estim_loss_lambda=self.estim_lambda_scheduler.current_value,
             accum_count=int(self.accum_count_scheduler.current_value),
+            batch_objective=batch_objective,
         )
 
         self.gradient_synchronizer = GradientSynchronizer(
@@ -273,7 +277,7 @@ class Trainer:
         train_steps: int,
         save_checkpoint_steps: int = 5000,
         valid_iter=None,
-        valid_steps: int = 10000,
+        valid_steps: int | list[int] | set[int] = 10000,
     ):
         """Main training loop.
 
@@ -283,9 +287,10 @@ class Trainer:
         if valid_iter is None:
             logger.info("Start training loop without validation...")
         else:
-            logger.info("Start training loop and validate every %d steps...", valid_steps)
+            logger.info("Start training loop with validation schedule %s", valid_steps)
 
-        logger.info(f"Scoring with: {self.scoring_preparator.transforms}")
+        if self.scoring_preparator is not None:
+            logger.info(f"Scoring with: {self.scoring_preparator.transforms}")
 
         total_stats = eole.utils.Statistics()
         report_stats = eole.utils.Statistics()
@@ -318,12 +323,13 @@ class Trainer:
 
             # Validation
             valid_stats = None
-            if valid_iter is not None and step % valid_steps == 0:
+            validation_due = step % valid_steps == 0 if isinstance(valid_steps, int) else step in valid_steps
+            if valid_iter is not None and validation_due:
                 if self.config.parallel_mode == "tensor_parallel" or self.config.gpu_rank <= 0:
                     valid_stats = self.validate(valid_iter, moving_average=self.moving_average)
 
             # Report step
-            if step % valid_steps == 0 and self.config.gpu_rank <= 0:
+            if validation_due and self.config.gpu_rank <= 0:
                 self._report_step(
                     self.optim.learning_rate(),
                     step,
@@ -450,7 +456,9 @@ class Trainer:
         for batch, bucket_idx in iterator:
             batches.append(batch)
 
-            if self.config.norm_method == "tokens":
+            if self.batch_objective is not None:
+                normalization += self.batch_objective.batch_size(batch)
+            elif self.config.norm_method == "tokens":
                 num_tokens = batch["tgt"][:, 1:].ne(self.train_loss.padding_idx).sum()
                 normalization += num_tokens.item()
                 normalization -= len(batch["tgt"])
@@ -492,6 +500,9 @@ class Trainer:
         with torch.no_grad():
             stats = eole.utils.Statistics()
             start = time.time()
+            if self.batch_objective is not None:
+                stats = self.batch_objective.validate(valid_model, valid_iter, self.optim.training_step - 1)
+                valid_iter = ()
             for batch, bucket_idx in valid_iter:
                 src = batch["src"]
                 src_len = batch["srclen"]
@@ -618,20 +629,23 @@ class Trainer:
             )
 
 
-def build_trainer(config, device_id, model, vocabs, optim, model_saver=None):
+def build_trainer(config, device_id, model, vocabs, optim, model_saver=None, batch_objective=None):
     """Build trainer from configuration."""
-    load_scorer_modules(config.scorer_modules)
+    train_loss = valid_loss = scoring_preparator = None
+    valid_scorers = {}
+    if batch_objective is None:
+        load_scorer_modules(config.scorer_modules)
 
-    train_loss = LossCompute.from_config(config, model, vocabs)
-    valid_loss = LossCompute.from_config(config, model, vocabs, train=False)
+        train_loss = LossCompute.from_config(config, model, vocabs)
+        valid_loss = LossCompute.from_config(config, model, vocabs, train=False)
 
-    scoring_preparator = ScoringPreparator(vocabs, config)
-    validset_transforms = getattr(config.data.get("valid", None), "transforms", None)
-    if validset_transforms:
-        scoring_preparator.warm_up(validset_transforms)
+        scoring_preparator = ScoringPreparator(vocabs, config)
+        validset_transforms = getattr(config.data.get("valid", None), "transforms", None)
+        if validset_transforms:
+            scoring_preparator.warm_up(validset_transforms)
 
-    scorers_cls = get_scorers_cls(config.valid_metrics)
-    valid_scorers = build_scorers(config, scorers_cls)
+        scorers_cls = get_scorers_cls(config.valid_metrics)
+        valid_scorers = build_scorers(config, scorers_cls)
 
     running_config = config.training
 
@@ -660,7 +674,7 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None):
         n_gpu=n_gpu,
         gpu_rank=gpu_rank,
         parallel_mode=running_config.parallel_mode,
-        with_align=(True if getattr(config.model.decoder, "lambda_align", 0.0) > 0 else False),
+        with_align=(True if getattr(getattr(config.model, "decoder", None), "lambda_align", 0.0) > 0 else False),
         average_decay=running_config.average_decay,
         average_every=running_config.average_every,
         dropout=running_config.dropout,
@@ -700,6 +714,7 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None):
         report_manager=report_manager,
         model_saver=model_saver,
         earlystopper=earlystopper,
+        batch_objective=batch_objective,
     )
 
 

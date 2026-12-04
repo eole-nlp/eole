@@ -1,5 +1,5 @@
 from typing import List, Literal, Dict, Any  # noqa F401
-from pydantic import Field, field_validator, model_validator, computed_field
+from pydantic import PositiveInt, Field, field_validator, model_validator, computed_field
 from functools import cached_property
 import torch
 
@@ -149,6 +149,10 @@ class TrainingConfig(
         default=None,
         description="Pretrained model/checkpoint weights to continue training from.",
     )
+    comet_data: str | None = Field(
+        default=None,
+        description="Prepared COMET-26 directory for native frozen-encoder joint score-head training.",
+    )
     num_workers: int = Field(
         default=2, description="Number of workers for pytorch.DataLoader objects."
     )  # dataloading related stuff (move to dataloader config ?
@@ -166,7 +170,9 @@ class TrainingConfig(
         "Recommended for transformer.",
     )
     accum_steps: List[int] = Field(default=[0], description="Steps at which accum_count values change.")
-    valid_steps: int = Field(default=10000, description="Frequency of validation, in steps.")
+    valid_steps: PositiveInt | list[PositiveInt] = Field(
+        default=10000, description="Validation interval or explicit list of update numbers."
+    )
     valid_batch_size: int = Field(default=32, description="Maximum batch size for validation.")
     train_steps: int = Field(default=100000, description="Number of training steps.")
     single_pass: bool = Field(

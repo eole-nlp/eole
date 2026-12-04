@@ -1,3 +1,4 @@
+from unittest.mock import Mock
 import os
 import tempfile
 import unittest
@@ -79,6 +80,37 @@ class TestEncoderScorer(unittest.TestCase):
     def test_resolves_sentencepiece_missing_returns_none(self):
         self.assertIsNone(_resolve_sentencepiece([object()]))
         self.assertIsNone(_resolve_sentencepiece({"filtertoolong": object()}))
+
+    def test_kiwi_prediction_uses_training_pair_tokenization(self):
+        from eole.scorers.eole_comet import EoleCometKiwiScorer
+        from eole.transforms.tokenize import TokenizerTransform
+        from eole.utils.comet_scorer import build_comet_training_rows
+
+        class PairTokenizer(FakeTokenizer):
+            eos_token = "</s>"
+            _tokenize = TokenizerTransform._tokenize
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src, mt, output = (os.path.join(tmp, name) for name in ("src", "mt", "output"))
+            row = {"src": "source", "mt": "a</s>b c d e"}
+            _write(src, [row["src"]])
+            _write(mt, [row["mt"]])
+            model = FakeModel([0.5])
+            model.class_identifier = "unified_metric"
+            model.input_segments = ["mt", "src"]
+            model.max_positions = model.max_length = 8
+            model.vocabs["src"].lookup_token = lambda piece: 1 if piece == "</s>" else 2
+            model.predict_scores = Mock(return_value=torch.tensor([0.5]))
+            tokenizer = PairTokenizer()
+            config = SimpleNamespace(src=src, tgt=mt, output=output, batch_size=1, report_time=False, with_score=True)
+            scorer = EncoderScorer(model, model.vocabs, config, model_config=SimpleNamespace())
+            scorer._predict(None, {"sentencepiece": tokenizer}, attn_debug=False, align_debug=False)
+
+            expected = build_comet_training_rows([row], tokenizer, model)
+            self.assertEqual(expected[0]["mt_ids"], [0, 2, 1, 2, 2, 1])
+            model.predict_scores.assert_called_once_with(expected)
+            metric = object.__new__(EoleCometKiwiScorer)
+            self.assertEqual(metric._encode_texts([row["mt"]], tokenizer, model), [expected[0]["mt_ids"]])
 
     def test_predict_writes_one_score_per_line(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -454,20 +486,26 @@ class TestEncoderScorer(unittest.TestCase):
         def _fake_forward(ids):
             calls.append(ids)
             logits = torch.tensor([[[4.0, 0.0, 0.0, 0.0], [0.0, 4.0, 0.0, 0.0], [4.0, 0.0, 0.0, 0.0]]])
-            return {"score": torch.tensor([0.5]), "logits": logits}
+            return {"score": torch.tensor([0.5]), "features": torch.tensor([[len(calls)]]), "logits": logits}
 
         model._unified_forward_from_ids = _fake_forward
         model._decode_xcomet_spans = lambda probs, input_ids, offsets, **kwargs: [
             [{"severity": "minor", "start": 0, "end": 3, "confidence": 1.0, "text": "bad"}]
         ]
 
-        result = model.predict_xcomet(
-            [{"mt_ids": [0, 2, 1], "src_ids": [0, 2, 1], "ref_ids": [0, 2, 1], "mt_offsets": [(0, 0), (0, 3), (0, 0)]}]
-        )
+        rows = [
+            {"mt_ids": [0, 2, 1], "src_ids": [0, 2, 1], "ref_ids": [0, 2, 1], "mt_offsets": [(0, 0), (0, 3), (0, 0)]}
+        ]
+        result = model.predict_xcomet(rows)
 
         self.assertEqual(len(calls), 3)
         self.assertAlmostEqual(result["scores"][0], 0.5 * 0.78 + (24 / 25) * 0.22, places=6)
         self.assertEqual(result["metadata"]["error_spans"][0][0]["severity"], "minor")
+        calls.clear()
+        features, penalties, scores = model.comet_head_inputs(rows)
+        torch.testing.assert_close(features, torch.tensor([[[1], [2], [3]]]))
+        self.assertEqual(penalties, result["metadata"]["mqm_scores"])
+        self.assertEqual(scores.tolist(), result["scores"])
 
 
 class TestDtypePropagation(unittest.TestCase):

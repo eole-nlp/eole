@@ -164,7 +164,7 @@ class TokenizerTransform(Transform):
     def tokenize_string(self, string, side="src", is_train=False):
         raise NotImplementedError
 
-    def _tokenize(self, sentence, side="src", is_train=False):
+    def _tokenize(self, sentence, side="src", is_train=False, preserve_trailing_space=True):
         """Tokenize a list of words."""
         assert isinstance(sentence, str), "Tokenizers input need to be a string"
         # This method embeds a custom logic to correctly handle certain placeholders
@@ -187,7 +187,7 @@ class TokenizerTransform(Transform):
                 segmented.append(_sentence)
             else:
                 _sentence_tokens = self.tokenize_string(_sentence, side, is_train)
-                if _sentence[-1] == " ":
+                if preserve_trailing_space and _sentence[-1] == " ":
                     trailingspace = self.tokenize_string(" a", side, is_train)[0][:-1]
                     _sentence_tokens += [trailingspace]
                 segmented.extend(_sentence_tokens)

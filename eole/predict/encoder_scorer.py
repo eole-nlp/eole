@@ -14,6 +14,7 @@ from eole.utils.comet_scorer import (
     build_comet_sentencepiece_transform,
     encode_comet_texts_to_ids,
     encode_comet_texts_to_ids_and_offsets,
+    uses_kiwi_pair_inputs,
 )
 from eole.utils.scorer import (
     apply_scorer_inference_defaults,
@@ -145,6 +146,8 @@ class EncoderScorer(Inference):
                     "      tgt_subword_model: <path>\n"
                     f"(scoring_type={scoring_type!r} has no auto-fallback.)"
                 )
+        if uses_kiwi_pair_inputs(self.model):
+            encode_texts_fn = encode_comet_texts_to_ids
         rows = build_segment_rows(
             tgt_lines, src_lines, ref_lines, tokenizer, self.model, encode_texts_fn=encode_texts_fn
         )
