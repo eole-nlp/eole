@@ -349,7 +349,15 @@ class MultiHeadedAttention(torch.nn.Module):
         """
 
         b, l, h, d = key.size()
-        if self.heads_kv < self.heads:
+        # GQA via SDPA's native enable_gqa avoids materializing the 8x head
+        # expansion of K/V (the indexed-attention compact path relies on this).
+        use_gqa = (
+            self.heads_kv < self.heads
+            and query.device.type != "cpu"
+            and not return_attn
+            and self.position_encoding_type not in [PositionEncodingType.Relative, PositionEncodingType.Alibi]
+        )
+        if self.heads_kv < self.heads and not use_gqa:
             qh = query.size(2)
             # expand key on heads dimension when it's less than query heads (multi-query variant)
             key = key.view(b, l, -1, 1, d).repeat(1, 1, 1, qh // h, 1).view(b, l, qh, d)
@@ -372,6 +380,7 @@ class MultiHeadedAttention(torch.nn.Module):
                 attn_mask=attn_mask,
                 dropout_p=self.dropout_p if self.training else 0.0,
                 scale=self.scale,
+                enable_gqa=use_gqa,
             )
             attn = None
         else:
