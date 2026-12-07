@@ -6,6 +6,16 @@ from eole.config.common import RunningConfig, LoRaConfig, QuantizeConfig
 from eole.config.config import Config, get_config_dict
 
 
+def resolve_auto_flag(value, *, auto):
+    """Resolve a tri-state inference flag.
+
+    ``None`` means "follow the feature this one depends on", which is what the
+    ``auto`` argument carries. Every reader of such a flag must go through this
+    helper so that building, fusing, logging and cache keys agree.
+    """
+    return bool(auto) if value is None else bool(value)
+
+
 class DecodingConfig(Config):
     beam_size: int = Field(default=5, description="Beam size.")
     ratio: float = Field(default=-0.0, description="Ratio based beam stop condition.")  # is the minus sign useful here?
@@ -201,6 +211,32 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         default="resident",
         description="Expert executor: resident GPU, fixed hybrid_int8, or adaptive INT4/INT8 CPU/GPU cache.",
     )
+    extended_decode_cuda_graph: bool | None = Field(
+        default=None, description="Replay fixed-context CUDA indexed decode. Auto-enable on eligible decoders."
+    )
+    mapped_ngram_host_memory: bool = Field(
+        default=False,
+        description="Read n-gram rows directly from pinned host RAM during extended CUDA graph decode. "
+        "Pins the table in system RAM without moving it into VRAM.",
+    )
+    extended_greedy_cuda_graph: bool = Field(
+        default=True,
+        description="Capture vocabulary scoring and token selection for unconstrained extended greedy decode.",
+    )
+    nvfp4_expert_backend: Literal["auto", "native", "weight_only"] = Field(
+        default="auto", description="Packed ModelOpt experts: auto uses grouped W4A16 for eligible graph decode."
+    )
+    nvfp4_prefill_arithmetic: Literal["w4a16", "w4a4"] = Field(
+        default="w4a16",
+        description="Arithmetic for grouped short NVFP4 prefill. W4A4 uses native tensor cores on Blackwell.",
+    )
+    nvfp4_prefill_max_tokens: int = Field(
+        default=0,
+        ge=0,
+        le=1024,
+        description="Use grouped NVFP4 experts for short multi-token forwards, including prefill, up to this cap. "
+        "Zero preserves the existing multi-token path.",
+    )
     moe_gpu_experts: int = Field(
         default=16,
         ge=0,
@@ -250,11 +286,25 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         "'auto' uses EOLE_VERIFIER_CACHE_DIR or ~/.cache/eole/verifiers; an empty string disables persistence. "
         "Only locally generated, trusted executable caches may be used.",
     )
-    fuse_kvq: bool = Field(
-        default=False, description="Fuse self-attention K/V/Q projections and compatible Marlin GDN QKV/Z projections."
+    fuse_gated_residual: bool = Field(
+        default=True,
+        description="Use fused gated residual kernels for single-token CUDA inference. "
+        "Floating-point rounding can change generated tokens.",
     )
-    fuse_gate: bool = Field(
-        default=False, description="Fuse gate_up_proj and up_proj Linear layers into a single Linear."
+    fuse_kvq: bool | None = Field(
+        default=None, description="Fuse K/V/Q and compatible GDN projections. Auto-enable for fixed indexed graphs."
+    )
+    fuse_gate: bool | None = Field(
+        default=None, description="Fuse MLP gate and up projections. Auto-enable for fixed indexed graphs."
+    )
+    fuse_decode_gemv: bool | None = Field(
+        default=None,
+        description="Route single-row bf16 decode projections through the Triton GEMV. "
+        "Auto-enable for fixed indexed graphs; multi-row and training calls keep cuBLAS.",
+    )
+    defer_token_feedback: bool = Field(
+        default=False,
+        description="Batch token readback for non-streaming graphed greedy decoding.",
     )
     profile: bool = Field(default=False, description="Report pytorch profiling stats.")
     batch_size: int = Field(default=30, description="Batch size.")

@@ -31,6 +31,7 @@ from eole.bin.convert.compressed_tensors import (
     FloatCheckpoint,
     ModelOptCheckpoint,
     validate_modelopt_config,
+    modelopt_fp8_targets,
     validate_config,
     validate_float_config,
 )
@@ -82,6 +83,8 @@ class HuggingfaceFiles:
 
     # Unified dictionary to cache loaded files
     _loaded_files: dict = field(default_factory=dict, init=False)
+    _checkpoints: dict = field(default_factory=dict, init=False)
+    _tensor_readers: dict = field(default_factory=dict, init=False)
 
     @classmethod
     def fetch(cls, args, mode="local"):
@@ -149,6 +152,18 @@ class HuggingfaceFiles:
             "special_tokens_json": get_file_fn("special_tokens_map.json", required=False),
             "chat_template_jinja_path": get_file_fn("chat_template.jinja", required=False),
         }
+
+        if paths["tokenizer_json"] is None and paths["tokenizer_model"] is None:
+            compatible = get_file_fn("tokenizer-compat/tokenizer.json", required=False)
+            if compatible:
+                paths["tokenizer_json"] = compatible
+                compatibility_config = get_file_fn("tokenizer-compat/tokenizer_config.json", required=False)
+                if compatibility_config:
+                    paths["tokenizer_config_json"] = compatibility_config
+                if paths["chat_template_jinja_path"] is None:
+                    paths["chat_template_jinja_path"] = get_file_fn(
+                        "tokenizer-compat/chat_template.jinja", required=False
+                    )
 
         return cls(**paths, model_dir=args.model_dir, token=args.token)
 
@@ -252,14 +267,30 @@ class HuggingfaceFiles:
 
         return checkpoint
 
+    def _checkpoint_reader(self, dir_path, file_path):
+        path = os.path.join(dir_path, file_path)
+        if path not in self._tensor_readers:
+            checkpoint = self._get_raw_ckpt(dir_path, file_path)
+            self._tensor_readers[path] = (
+                checkpoint
+                if isinstance(checkpoint, dict)
+                else safetensors.safe_open(checkpoint, framework="pt", device="cpu")
+            )
+        return self._tensor_readers[path]
+
     def get_load_ckpt(self, dir_path, file_path):
-        checkpoint = self._get_raw_ckpt(dir_path, file_path)
+        path = os.path.join(dir_path, file_path)
+        if path not in self._checkpoints:
+            self._checkpoints[path] = self._build_checkpoint(dir_path, file_path)
+        return self._checkpoints[path]
+
+    def _build_checkpoint(self, dir_path, file_path):
         quant = self.config.get(
             "quantization_config", self.config.get("text_config", {}).get("quantization_config", {})
         )
         modelopt = quant.get("quant_method") == "modelopt"
         if quant.get("quant_method") != "compressed-tensors" and not modelopt:
-            return checkpoint
+            return self._get_raw_ckpt(dir_path, file_path)
         floating = quant.get("format") == "mixed-precision" or modelopt
         if modelopt:
             validate_modelopt_config(quant)
@@ -267,22 +298,23 @@ class HuggingfaceFiles:
             validate_float_config(quant)
         else:
             group_size = validate_config(quant)
-        if isinstance(checkpoint, dict):
-            keys = set(checkpoint)
-        else:
-            with safetensors.safe_open(checkpoint, framework="pt", device="cpu") as f:
-                keys = set(f.keys())
+        checkpoint = self._checkpoint_reader(dir_path, file_path)
+        keys = set(checkpoint.keys())
 
         def read_tensor(key):
             # Compression metadata may live in a different source shard.
             if self.wmap_path and key in self.wmap["weight_map"]:
-                source = self._get_raw_ckpt(self.base_dir, self.wmap["weight_map"][key])
+                source = self._checkpoint_reader(self.base_dir, self.wmap["weight_map"][key])
             else:
                 source = checkpoint
-            return get_weight(source, key)
+            if isinstance(source, dict):
+                return source.get(key)
+            return source.get_tensor(key) if source is not checkpoint or key in keys else None
 
         if modelopt:
-            return ModelOptCheckpoint(keys, read_tensor, self.wmap["weight_map"] if self.wmap_path else None)
+            return ModelOptCheckpoint(
+                keys, read_tensor, self.wmap["weight_map"] if self.wmap_path else None, modelopt_fp8_targets(quant)
+            )
         return (
             FloatCheckpoint(keys, read_tensor, self.wmap["weight_map"] if self.wmap_path else None)
             if floating
@@ -465,6 +497,9 @@ def build_config_dict(hf):
         arch_config = config_fn(other_config, config, vision_config)
         if arch_config:
             model_config = recursive_update_dict(model_config, arch_config, {})
+            if model_config.get("encoder") is None:
+                # Text-only overrides of multimodal architectures disable the encoder.
+                model_config.pop("encoder", None)
 
     # Whisper: remove rope_config (not used) and extract generation settings
     if arch == "WhisperForConditionalGeneration":
@@ -740,7 +775,12 @@ def _compressed_quantized_modules(hf, model_config):
     quant = hf.config.get("quantization_config", hf.config.get("text_config", {}).get("quantization_config", {}))
     floating = quant.get("format") == "mixed-precision" or quant.get("quant_method") == "modelopt"
     if floating:
-        packed.update(key.removesuffix(".weight_scale") for key in keys if key.endswith(".weight_scale"))
+        fp8_targets = modelopt_fp8_targets(quant) if quant.get("quant_method") == "modelopt" else set()
+        packed.update(
+            module
+            for key in keys
+            if key.endswith(".weight_scale") and (module := key.removesuffix(".weight_scale")) not in fp8_targets
+        )
     if not packed:
         raise ValueError("compressed-tensors checkpoint contains no packed Linear weights")
     linear_names = {
@@ -1131,6 +1171,7 @@ def check_conversion_equality(hf, conversion_details, target_dtype):
             Empty when all tensors matched.
     """
     mismatches = []
+    output_readers = {}
     print("\nVerifying converted tensor equality (%d tensors)..." % len(conversion_details))
     for detail in conversion_details:
         shard_path = detail["shard_path"]
@@ -1160,21 +1201,28 @@ def check_conversion_equality(hf, conversion_details, target_dtype):
         compressed_float = isinstance(ckpt, FloatCheckpoint) and srckey.endswith(
             (".qweight", ".scales", ".weight_global_scale", ".input_global_scale")
         )
-        if target_dtype is not None and src.is_floating_point() and not compressed_float:
+        if (
+            target_dtype is not None
+            and src.is_floating_point()
+            and not (compressed_float or detail.get("preserve_dtype"))
+        ):
             src = src.to(target_dtype)
 
         # Load the corresponding tensor from the saved output shard.
-        with safetensors.safe_open(shard_path, framework="pt", device="cpu") as f:
-            if eole_key not in f.keys():
-                mismatches.append((eole_key, "key not found in output shard '%s'" % shard_path))
-                continue
-            tgt = f.get_tensor(eole_key)
+        if shard_path not in output_readers:
+            reader = safetensors.safe_open(shard_path, framework="pt", device="cpu")
+            output_readers[shard_path] = reader, set(reader.keys())
+        reader, output_keys = output_readers[shard_path]
+        if eole_key not in output_keys:
+            mismatches.append((eole_key, "key not found in output shard '%s'" % shard_path))
+            continue
+        tgt = reader.get_tensor(eole_key)
 
         # Element-wise comparison.
         equal = (
             src.dtype == tgt.dtype
             and src.shape == tgt.shape
-            and torch.equal(src.view(torch.uint8), tgt.view(torch.uint8))
+            and torch.equal(src.reshape(-1).view(torch.uint8), tgt.reshape(-1).view(torch.uint8))
             if src.dtype == torch.float8_e4m3fn
             else torch.equal(src, tgt)
         )
@@ -1211,6 +1259,21 @@ def build_shards(model_config, hf, args, params):
     all_src_keys = _collect_all_source_keys(hf)
     consumed_src_keys = set()
     conversion_details = []
+    mappings = KEY_MAPS[hf.arch]
+    decoder_mapping = {}
+    preserve_dtype_weights = set(mappings.get("decoder_preserve_dtype", ()))
+    for target, source in mappings.get("decoder", {}).items():
+        if target.startswith(".mlp.experts."):
+            expert = target.split(".")[3]
+            if expert.isdigit() and int(expert) >= model_config.get("num_experts", 0):
+                continue
+        decoder_mapping[target] = source
+    for target, (source, config_name) in mappings.get("decoder_sharded_weights", {}).items():
+        count = model_config["decoder"][config_name]["shards"]
+        for index in range(count):
+            target_key = f"{target}{index}."
+            decoder_mapping[target_key] = f"{source}{index}."
+            preserve_dtype_weights.add(target_key)
 
     for shard in range(args.nshards):
 
@@ -1338,7 +1401,7 @@ def build_shards(model_config, hf, args, params):
                             continue
                     if section == "decoder" and i >= model_config["layers"]:
                         continue
-                    key_map = KEY_MAPS[hf.arch].get(section, {})
+                    key_map = decoder_mapping if section == "decoder" else mappings.get(section, {})
                     for target, source in key_map.items():
                         for param in params:
                             # TODO: this should be cleaned up when rationalizing encoder/decoder mappings
@@ -1352,12 +1415,12 @@ def build_shards(model_config, hf, args, params):
                             if full_srckey not in _layer_tensor_cache:
                                 if full_srckey not in ckpt_keys:
                                     _layer_tensor_cache[full_srckey] = None
-                                else:
-                                    _layer_tensor_cache[full_srckey] = get_weight(
-                                        checkpoint,
-                                        full_srckey,
-                                    )
-                            w = _layer_tensor_cache[full_srckey]
+                                elif srcmap is not None:
+                                    _layer_tensor_cache[full_srckey] = get_weight(checkpoint, full_srckey)
+                            if full_srckey in _layer_tensor_cache:
+                                w = _layer_tensor_cache[full_srckey]
+                            else:
+                                w = get_weight(checkpoint, full_srckey)
 
                             if w is not None:
                                 consumed_src_keys.update(
@@ -1391,7 +1454,8 @@ def build_shards(model_config, hf, args, params):
                                     "weight_global_scale",
                                     "input_global_scale",
                                 )
-                                if target_dtype is not None and w.is_floating_point() and not compressed_float:
+                                preserve_dtype = compressed_float or target in preserve_dtype_weights
+                                if target_dtype is not None and w.is_floating_point() and not preserve_dtype:
                                     w = w.to(target_dtype)
                                 target1 = target
                                 if target.endswith("."):
@@ -1407,6 +1471,7 @@ def build_shards(model_config, hf, args, params):
                                             "srcmap": srcmap,
                                             "context": context,
                                             "special": None,
+                                            "preserve_dtype": preserve_dtype,
                                         }
                                     )
                                     # For Gemma4 full_attention layers with attention_k_eq_v=True,
@@ -1628,6 +1693,12 @@ class LlamaHFConverter(BaseBin):
         # Build shards (skipped when --config-only is set)
         if not args.config_only:
             all_src_keys, consumed_src_keys, conversion_details = build_shards(model_config, hf, args, params)
+            unconverted = all_src_keys - consumed_src_keys
+            for prefix, component in KEY_MAPS[hf.arch].get("unsupported_weight_prefixes", {}).items():
+                skipped = {key for key in unconverted if key.startswith(prefix)}
+                if skipped:
+                    print(f"Skipped {len(skipped)} tensor(s) for the unsupported {component} ({prefix}*)")
+                    all_src_keys.difference_update(skipped)
 
             # Post-conversion validation (opt-in via --check-tensors)
             if args.check_tensors:

@@ -55,6 +55,8 @@ class MoE(nn.Module):
         )
 
         self._executor = ResidentExpertExecutor(self.experts, self.activation_function)
+        self._weight_only_experts = None
+        self._shared_gemv = None
 
     def _maybe_fuse_gates(self):
         """Fuse all expert gates, executed only once."""
@@ -85,45 +87,120 @@ class MoE(nn.Module):
         # flatten only token dimension, but keep track
         x_flat = x.view(-1, C)
 
-        expert_weights, expert_indices = self.route(x_flat)
-        y = self._executor.execute(x_flat, expert_weights, expert_indices, training=self.training).view(B, T, C)
-        return self.combine(x, y)
+        shared_gate_logits = None
+        if getattr(self, "_router_fused", False) and not self.training and not torch.is_grad_enabled():
+            num_experts = self.gate.out_features
+            if x_flat.is_cuda:
+                from eole.triton.bf16_gemv import linear as decode_linear
+            else:
+                decode_linear = torch.nn.functional.linear
+            router_out = decode_linear(x_flat, self._router_weight)
+            if (
+                self.parallel_gpu == 1
+                and not torch.is_grad_enabled()
+                and not self.moe_softmax_after
+                and x_flat.size(0) == 1
+                and not torch.compiler.is_compiling()
+                and x_flat.is_cuda
+            ):
+                from eole.triton.router_topk import router_topk
+
+                expert_weights, expert_indices = router_topk(
+                    router_out[..., :num_experts], self.num_experts_per_tok, renormalize=self.moe_renormalize
+                )
+            else:
+                expert_weights, expert_indices = self._route_scores(router_out[..., :num_experts])
+            shared_gate_logits = router_out[..., num_experts:]
+        else:
+            expert_weights, expert_indices = self.route(x_flat)
+        packed = self._weight_only_experts
+        tokens = x_flat.size(0)
+        shared_out = None
+        if (
+            packed is not None
+            and not self.training
+            and not torch.is_grad_enabled()
+            and packed.supports_token_count(tokens, self.num_experts_per_tok)
+        ):
+            if tokens > 1 and packed.prefill_w4a4:
+                y = packed.w4a4(x_flat, expert_weights, expert_indices)
+            else:
+                y = packed(x_flat, expert_weights, expert_indices)
+            if tokens == 1 and self._shared_gemv is not None and self.shared_experts is not None:
+                shared_out = self._shared_forward(x_flat)
+        else:
+            y = self._executor.execute(x_flat, expert_weights, expert_indices, training=self.training)
+        return self.combine(x, y.view(B, T, C), shared_gate_logits, shared_out=shared_out)
+
+    def _shared_forward(self, x_flat):
+        """Decode fast path for the (unquantized) shared expert via triton GEMVs."""
+        import torch.nn.functional as F
+
+        from eole.triton.bf16_gemv import bf16_gemv
+
+        w_gate_up, w_down = self._shared_gemv
+        ff = w_gate_up.shape[0] // 2
+        gate_up = bf16_gemv(x_flat, w_gate_up)
+        hidden = F.silu(gate_up[:, :ff]) * gate_up[:, ff:]
+        return bf16_gemv(hidden.contiguous(), w_down)
+
+    def _fuse_router_shared_gate(self):
+        """Fold the 1-logit shared-expert gate into the router (one GEMM)."""
+        if self.shared_expert_gate is None or getattr(self, "_router_fused", False):
+            return
+        if type(self.gate) is not nn.Linear or type(self.shared_expert_gate) is not nn.Linear:
+            return
+        if self.gate.bias is not None or self.shared_expert_gate.bias is not None:
+            return
+        with torch.no_grad():
+            self._router_weight = nn.Parameter(torch.cat([self.gate.weight, self.shared_expert_gate.weight], dim=0))
+        self._router_fused = True
+
+    def _route_scores(self, scores):
+        K = self.num_experts_per_tok
+        if self.parallel_gpu > 1:
+            all_reduce(scores)
+        if not self.moe_softmax_after:
+            scores = scores.softmax(dim=-1)
+        expert_weights, expert_indices = torch.topk(scores, K, dim=-1, sorted=False)
+        if self.moe_softmax_after:
+            expert_weights = expert_weights.softmax(dim=-1)
+        elif self.moe_renormalize:
+            expert_weights = expert_weights / expert_weights.sum(dim=-1, keepdim=True).clamp(min=1e-9)
+        return expert_weights, expert_indices
 
     def route(self, x_flat):
         """GPU routing shared by resident and hybrid execution."""
-        K = self.num_experts_per_tok
         # ── Gate ──────────────────────────────────────────────────────────────
         scores = self.gate(x_flat)  # (BT, num_experts)
+        return self._route_scores(scores)
 
-        if self.parallel_gpu > 1:
-            all_reduce(scores)
-
-        if not self.moe_softmax_after:
-            scores = scores.softmax(dim=-1)
-
-        expert_weights, expert_indices = torch.topk(scores, K, dim=-1, sorted=False)  # both are (BT, K)
-
-        if self.moe_softmax_after:
-            # Mixtral-style: softmax is applied *after* topk selection.
-            expert_weights = expert_weights.softmax(dim=-1)
-        elif self.moe_renormalize:
-            # Qwen-style (default): softmax is applied over all experts before topk.
-            # After topk selection the remaining weights no longer sum to 1, so we
-            # re-normalize to restore a proper probability distribution.
-            # clamp prevents a theoretical zero-sum when all selected logits are tiny.
-            expert_weights = expert_weights / expert_weights.sum(dim=-1, keepdim=True).clamp(min=1e-9)
-
-        return expert_weights, expert_indices
-
-    def combine(self, x, y):
+    def combine(self, x, y, shared_gate_logits=None, shared_out=None):
         """Combine routed results with the optional shared expert."""
         B, T, _ = x.shape
         # ── Optional shared experts ───────────────────────────────────────────
         if self.shared_experts is not None:
-            shared_out = self.shared_experts(x)
+            if shared_out is None:
+                shared_out = self.shared_experts(x)
+            else:
+                shared_out = shared_out.view(B, T, -1)
             if self.shared_expert_gate is not None:
-                x_flat_for_gate = x.view(-1, x.shape[-1])
-                gate_val = torch.sigmoid(self.shared_expert_gate(x_flat_for_gate)).view(B, T, 1)
+                if shared_gate_logits is None:
+                    x_flat_for_gate = x.view(-1, x.shape[-1])
+                    shared_gate_logits = self.shared_expert_gate(x_flat_for_gate)
+                if (
+                    y.is_cuda
+                    and not torch.is_grad_enabled()
+                    and y.numel() == y.size(-1)
+                    and y.dtype == shared_out.dtype
+                    and y.is_contiguous()
+                    and shared_out.is_contiguous()
+                    and shared_gate_logits.numel() == 1
+                ):
+                    from eole.triton.router_topk import add_sigmoid_gate
+
+                    return add_sigmoid_gate(y, shared_out.reshape(-1), shared_gate_logits.reshape(-1)).view_as(y)
+                gate_val = torch.sigmoid(shared_gate_logits).view(B, T, 1)
                 y = y + gate_val * shared_out
             else:
                 y = y + shared_out

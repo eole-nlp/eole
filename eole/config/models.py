@@ -396,8 +396,33 @@ class TransformerEncoderConfig(TransformerConfig, EncoderConfig):
     )
 
 
+class GatedResidualConfig(Config):
+    streams: int = Field(ge=2)
+    rank: int = Field(gt=0)
+
+
+class IndexedAttentionConfig(Config):
+    group_size: int = Field(gt=0)
+    token_budget: int = Field(gt=0)
+    heads: int = Field(gt=0)
+    head_dim: int = Field(gt=0)
+
+
+class NgramEmbeddingConfig(Config):
+    layers: List[int]
+    order: int = Field(ge=2)
+    heads_per_order: int = Field(gt=0)
+    embedding_dim: int = Field(gt=0)
+    shards: int = Field(gt=0)
+    conv_kernel_size: int = Field(gt=0)
+    eos_id: int = Field(ge=0)
+
+
 class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
     decoder_type: Literal["transformer"] = Field(default="transformer")
+    gated_residual: GatedResidualConfig | None = None
+    indexed_attention: IndexedAttentionConfig | None = None
+    ngram_embedding: NgramEmbeddingConfig | None = None
 
     aan_useffn: bool = Field(default=False, description="Turn on the FFN layer in the AAN decoder.")
     # some guided alignment specific opts were omitted here (put back for backcompat)
@@ -434,6 +459,8 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
         description="Number of KV heads for 'full_attention' layers when different from heads_kv. "
         "Used by Gemma4. When None, falls back to heads_kv.",
     )
+    linear_output_gate: Literal["silu", "sigmoid"] = "silu"
+    linear_recurrent_dtype: Literal["float32", "bfloat16"] | None = None
     linear_conv_kernel_dim: int = Field(
         default=4,
         description="Convolution kernel size for linear attention layers (Qwen3.5 GatedDeltaNet).",
@@ -503,6 +530,21 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
             ), "Transformer Model dimension {} must be divisible by the number of heads {}".format(
                 self.hidden_size, self.heads
             )
+        if self.ngram_embedding is not None:
+            layers = self.ngram_embedding.layers
+            if not layers:
+                raise ValueError("ngram_embedding needs at least one layer index")
+            if len(set(layers)) != len(layers):
+                raise ValueError(f"ngram_embedding layer indices must be unique, got {layers}")
+            if min(layers) < 0 or max(layers) >= self.layers:
+                raise ValueError(f"ngram_embedding layer indices must be in [0, {self.layers}), got {layers}")
+        if self.indexed_attention is not None:
+            attention = self.indexed_attention
+            if attention.token_budget < attention.group_size:
+                raise ValueError(
+                    f"indexed_attention token_budget ({attention.token_budget}) must cover at least "
+                    f"one group of {attention.group_size} keys"
+                )
         return self
 
 
@@ -671,6 +713,20 @@ class BaseModelConfig(Config):
     estimator_type: Literal["average", "last_token", "first_token"] = Field(
         default="average",
         description="Which hidden_states to use to feed the estimator",
+    )
+    estimator_layer_mix: Literal["softmax", "sparsemax"] | None = Field(
+        default=None, description="Learned layer mixing for a first-token encoder estimator"
+    )
+    estimator_layer_mix_norm: bool = Field(default=False, description="Normalize each layer before mixing")
+    estimator_hidden_sizes: List[int] | None = Field(
+        default=None,
+        description="Hidden layer sizes of the estimator MLP. Defaults to FeedForward's [3072, 1024]. "
+        "Set explicitly to warm-start a COMET-style estimator head with its original dimensions.",
+    )
+    estimator_activations: str | None = Field(
+        default=None,
+        description="Activation of the estimator hidden layers (e.g. 'Tanh' for COMET heads). "
+        "Defaults to FeedForward's ReLU.",
     )
 
     left_pad: bool = Field(default=False, description="Enable left-padding, useful for some LLMs.")

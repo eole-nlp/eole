@@ -67,6 +67,7 @@ class EncoderScorer(Inference):
         report_score=True,
         logger=None,  # noqa: A002 — kept for engine API compat; module-level `logger` is used
         return_gold_log_probs=False,
+        prepare_projections=True,
     ):
         global_scorer = apply_scorer_inference_defaults(config, model_config, global_scorer)
 
@@ -80,6 +81,7 @@ class EncoderScorer(Inference):
             report_score=report_score,
             logger=logger,
             return_gold_log_probs=return_gold_log_probs,
+            prepare_projections=prepare_projections,
         )
         self.config = config
 

@@ -170,7 +170,13 @@ class TestVisionTextInputs(unittest.TestCase):
             observed.append(kwargs["pos_ids_2d"])
             return emb, {}
 
-        decoder = SimpleNamespace(sliding_window=0, prefill_chunk_size=4, _prefill_cache=None, _forward_eager=forward)
+        decoder = SimpleNamespace(
+            sliding_window=0,
+            prefill_chunk_size=4,
+            _prefill_cache=None,
+            requires_token_ids=False,
+            _forward_eager=forward,
+        )
         emb = torch.zeros(1, 10, 8)
         result, _ = TransformerDecoder._forward_chunked_prefill(
             decoder, emb, tgt_pad_mask=torch.zeros(1, 1, 10, dtype=torch.bool), pos_ids_2d=positions
@@ -200,6 +206,9 @@ class TestVisionTextInputs(unittest.TestCase):
             sliding_window=0,
             prefill_chunk_size=4,
             _prefill_cache=None,
+            has_extended_cache=False,
+            residual_mixer=None,
+            requires_token_ids=False,
             with_cross_attn=False,
             cache_seqlens=torch.zeros(1, dtype=torch.int32),
             rope=SimpleNamespace(cos_sin=table),

@@ -11,6 +11,7 @@ from eole.decoders.decoder import DecoderBase
 from eole.modules.attention.multi_headed_attn import SelfMHA, ContextMHA
 from eole.modules.mlp.transformer_mlp import MLP
 from eole.modules.moe.moe import MoE
+from eole.modules.ngram_embedding import NgramStager
 from eole.modules.gdn.gated_delta_net import GatedDeltaNet
 from eole.modules.attention.rope import build_rope
 from eole.modules.attention.prefill_cache import PrefillCache
@@ -43,9 +44,31 @@ class TransformerDecoderLayer(nn.Module):
         else:
             self.layer_type = "full_attention"
 
+        self.attention_residual = self.ffn_residual = self.ngram_embedding = None
+        residual_config = getattr(decoder_config, "gated_residual", None)
+        if residual_config is not None:
+            from eole.modules.gated_residual import GatedResidual
+
+            self.attention_residual = GatedResidual(
+                decoder_config.hidden_size, residual_config, decoder_config.norm_eps
+            )
+            self.ffn_residual = GatedResidual(decoder_config.hidden_size, residual_config, decoder_config.norm_eps)
+        ngram_config = getattr(decoder_config, "ngram_embedding", None)
+        if ngram_config is not None and idx in ngram_config.layers:
+            from eole.modules.ngram_embedding import NgramEmbedding
+
+            self.ngram_embedding = NgramEmbedding(
+                ngram_config,
+                decoder_config.hidden_size,
+                residual_config.streams if residual_config is not None else 1,
+                decoder_config.norm_eps,
+            )
+
         # order of layers corresponds to forward flow of tensors
-        self.input_layernorm = LayerNorm[decoder_config.layer_norm](
-            decoder_config.hidden_size, eps=decoder_config.norm_eps
+        self.input_layernorm = (
+            nn.Identity()
+            if self.attention_residual is not None
+            else LayerNorm[decoder_config.layer_norm](decoder_config.hidden_size, eps=decoder_config.norm_eps)
         )
 
         if self.layer_type == "linear_attention":
@@ -100,7 +123,7 @@ class TransformerDecoderLayer(nn.Module):
             self.residual_layernorm = LayerNorm[decoder_config.layer_norm](
                 decoder_config.hidden_size, eps=decoder_config.norm_eps
             )
-        if self.ffn_layernorm or not self.parallel_residual:
+        if self.ffn_residual is None and (self.ffn_layernorm or not self.parallel_residual):
             self.post_attention_layernorm = LayerNorm[decoder_config.layer_norm](
                 decoder_config.hidden_size, eps=decoder_config.norm_eps
             )
@@ -133,6 +156,9 @@ class TransformerDecoderLayer(nn.Module):
         # decoder/attention implementation must explicitly support this API.
         self.supports_hybrid_graph = (
             type(self) is TransformerDecoderLayer
+            and self.attention_residual is None
+            and self.ngram_embedding is None
+            and getattr(self.self_attn, "indexer", None) is None
             and self._forward.__func__ is TransformerDecoderLayer._forward_residual
             and type(self.mlp) is MoE
             and self.context_attn is None
@@ -151,7 +177,13 @@ class TransformerDecoderLayer(nn.Module):
         # at the very end of every decoder layer's forward pass.
         self.register_buffer("layer_scalar", torch.ones(1), persistent=True)
 
-        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ["2", "3"]:
+        if (
+            EOLE_TORCH_COMPILE
+            and EOLE_COMPILE_MODE in ["2", "3"]
+            and self.attention_residual is None
+            and self.ngram_embedding is None
+            and getattr(self.self_attn, "indexer", None) is None
+        ):
             self._forward_compile = torch.compile(
                 self._forward_eager,
                 fullgraph=True,
@@ -275,6 +307,12 @@ class TransformerDecoderLayer(nn.Module):
         return self._finish_feed_forward(residual, update)
 
     def forward(self, layer_in, **kwargs):
+        if (
+            self.attention_residual is not None
+            or self.ngram_embedding is not None
+            or getattr(self.self_attn, "indexer", None) is not None
+        ):
+            return self._forward_eager(layer_in, **kwargs)
         hybrid_graph = getattr(self, "_hybrid_graph", None)
         if hybrid_graph is not None and hybrid_graph.allowed(layer_in, kwargs):
             return hybrid_graph(layer_in, **kwargs)
@@ -331,6 +369,27 @@ class TransformerDecoderLayer(nn.Module):
                 or ``None``.
         """
 
+        if self.ngram_embedding is not None:
+            layer_in = layer_in + self.ngram_embedding(
+                layer_in,
+                kwargs["token_ids"],
+                kwargs.get("cache_seqlens") is not None,
+                staged_features=kwargs.get("ngram_features"),
+            )
+        if self.attention_residual is not None:
+            mixed, weights = self.attention_residual(layer_in)
+            _, attention, attns = self._self_attention(mixed, **kwargs)
+            if self.attention_residual._can_fuse(layer_in):
+                # Fuse the attention residual add with the FFN residual's grouped
+                # norm; keep the raw add for the layer's final residual.
+                residual, normed = self.attention_residual.norm_add(
+                    layer_in, attention, weights, self.ffn_residual.norm
+                )
+                mixed, weights = self.ffn_residual._forward_normed(normed)
+            else:
+                residual = self.attention_residual.add(layer_in, attention, weights)
+                mixed, weights = self.ffn_residual(residual)
+            return self.ffn_residual.add(residual, self.mlp(mixed), weights), attns
         norm_layer_in, self_attn, attns = self._self_attention(layer_in, **kwargs)
         return self._forward(layer_in, norm_layer_in, self_attn, attns, **kwargs)
 
@@ -356,6 +415,7 @@ class TransformerDecoderLayer(nn.Module):
                 cache_seqlens=cache_seqlens,
                 cache_slice=cache_slice,
                 pos_ids_2d=pos_ids_2d,
+                **({"fixed_index_cache": True} if kwargs.get("fixed_index_cache") else {}),
             )
 
         if self.dropout_p > 0:
@@ -435,7 +495,42 @@ class TransformerDecoder(DecoderBase):
                 for i in range(decoder_config.layers)
             ]
         )
-        self.layer_norm = LayerNorm[decoder_config.layer_norm](decoder_config.hidden_size, eps=decoder_config.norm_eps)
+        residual_config = getattr(decoder_config, "gated_residual", None)
+        self.has_indexed_attention = getattr(decoder_config, "indexed_attention", None) is not None
+        self.requires_token_ids = getattr(decoder_config, "ngram_embedding", None) is not None
+        self.has_extended_cache = self.has_indexed_attention or self.requires_token_ids
+        graph_requested = getattr(running_config, "extended_decode_cuda_graph", False)
+        if graph_requested is None:
+            graph_requested = (
+                self.has_indexed_attention
+                and context_length > 0
+                and not getattr(running_config, "dynamic_shapes", False)
+                and torch.version.cuda is not None
+                and bool(getattr(running_config, "gpu_ranks", ()))
+                and getattr(running_config, "parallel_gpu", 1) == 1
+                and not getattr(running_config, "self_speculative_decoding", False)
+            )
+        self.extended_decode_cuda_graph = graph_requested
+        self._extended_graph = None
+        self._extended_sampler = None
+        self._extended_prepared = False
+        self.ngram_stager = NgramStager.for_decoder(self.transformer_layers)
+        if self.extended_decode_cuda_graph and (
+            not self.has_indexed_attention or not context_length or getattr(running_config, "dynamic_shapes", False)
+        ):
+            raise ValueError("Extended decode graphs require indexed attention and an explicit fixed context length")
+        self.residual_mixer = None
+        if residual_config is not None:
+            from eole.modules.gated_residual import GatedResidual
+
+            self.residual_mixer = GatedResidual(
+                decoder_config.hidden_size, residual_config, decoder_config.norm_eps, inject=False
+            )
+        self.layer_norm = (
+            nn.Identity()
+            if self.residual_mixer is not None
+            else LayerNorm[decoder_config.layer_norm](decoder_config.hidden_size, eps=decoder_config.norm_eps)
+        )
         self.LM_type = getattr(decoder_config, "LM_type", "causal")
         self.has_linear_attn = any(
             getattr(layer, "layer_type", "full_attention") == "linear_attention" for layer in self.transformer_layers
@@ -446,9 +541,11 @@ class TransformerDecoder(DecoderBase):
         self.self_attn_backend = getattr(running_config, "self_attn_backend", "flash")
         self.position_encoding_type = decoder_config.position_encoding_type
         self.flash = False
-        self.dynamic_shapes = getattr(running_config, "dynamic_shapes", not EOLE_TORCH_COMPILE)
+        self.dynamic_shapes = getattr(running_config, "dynamic_shapes", None)
         if self.dynamic_shapes is None:
-            self.dynamic_shapes = not EOLE_TORCH_COMPILE
+            self.dynamic_shapes = not self.extended_decode_cuda_graph and (
+                self.has_extended_cache or not EOLE_TORCH_COMPILE
+            )
         self.left_pad_attn_mask = None
         self.position_indices = None
         self.cache_seqlens = None
@@ -487,9 +584,22 @@ class TransformerDecoder(DecoderBase):
                 )
             },
         }
+        # A fused layout follows the resolved tri-state flag, so "auto" must not
+        # key the same cache entry for decoders that resolve it differently.
+        from eole.config.inference import resolve_auto_flag
+
+        for key in ("fuse_kvq", "fuse_gate", "fuse_decode_gemv"):
+            self._verifier_cache_config["running"][key] = resolve_auto_flag(
+                getattr(running_config, key, None), auto=self.extended_decode_cuda_graph
+            )
         self._graph_capture_timeout = getattr(running_config, "timeout", 60)
         self._graph_capture_coordinator = None
-        self._decode_graph_enabled = EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ("0", "2")
+        self._decode_graph_enabled = (
+            not self.has_extended_cache
+            and self.residual_mixer is None
+            and EOLE_TORCH_COMPILE
+            and EOLE_COMPILE_MODE in ("0", "2")
+        )
         self._speculative_forward = False
 
         # Chunked prefill configuration.
@@ -500,11 +610,20 @@ class TransformerDecoder(DecoderBase):
         # Prefill KV cache: stores per-chunk KV tensors on CPU so that
         # repeated prompt prefixes can be served without recomputation.
         prefill_cache_size = getattr(running_config, "prefill_cache_size", 0)
-        self._prefill_cache = PrefillCache(max_entries=prefill_cache_size) if prefill_cache_size > 0 else None
+        self._prefill_cache = (
+            PrefillCache(max_entries=prefill_cache_size)
+            if prefill_cache_size > 0 and not self.has_extended_cache
+            else None
+        )
 
         self._disable_cache()
 
-        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ["0", "1"]:
+        if (
+            not self.has_extended_cache
+            and self.residual_mixer is None
+            and EOLE_TORCH_COMPILE
+            and EOLE_COMPILE_MODE in ["0", "1"]
+        ):
             self._forward_compile = torch.compile(
                 self._forward_eager,
                 fullgraph=True,
@@ -518,6 +637,8 @@ class TransformerDecoder(DecoderBase):
     def _compile_decoder(
         self, emb=None, enc_out=None, src_pad_mask=None, tgt_pad_mask=None, fn_tile=None, return_attn=False
     ):
+        if self.has_extended_cache or self.residual_mixer is not None:
+            return
         if emb is not None and self._can_replay_decoder(
             emb,
             {
@@ -892,6 +1013,8 @@ class TransformerDecoder(DecoderBase):
 
             chunk_kwargs = dict(kwargs)
             chunk_kwargs["tgt_pad_mask"] = pad_mask_chunk
+            if self.requires_token_ids:
+                chunk_kwargs["token_ids"] = src_ids[:, start:end]
             if kwargs.get("pos_ids_2d") is not None:
                 # Vision positions are (B, S, axes); each chunk must receive
                 # only its own positions, retaining their absolute values.
@@ -964,7 +1087,7 @@ class TransformerDecoder(DecoderBase):
         return torch.cat(all_emb_chunks, dim=1), attns
 
     def _reset_decode_graph(self):
-        for name in ("_decode_graph", "_verify_graph"):
+        for name in ("_decode_graph", "_verify_graph", "_extended_graph"):
             runner = getattr(self, name, None)
             if runner is not None:
                 runner.reset()
@@ -1120,9 +1243,87 @@ class TransformerDecoder(DecoderBase):
             return self._decode_graph.function(emb, tgt_pad_mask=kwargs["tgt_pad_mask"])
         return self._decode_graph(emb, tgt_pad_mask=kwargs["tgt_pad_mask"])
 
+    def _forward_extended_graph(self, emb, *, tgt_pad_mask):
+        features = self.ngram_stager.features(emb) if self.ngram_stager is not None else {}
+        hidden, attn = self._forward_eager(
+            emb, tgt_pad_mask=tgt_pad_mask, fixed_index_cache=True, staged_ngram=features
+        )
+        if self._extended_sampler is not None:
+            attn["greedy_selection"] = self._extended_sampler(hidden)
+        return hidden, attn
+
+    def _prepare_extended_state(self, emb):
+        """One-time per-request setup for fixed-cache replay."""
+        self._extended_prepared = True
+        for layer in self.transformer_layers:
+            indexer = getattr(layer.self_attn, "indexer", None)
+            if indexer is not None:
+                indexer.prepare_fixed_cache(self.cache_len_tgt, self.rope.cos_sin, dtype=emb.dtype)
+
+    def _replay_extended_graph(self, emb, ids, mask, *, sampler=None):
+        """Run one decode step through the fixed-cache CUDA graph."""
+        if not self._extended_prepared:
+            self._prepare_extended_state(emb)
+        if self.ngram_stager is not None:
+            self.ngram_stager.stage(emb, ids)
+        if self._extended_sampler != sampler:
+            if self._extended_graph is not None:
+                self._extended_graph.reset()
+            self._extended_sampler = sampler
+        if self._extended_graph is None:
+            self._extended_graph = self._make_decoder_graph(self._forward_extended_graph, self._forward_extended_graph)
+        return self._extended_graph(emb, tgt_pad_mask=mask)
+
+    def _restore_extended_cache(self):
+        length = int(self.cache_seqlens[0])
+        for layer in self.transformer_layers:
+            indexer = getattr(layer.self_attn, "indexer", None)
+            if indexer is not None:
+                indexer.restore_dynamic_cache(length)
+        self._extended_prepared = False
+        if self.ngram_stager is not None:
+            self.ngram_stager.reset()
+        self._extended_graph.reset()
+
     def forward(self, emb, **kwargs):
         B, S, _ = emb.size()
         src_ids = kwargs.pop("src_ids", None)
+        sampler = kwargs.pop("greedy_sampler", None)
+        tgt_pad_any = kwargs.pop("tgt_pad_any", None)
+        if self.has_extended_cache or self.residual_mixer is not None:
+            if self.has_extended_cache and (B != 1 or self._speculative_forward or self._graph_parallel_gpu != 1):
+                raise ValueError("This decoder cache requires single-sequence, single-device, ordinary decoding")
+            if self.residual_mixer is not None and kwargs.get("with_align"):
+                raise ValueError("Gated residual streams do not expose guided alignment")
+            if self.requires_token_ids and (src_ids is None or src_ids.shape != emb.shape[:2]):
+                raise ValueError("The decoder needs one token ID per n-gram embedding input")
+            if (
+                self.extended_decode_cuda_graph
+                and self.cache_seqlens is not None
+                and S == 1
+                and kwargs.get("step") not in (0, None)
+                and emb.is_cuda
+                and not self.training
+                and not torch.is_grad_enabled()
+                and not any(kwargs.get(name) for name in ("return_attn", "collect_cross_attns"))
+                and kwargs.get("pos_ids_2d") is None
+            ):
+                # The greedy generator supplies a known all-false mask for generated IDs.
+                # Use the host-side flag to avoid a device sync per decode step.
+                if (
+                    sampler is None
+                    and self.has_extended_cache
+                    and (tgt_pad_any if tgt_pad_any is not None else bool(kwargs["tgt_pad_mask"].any()))
+                ):
+                    raise ValueError("This decoder cache requires unpadded input")
+                return self._replay_extended_graph(emb, src_ids, kwargs["tgt_pad_mask"], sampler=sampler)
+            if self.has_extended_cache and kwargs["tgt_pad_mask"].any():
+                raise ValueError("This decoder cache requires unpadded input")
+            if self._extended_prepared:
+                self._restore_extended_cache()
+            if 0 < self.prefill_chunk_size < S and self.cache_seqlens is not None:
+                return self._forward_chunked_prefill(emb, src_ids=src_ids, **kwargs)
+            return self._forward_eager(emb, token_ids=src_ids, **kwargs)
 
         if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "2":
             if self._can_replay_verifier(emb, kwargs):
@@ -1168,6 +1369,8 @@ class TransformerDecoder(DecoderBase):
         Serving schedulers own admission and cache bounds. This explicit path
         requires FlashAttention and never changes ordinary predictor dispatch.
         """
+        if self.has_extended_cache or self.residual_mixer is not None:
+            raise ValueError("The decoder requires the ordinary token-aware inference path")
         if self.training or self.cache_seqlens is None or not self.flash or emb.size(1) != 1:
             raise ValueError("Independent decode steps require initialized FlashAttention inference caches")
         if emb.size(0) != self.cache_seqlens.numel():
@@ -1391,6 +1594,11 @@ class TransformerDecoder(DecoderBase):
                 lin_attn_mask = None
 
         pos_ids_2d = kwargs.pop("pos_ids_2d", None)
+        if self.residual_mixer is not None:
+            emb = emb.repeat(1, 1, self.residual_mixer.streams)
+        token_ids = kwargs.pop("token_ids", None)
+        staged_ngram = kwargs.pop("staged_ngram", {})
+        fixed_index_cache = kwargs.pop("fixed_index_cache", False)
         attn_aligns = []
 
         dflash2_layer_ids = getattr(self, "_dflash2_layer_ids", ())
@@ -1413,6 +1621,9 @@ class TransformerDecoder(DecoderBase):
                 cache_seqlens=self.cache_seqlens,
                 cache_slice=cache_slice,
                 pos_ids_2d=pos_ids_2d,
+                token_ids=token_ids,
+                ngram_features=staged_ngram.get(layer_index),
+                fixed_index_cache=fixed_index_cache,
             )
             if layer_index in dflash2_layer_ids:
                 window = getattr(self, "_dflash2_window", S)
@@ -1435,7 +1646,7 @@ class TransformerDecoder(DecoderBase):
                 if attn_align is not None:
                     attn_aligns.append(attn_align)
 
-        emb = self.layer_norm(emb)
+        emb = self.layer_norm(emb) if self.residual_mixer is None else self.residual_mixer(emb)
         if self.cache_seqlens is not None:
             self.cache_seqlens.add_(S)
 
@@ -1462,13 +1673,18 @@ class TransformerDecoder(DecoderBase):
 
     def _init_cache(self, emb, pad_mask, enc_out=None):
         self._reset_decode_graph()
+        self._extended_prepared = False
+        if self.ngram_stager is not None:
+            self.ngram_stager.reset()
         b, l, d = emb.size()
+        if self.has_extended_cache and (b != 1 or self._graph_parallel_gpu != 1):
+            raise ValueError("This decoder cache requires single-sequence, single-device inference")
         device = emb.device
         dtype = emb.dtype
         if torch.is_autocast_enabled(device.type):
             dtype = torch.get_autocast_dtype(device.type)
 
-        self.flash = self._can_use_flash_cache(dtype, device)
+        self.flash = not self.has_indexed_attention and self._can_use_flash_cache(dtype, device)
 
         if self.dynamic_shapes:
             self.cache_len_tgt = l  # kv cache starts at target length and grows
@@ -1497,6 +1713,11 @@ class TransformerDecoder(DecoderBase):
         self.cache_seqlens = torch.zeros((b,), device=device, dtype=torch.int32)
 
         for index, layer in enumerate(self.transformer_layers):
+            ngram = getattr(layer, "ngram_embedding", None)
+            if ngram is not None:
+                ngram.reset_cache()
+            if getattr(layer.self_attn, "indexer", None) is not None:
+                layer.self_attn.indexer.reset_cache()
             if layer.layer_type == "linear_attention":
                 attention = layer.linear_attn
                 shapes = {
@@ -1510,8 +1731,9 @@ class TransformerDecoder(DecoderBase):
                 shapes = {"kcache": shape, "vcache": shape}
             cache_dtype = torch.float8_e4m3fn if getattr(attention, "_fp8_kv_scales", None) else dtype
             for name, shape in shapes.items():
+                state_dtype = (attention.recurrent_dtype or cache_dtype) if name == "recurrent_state" else cache_dtype
                 if hybrid_storage is not None:
-                    cache = hybrid_storage.zeros((index, name), shape, dtype=cache_dtype, device=device)
+                    cache = hybrid_storage.zeros((index, name), shape, dtype=state_dtype, device=device)
                     setattr(attention, name, cache)
                 else:
                     cache = getattr(attention, name, None)
@@ -1524,7 +1746,7 @@ class TransformerDecoder(DecoderBase):
                     ):
                         cache.zero_()
                     else:
-                        setattr(attention, name, torch.zeros(shape, dtype=cache_dtype, device=device))
+                        setattr(attention, name, torch.zeros(shape, dtype=state_dtype, device=device))
             if layer.layer_type != "linear_attention":
                 attention.cache_leftpad = cache_leftpad
                 if layer.context_attn:
@@ -1549,10 +1771,19 @@ class TransformerDecoder(DecoderBase):
 
     def _disable_cache(self):
         self._reset_decode_graph()
+        self._extended_sampler = None
+        self._extended_prepared = False
+        if self.ngram_stager is not None:
+            self.ngram_stager.reset()
         self.left_pad_attn_mask = None
         self.cache_seqlens = None
         self.flash = False
         for layer in self.transformer_layers:
+            ngram = getattr(layer, "ngram_embedding", None)
+            if ngram is not None:
+                ngram.reset_cache()
+            if getattr(layer.self_attn, "indexer", None) is not None:
+                layer.self_attn.indexer.reset_cache()
             if layer.layer_type == "linear_attention":
                 layer.linear_attn.conv_state = None
                 layer.linear_attn.recurrent_state = None

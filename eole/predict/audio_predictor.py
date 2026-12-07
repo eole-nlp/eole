@@ -35,6 +35,7 @@ class AudioPredictor(Translator):
         report_score=True,
         logger=None,
         return_gold_log_probs=False,
+        prepare_projections=True,
     ):
         super().__init__(
             model,
@@ -46,6 +47,7 @@ class AudioPredictor(Translator):
             report_score=report_score,
             logger=logger,
             return_gold_log_probs=return_gold_log_probs,
+            prepare_projections=prepare_projections,
         )
 
         encoder_cfg = model_config.encoder

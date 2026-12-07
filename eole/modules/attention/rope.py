@@ -156,7 +156,8 @@ def apply_rotary_emb(query: Tensor, key: Tensor, cos_sin: Tensor, interleave: bo
     B, S, H, D = query.shape
     _, _, Hk, _ = key.shape  # GQA: key may have fewer heads than query
 
-    if _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
+    # The compiled kernel is CUDA-only: it leaves CPU tensors untouched.
+    if _CPP_OPS_AVAILABLE and query.is_cuda and not torch.compiler.is_compiling():
         num_tok = B * S
         query_ = query.view(num_tok, -1, D)
         key_ = key.view(num_tok, -1, D)
