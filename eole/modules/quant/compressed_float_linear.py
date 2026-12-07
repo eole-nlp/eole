@@ -212,13 +212,19 @@ class CompressedFloatLinear(nn.Module):
 
 
 def replace_compressed_float_linear(model, modules, exclusions=(), prefix=""):
-    for name, module in list(model.named_children()):
-        path = prefix + "." + name if prefix else name
-        if is_excluded(path, exclusions):
-            continue
-        if isinstance(module, nn.Linear) and is_selected(path, modules, exclusions):
-            setattr(
-                model, name, CompressedFloatLinear(module.in_features, module.out_features, module.bias is not None)
-            )
-        else:
-            replace_compressed_float_linear(module, modules, exclusions, path)
+    exact = {name for name in modules if "." in name and not any(char in name for char in "*?[")}
+    patterns = [name for name in modules if name not in exact]
+
+    def replace(root, parent):
+        for name, module in list(root.named_children()):
+            path = parent + "." + name if parent else name
+            if exclusions and is_excluded(path, exclusions):
+                continue
+            if isinstance(module, nn.Linear) and (path in exact or is_selected(path, patterns)):
+                setattr(
+                    root, name, CompressedFloatLinear(module.in_features, module.out_features, module.bias is not None)
+                )
+            else:
+                replace(module, path)
+
+    replace(model, prefix)

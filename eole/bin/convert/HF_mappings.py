@@ -1433,6 +1433,93 @@ MODEL_OVERRIDES["Qwen3_5MoeForConditionalGeneration"] = {
     "config_from_hf": _qwen35_moe_vl_config_from_hf,
 }
 
+
+# Hyper-connection tensors shared by the residual gates and the block injectors.
+_GATE_MIX_WEIGHTS = {
+    "norm.weight": "hc_norm.weight",
+    "mix_down.weight": "input_mix_weight_down.weight",
+    "mix_up.weight": "input_mix_weight_up.weight",
+}
+
+
+def _qwen4_moe_config_from_hf(top, text, vis):
+    if text.get("indexer_kv_heads", 1) != 1:
+        raise ValueError("Grouped indexed attention expects one shared index key head")
+    mtp_heads = text.get("mtp_num_hidden_layers", top.get("mtp_num_hidden_layers", 0))
+    if mtp_heads:
+        raise ValueError("Qwen4 MTP heads are not supported yet; convert a checkpoint without them")
+    eos = text["eos_token_id"]
+    return {
+        "encoder": None,
+        "transformer_ff": text["shared_expert_intermediate_size"],
+        "decoder": {
+            **_qwen35_decoder_fields(text),
+            "query_norm": True,
+            "key_norm": True,
+            "q_gating": True,
+            "shared_expert_gate": True,
+            "moe_renormalize": text.get("norm_topk_prob", True),
+            "linear_output_gate": text.get("output_gate_type", "silu"),
+            "linear_recurrent_dtype": text.get("mamba_ssm_dtype"),
+            "gated_residual": {"streams": text["hc_count"], "rank": text["hc_lowrank"]},
+            "indexed_attention": {
+                "group_size": text["indexer_compress_ratio"],
+                "token_budget": text["indexer_budget"],
+                "heads": text["indexer_n_heads"],
+                "head_dim": text["indexer_head_dim"],
+            },
+            "ngram_embedding": {
+                "layers": [index - 1 for index in text["ple_layer_ids"]],
+                "order": text["ngram_size"],
+                "heads_per_order": text["heads_per_ngram"],
+                "embedding_dim": text["ple_embed_dim"],
+                "shards": text["split_ngram_parts"],
+                "conv_kernel_size": text["ple_conv_kernel_size"],
+                "eos_id": eos[0] if isinstance(eos, list) else eos,
+            },
+        },
+    }
+
+
+MODEL_OVERRIDES["Qwen4MoeForConditionalGeneration"] = {
+    "decoder_layer_prefix": "model.language_model.layers.",
+    "tgt_emb.embeddings.weight": "model.language_model.embed_tokens.weight",
+    "decoder.layer_norm.weight": None,
+    **{
+        f"decoder.residual_mixer.{target}": f"model.language_model.hyper_connection_mixer.{source}"
+        for target, source in _GATE_MIX_WEIGHTS.items()
+    },
+    "decoder": {
+        **MODEL_OVERRIDES["Qwen3_5MoeForConditionalGeneration"]["decoder"],
+        **{
+            f".{target}.{name}": f".{source}.{hf_name}"
+            for target, source in (
+                ("attention_residual", "attn_hyper_connection"),
+                ("ffn_residual", "mlp_hyper_connection"),
+            )
+            for name, hf_name in {**_GATE_MIX_WEIGHTS, "inject.weight": "block_inject_weight.weight"}.items()
+        },
+        ".self_attn.indexer.query_key.weight": ".self_attn.indexer.index_qk_proj.weight",
+        ".self_attn.indexer.query_norm.weight": ".self_attn.indexer.q_layernorm.weight",
+        ".self_attn.indexer.key_norm.weight": ".self_attn.indexer.k_layernorm.weight",
+        ".ngram_embedding.table_scale": (".ple.ple_embedding.ngram_embedding.weight_scale", ".reshape(1)"),
+        **{
+            f".ngram_embedding.{name}.": f".ple.{name}."
+            for name in ("conv1d", "key_proj", "value_proj", "norm_conv", "norm_key", "norm_query")
+        },
+        **{
+            f".ngram_embedding.{name}": f".ple.ple_embedding.{name}"
+            for name in ("layer_multipliers", "ngram_heads_offsets", "ngram_heads_vocab_sizes")
+        },
+    },
+    "decoder_preserve_dtype": [".ngram_embedding.table_scale"],
+    "decoder_sharded_weights": {
+        ".ngram_embedding.table.": (".ple.ple_embedding.ngram_embedding.shard_", "ngram_embedding"),
+    },
+    "config_from_hf": _qwen4_moe_config_from_hf,
+}
+
+
 # Text-only Qwen3.5 variants (hybrid transformer+linear-attention decoder)
 MODEL_OVERRIDES["Qwen3_5TextForCausalLM"] = {
     "config_from_hf": lambda top, text, vis: {
@@ -1520,6 +1607,7 @@ LN_TABLE = defaultdict(
         "Qwen3_5MoeForConditionalGeneration": "gemma-rms",
         "Qwen3_5TextForCausalLM": "gemma-rms",
         "Qwen3_5MoeForCausalLM": "gemma-rms",
+        "Qwen4MoeForConditionalGeneration": "gemma-rms",
     },
 )
 

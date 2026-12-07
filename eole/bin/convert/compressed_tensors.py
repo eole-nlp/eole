@@ -152,7 +152,7 @@ def validate_float_config(config):
 class FloatCheckpoint(CompressedCheckpoint):
     """Alias compressed floating codes/scales without altering their bytes."""
 
-    def __init__(self, keys, read_tensor, all_keys=None):
+    def __init__(self, keys, read_tensor, all_keys=None, unaliased_targets=()):
         self.raw_keys = set(keys)
         all_keys = set(all_keys) if all_keys is not None else self.raw_keys
         self.read_tensor = read_tensor
@@ -162,6 +162,7 @@ class FloatCheckpoint(CompressedCheckpoint):
             key.rsplit(".", 1)[0]
             for key in all_keys
             if key.endswith((".weight_packed", ".weight_scale", ".weight_global_scale", ".input_global_scale"))
+            and key.rsplit(".", 1)[0] not in unaliased_targets
         }
         for prefix in prefixes:
             packed = prefix + ".weight_packed"
@@ -191,20 +192,50 @@ class FloatCheckpoint(CompressedCheckpoint):
         return self.read_tensor(self.aliases.get(key, key))
 
 
+def modelopt_fp8_targets(config):
+    """Return explicit per-tensor FP8 targets in a mixed ModelOpt export."""
+    return {
+        target
+        for group in config.get("config_groups", {}).values()
+        if (group.get("weights") or {}).get("num_bits") == 8
+        for target in group.get("targets", ())
+    }
+
+
 def validate_modelopt_config(config):
-    """Accept the scalar-global, group-16 ModelOpt NVFP4 Linear export."""
+    """Accept group-16 ModelOpt NVFP4 with optional explicit FP8 tensors."""
     groups = list(config.get("config_groups", {}).values())
     if (
         config.get("quant_method") != "modelopt"
-        or config.get("quant_algo") != "NVFP4"
-        or len(groups) != 1
+        or config.get("quant_algo") not in ("NVFP4", "MIXED_PRECISION")
         or config.get("transform_config")
         or config.get("sparsity_config")
     ):
-        raise ValueError("Supported ModelOpt scheme: one NVFP4 Linear configuration group")
-    group = groups[0]
-    if group.get("targets") != ["Linear"] or group.get("output_activations"):
-        raise ValueError("Unsupported ModelOpt NVFP4 targets or output quantization")
+        raise ValueError("Unsupported ModelOpt NVFP4 quantization")
+    linear_groups = []
+    for group in groups:
+        weights = group.get("weights") or {}
+        targets = group.get("targets") or []
+        if not targets or group.get("output_activations"):
+            raise ValueError("Unsupported ModelOpt targets or output quantization")
+        if weights.get("num_bits") == 4:
+            linear_groups.append(group)
+        elif not (
+            config["quant_algo"] == "MIXED_PRECISION"
+            and weights.get("type") == "float"
+            and weights.get("num_bits") == 8
+            and not weights.get("dynamic")
+            and not weights.get("group_size")
+            and not weights.get("block_structure")
+            and weights.get("strategy") in (None, "tensor")
+            and all(config.get("quantized_layers", {}).get(target, {}).get("quant_algo") == "FP8" for target in targets)
+        ):
+            raise ValueError("Unsupported ModelOpt mixed-precision group")
+    if len(linear_groups) != 1:
+        raise ValueError("Expected one ModelOpt NVFP4 group")
+    group = linear_groups[0]
+    if config["quant_algo"] == "NVFP4" and group["targets"] != ["Linear"]:
+        raise ValueError("Unsupported ModelOpt NVFP4 targets")
     for name in ("weights", "input_activations"):
         spec = group.get(name) or {}
         if (
@@ -230,7 +261,7 @@ class ModelOptCheckpoint(FloatCheckpoint):
     uses their reciprocals. Original source keys remain the provenance keys.
     """
 
-    def __init__(self, keys, read_tensor, all_keys=None):
+    def __init__(self, keys, read_tensor, all_keys=None, fp8_targets=()):
         raw_keys = set(keys)
         all_keys = set(all_keys) if all_keys is not None else raw_keys
         if any(key.endswith(".pre_quant_scale") for key in all_keys):
@@ -240,6 +271,7 @@ class ModelOptCheckpoint(FloatCheckpoint):
             key.rsplit(".", 1)[0]
             for key in all_keys
             if key.endswith((".weight_scale", ".weight_scale_2", ".input_scale"))
+            and key.rsplit(".", 1)[0] not in fp8_targets
         }
         for prefix in prefixes:
             key = prefix + ".weight_scale"
@@ -259,6 +291,8 @@ class ModelOptCheckpoint(FloatCheckpoint):
 
         def read_normalized(key):
             value = read_tensor(sources.get(key, key))
+            if key.rsplit(".", 1)[0] in fp8_targets:
+                return value
             if value is not None and key.endswith(".weight") and value.dtype == torch.uint8:
                 raise ValueError("Packed ModelOpt weight lacks NVFP4 scale metadata: " + key)
             if value is not None and key.endswith(".weight_packed"):
@@ -277,6 +311,7 @@ class ModelOptCheckpoint(FloatCheckpoint):
             {normalized.get(key, key) for key in raw_keys},
             read_normalized,
             {normalized.get(key, key) for key in all_keys},
+            unaliased_targets=fp8_targets,
         )
         self.raw_keys = raw_keys
         self._modelopt_sources = sources
