@@ -247,12 +247,16 @@ class BaseModel(nn.Module):
             torch.quantization.quantize_dynamic(self, dtype=torch.qint8, inplace=True)
 
         if getattr(running_config, "quant_type", "") == "autoround":
+            from eole.config.inference import resolve_auto_flag
             from eole.modules.quant.autoround_linear import post_init_autoround_linear
 
+            # Deferral must follow the same auto resolution as the fusion pass,
+            # which runs later and keys off the decoder's fixed-cache graph.
+            extended_graph = getattr(getattr(self, "decoder", None), "extended_decode_cuda_graph", False)
             post_init_autoround_linear(
                 self,
-                defer_kvq=getattr(running_config, "fuse_kvq", False),
-                defer_gate=getattr(running_config, "fuse_gate", False),
+                defer_kvq=resolve_auto_flag(getattr(running_config, "fuse_kvq", None), auto=extended_graph),
+                defer_gate=resolve_auto_flag(getattr(running_config, "fuse_gate", None), auto=extended_graph),
             )
 
         self.eval()
@@ -669,6 +673,10 @@ class BaseModel(nn.Module):
         return col_start, col_end
 
     def _load_param(self, module_name, module, param_name, param, buf_list, ckpt_t, tp_offset):
+        load_checkpoint_tensor = getattr(module, "load_checkpoint_tensor", None)
+        if load_checkpoint_tensor is not None:
+            load_checkpoint_tensor(param_name, ckpt_t)
+            return
         base_name = module_name.split(".")[-1]
         is_buffer = f"{module_name}.{param_name}" in buf_list
         is_wq = module.__class__.__name__ == "WQLinear_GEMM"
@@ -1524,6 +1532,8 @@ class DecoderModel(MTPDraftingMixin, BaseModel):
         with the source lengths vector. It is a decoder only LM (cf GPT-2)"""
 
         self.decoder.init_state()
+        if getattr(self.decoder, "requires_token_ids", False):
+            kwargs.setdefault("src_ids", src)
         dec_out, attns = self.decoder(
             self.tgt_emb(src),
             tgt_pad_mask=src.eq(self.pad_idx).unsqueeze(1),
@@ -1623,7 +1633,20 @@ class EncoderModel(BaseModel):
         if self.encoder is None:
             raise ValueError("EncoderModel requires an Encoder")
         if self.add_estimator:
-            self.estimator = FeedForward(self.hidden_size)
+            hidden_sizes = kwargs.get("estimator_hidden_sizes") or [3072, 1024]
+            activations = kwargs.get("estimator_activations") or "ReLU"
+            self.estimator = FeedForward(self.hidden_size, hidden_sizes=hidden_sizes, activations=activations)
+
+        mix = kwargs.get("estimator_layer_mix")
+        self.layerwise_attention = None
+        if mix is not None:
+            if not self.add_estimator or self.estimator_type != "first_token":
+                raise ValueError("Encoder estimator layer mixing requires a first-token estimator")
+            self.layerwise_attention = LayerwiseAttention(
+                num_layers=len(self.encoder.transformer_layers) + 1,
+                layer_transformation=mix,
+                layer_norm=kwargs.get("estimator_layer_mix_norm", False),
+            )
 
     @classmethod
     def build_blocks(cls, model_config, vocabs, running_config=None):
@@ -1634,6 +1657,11 @@ class EncoderModel(BaseModel):
             src_emb=src_emb,
             add_estimator=model_config.add_estimator,
             hidden_size=model_config.encoder.hidden_size,
+            estimator_type=model_config.estimator_type,
+            estimator_layer_mix=model_config.estimator_layer_mix,
+            estimator_layer_mix_norm=model_config.estimator_layer_mix_norm,
+            estimator_hidden_sizes=getattr(model_config, "estimator_hidden_sizes", None),
+            estimator_activations=getattr(model_config, "estimator_activations", None),
         )
         # from there, the base blocks exist, and the rest is done in the from_opt from base class
 
@@ -1641,12 +1669,26 @@ class EncoderModel(BaseModel):
         """An EncoderModel encodes the source sentence to build hidden states"""
 
         pad_mask = src.eq(self.pad_idx).unsqueeze(1)  # [B, 1, T_src]
-        enc_out, enc_final_hs = self.encoder(
-            self.src_emb(src),
-            pad_mask=pad_mask,
-        )
+        embeddings = self.src_emb(src)
+        if self.layerwise_attention is None:
+            enc_out, enc_final_hs = self.encoder(embeddings, pad_mask=pad_mask)
+        else:
+            enc_out, enc_final_hs, hidden_states = self.encoder(
+                embeddings, pad_mask=pad_mask, return_hidden_states=True
+            )
         if self.add_estimator:
-            if self.estimator_type == "average":
+            if self.layerwise_attention is not None:
+                attention_mask = ~pad_mask.squeeze(1)
+                if self.training and self.layerwise_attention.layer_norm:
+                    from torch.utils.checkpoint import checkpoint
+
+                    mixed = checkpoint(
+                        self.layerwise_attention, hidden_states, attention_mask, first_token=True, use_reentrant=False
+                    )
+                else:
+                    mixed = self.layerwise_attention(hidden_states, attention_mask, first_token=True)
+                in_estim1 = mixed[:, 0, :]
+            elif self.estimator_type == "average":
                 pad_mask1 = ~src.eq(self.pad_idx)
                 in_estim1 = (enc_out * pad_mask1.unsqueeze(-1).float()).sum(dim=1) / pad_mask1.sum(
                     dim=1, keepdim=True

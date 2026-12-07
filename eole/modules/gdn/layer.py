@@ -12,6 +12,7 @@ from torch.nn.utils import skip_init
 from eole.modules.gdn.gdn_ab import gdn_ab_projections
 from eole.modules.gdn.kernels import (
     RMSNormGated,
+    SigmoidRMSNormGated,
     _causal_conv1d_dispatch,
     _causal_conv1d_update_dispatch,
     _chunk_gated_delta_rule_dispatch,
@@ -92,7 +93,11 @@ class GatedDeltaNet(nn.Module):
         self.dt_bias = nn.Parameter(torch.ones(self.num_v_heads))
         A = torch.empty(self.num_v_heads).uniform_(0, 16)
         self.A_log = nn.Parameter(torch.log(A))
-        self.norm = RMSNormGated(self.head_v_dim, eps=decoder_config.norm_eps)
+        output_gate = getattr(decoder_config, "linear_output_gate", "silu")
+        norm = SigmoidRMSNormGated if output_gate == "sigmoid" else RMSNormGated
+        self.norm = norm(self.head_v_dim, eps=decoder_config.norm_eps)
+        state_dtype = getattr(decoder_config, "linear_recurrent_dtype", None)
+        self.recurrent_dtype = getattr(torch, state_dtype) if state_dtype is not None else None
         self.out_proj = skip_init(
             nn.Linear,
             in_features=self.value_dim,
@@ -161,8 +166,8 @@ class GatedDeltaNet(nn.Module):
             and torch.cuda.get_device_capability(device) == (12, 0)
             and self.hidden_size == 5120
             and self.num_v_heads == 48
-            and isinstance(self.in_proj_a, nn.Linear)
-            and isinstance(self.in_proj_b, nn.Linear)
+            and isinstance(getattr(self, "in_proj_a", None), nn.Linear)
+            and isinstance(getattr(self, "in_proj_b", None), nn.Linear)
             and self.in_proj_a.weight.shape == (48, 5120)
             and self.in_proj_b.weight.shape == (48, 5120)
         )
@@ -441,22 +446,64 @@ class GatedDeltaNet(nn.Module):
             self.in_proj_qkvz = fused
             del self.in_proj_qkv, self.in_proj_z
             self.fused_qkvz = True
+        elif (
+            type(self.in_proj_qkv) is nn.Linear
+            and type(self.in_proj_z) is nn.Linear
+            and self.in_proj_qkv.bias is None
+            and self.in_proj_z.bias is None
+        ):
+            # Plain bf16/fp16 projections: one GEMM instead of two (or four,
+            # when the tiny A/B control projections ride along) per decode step.
+            ab_ok = (
+                getattr(self, "in_proj_a", None) is not None
+                and getattr(self, "in_proj_b", None) is not None
+                and type(self.in_proj_a) is nn.Linear
+                and type(self.in_proj_b) is nn.Linear
+                and self.in_proj_a.bias is None
+                and self.in_proj_b.bias is None
+                and self.in_proj_a.in_features == self.in_proj_qkv.in_features
+            )
+            parts = [self.in_proj_qkv.weight, self.in_proj_z.weight]
+            if ab_ok:
+                parts += [self.in_proj_b.weight, self.in_proj_a.weight]
+            with torch.no_grad():
+                fused = skip_init(
+                    nn.Linear,
+                    in_features=self.in_proj_qkv.in_features,
+                    out_features=sum(p.shape[0] for p in parts),
+                    bias=False,
+                )
+                fused.weight = nn.Parameter(torch.cat(parts, dim=0))
+            self.in_proj_qkvz = fused
+            del self.in_proj_qkv, self.in_proj_z
+            if ab_ok:
+                del self.in_proj_a, self.in_proj_b
+                self._fused_ab = True
+            self.fused_qkvz = True
 
     def _project_qkvz(self, hidden_states):
         if self.fused_qkvz:
             qkvz = self.in_proj_qkvz(hidden_states)
+            if getattr(self, "_fused_ab", False):
+                mixed_qkv, z, b, a = qkvz.split(
+                    (self.conv_dim, self.value_dim, self.num_v_heads, self.num_v_heads), dim=-1
+                )
+                return mixed_qkv.transpose(1, 2), z, b, a
             mixed_qkv, z = qkvz.split((self.conv_dim, self.value_dim), dim=-1)
-        else:
-            mixed_qkv = self.in_proj_qkv(hidden_states)
-            z = self.in_proj_z(hidden_states)
-        return mixed_qkv.transpose(1, 2), z
+            return mixed_qkv.transpose(1, 2), z, None, None
+        mixed_qkv = self.in_proj_qkv(hidden_states)
+        z = self.in_proj_z(hidden_states)
+        return mixed_qkv.transpose(1, 2), z, None, None
 
     def prepare_ab_projections(self):
         """Pack BF16 A/B projections for NVIDIA Ampere+; other cases keep the existing path."""
         import importlib.util
 
         self._ab_pair_weight = None
-        if type(self.in_proj_a) is not nn.Linear or type(self.in_proj_b) is not nn.Linear:
+        if (
+            type(getattr(self, "in_proj_a", None)) is not nn.Linear
+            or type(getattr(self, "in_proj_b", None)) is not nn.Linear
+        ):
             return
         a, b = self.in_proj_a, self.in_proj_b
         if (
@@ -486,8 +533,8 @@ class GatedDeltaNet(nn.Module):
             and hidden_states.shape[1] == 4
             and hidden_states.is_cuda
             and hidden_states.dtype == torch.bfloat16
-            and isinstance(self.in_proj_b, nn.Linear)
-            and isinstance(self.in_proj_a, nn.Linear)
+            and isinstance(getattr(self, "in_proj_b", None), nn.Linear)
+            and isinstance(getattr(self, "in_proj_a", None), nn.Linear)
         )
 
     def _project_control(self, projection, hidden_states, split_rows=False):
@@ -531,9 +578,10 @@ class GatedDeltaNet(nn.Module):
         use_precomputed = self.conv_state is not None and self.recurrent_state is not None and seq_len == 1
         use_speculative = self._speculating and seq_len > 1
 
-        mixed_qkv, z = self._project_qkvz(hidden_states)
+        mixed_qkv, z, b, a = self._project_qkvz(hidden_states)
         z = z.reshape(batch_size, seq_len, self.num_v_heads, self.head_v_dim)
-        b, a = self._project_ab(hidden_states)
+        if b is None:
+            b, a = self._project_ab(hidden_states)
 
         if use_precomputed:
             mixed_qkv = self._causal_conv1d_update(
@@ -588,8 +636,14 @@ class GatedDeltaNet(nn.Module):
         key = key.reshape(batch_size, seq_len, self.num_k_heads, self.head_k_dim)
         value = value.reshape(batch_size, seq_len, self.num_v_heads, self.head_v_dim)
 
-        # Expand K/Q heads to match V heads (GQA-style for GDA layers, mirrors HF implementation)
-        if self.num_v_heads // self.num_k_heads > 1:
+        # The installed FLA fused-recurrent kernel applies GVA natively when
+        # HV > H, so the single-token decode path feeds grouped Q/K directly
+        # (bit-identical to expanding, without the materialising repeat). The
+        # multi-token verifier keeps the explicit expansion.
+        from eole.modules.gdn.kernels import FLA_RECURRENT_GVA
+
+        expand_qk = not (use_precomputed and query.is_cuda and FLA_RECURRENT_GVA)
+        if self.num_v_heads // self.num_k_heads > 1 and expand_qk:
             n_rep = self.num_v_heads // self.num_k_heads
             query = query.repeat_interleave(n_rep, dim=2)
             key = key.repeat_interleave(n_rep, dim=2)
@@ -600,9 +654,20 @@ class GatedDeltaNet(nn.Module):
         # g = dt * A.view(1, 1, -1)  # (B, S, num_v_heads)
 
         # If the model is loaded in fp16, without the .float() here, A might be -inf
-        g = -self.A_log.float().exp() * F.softplus(a.float() + self.dt_bias)
+        if (
+            a.is_cuda
+            and not self.training
+            and not torch.is_grad_enabled()
+            and not torch.compiler.is_compiling()
+            and a.dtype in (torch.bfloat16, torch.float16)
+            and a.shape[-1] == self.num_v_heads
+        ):
+            from eole.triton.gdn_fused import gdn_gates
 
-        beta = torch.sigmoid(b)  # (B, S, num_v_heads)
+            g, beta = gdn_gates(a, b, self.dt_bias, self.A_log)
+        else:
+            g = -self.A_log.float().exp() * F.softplus(a.float() + self.dt_bias)
+            beta = torch.sigmoid(b)  # (B, S, num_v_heads)
 
         # At padding positions, q/k/v are already zeroed (hidden_states was zeroed above).
         # But g and beta are still non-trivial: g = softplus(dt_bias)*A (decay < 1) and
@@ -665,7 +730,19 @@ class GatedDeltaNet(nn.Module):
                 self.recurrent_state.copy_(new_recurrent_state.to(self.recurrent_state.dtype))
 
         # output: (B, S, num_v_heads, head_v_dim)
-        output = self.norm(output, z)
+        if (
+            isinstance(self.norm, SigmoidRMSNormGated)
+            and output.is_cuda
+            and not self.training
+            and not torch.is_grad_enabled()
+            and not torch.compiler.is_compiling()
+            and output.dtype in (torch.bfloat16, torch.float16)
+        ):
+            from eole.triton.gdn_fused import sigmoid_rms_norm_gated
+
+            output = sigmoid_rms_norm_gated(output, z, self.norm.weight, self.norm.eps)
+        else:
+            output = self.norm(output, z)
         output = output.reshape(batch_size, seq_len, self.value_dim)
         output = self.out_proj(output)
         return output

@@ -89,7 +89,7 @@ class RMSNorm(torch.nn.Module):
         self.weight = nn.Parameter(torch.empty(hidden_size))
 
     def forward(self, hidden_states):
-        if _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
+        if hidden_states.is_cuda and _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
             if self.training:
                 return RMSNormFunc.apply(hidden_states, self.weight, self.eps, False)
             else:
@@ -131,7 +131,7 @@ class RMSNormNoScale(torch.nn.Module):
 class GemmaRMSNorm(RMSNorm):
 
     def forward(self, hidden_states):
-        if _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
+        if hidden_states.is_cuda and _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
             if self.training:
                 return RMSNormFunc.apply(hidden_states, self.weight, self.eps, True)
             else:

@@ -170,6 +170,8 @@ class TestFullChunkPolicy(unittest.TestCase):
         for length in (1, 2, 3):
             with self.subTest(length=length):
                 decoder = SimpleNamespace(
+                    has_extended_cache=False,
+                    residual_mixer=None,
                     _full_chunk_verifier=True,
                     _verify_graph_request_allowed=True,
                     _speculative_forward=length > 1,

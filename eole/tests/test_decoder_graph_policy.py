@@ -85,6 +85,8 @@ class TestWarmupEligibility(unittest.TestCase):
         for variant in ("cpu", "fp32", "non_flash", "dynamic", "cross", "attention"):
             with self.subTest(variant=variant):
                 decoder = SimpleNamespace(
+                    has_extended_cache=False,
+                    residual_mixer=None,
                     _decode_graph_enabled=True,
                     _decode_graph_request_allowed=True,
                     _verify_graph_request_allowed=False,
@@ -114,6 +116,8 @@ class TestWarmupEligibility(unittest.TestCase):
         for batch_size in (1, 4):
             with self.subTest(batch_size=batch_size):
                 decoder = SimpleNamespace(
+                    has_extended_cache=False,
+                    residual_mixer=None,
                     _can_replay_decoder=Mock(return_value=True),
                     _decode_graph_request_allowed=True,
                     cache_seqlens=torch.zeros(batch_size, dtype=torch.int32),
@@ -136,6 +140,8 @@ class TestWarmupEligibility(unittest.TestCase):
 
     def test_mtp_keeps_separate_verifier_warmup(self):
         decoder = SimpleNamespace(
+            has_extended_cache=False,
+            residual_mixer=None,
             _can_replay_decoder=Mock(return_value=True),
             _decode_graph_request_allowed=False,
             _replay_decoder=Mock(),
@@ -170,6 +176,9 @@ class TestEffectiveSpeculationPolicy(unittest.TestCase):
             for fails in (False, True):
                 with self.subTest(mode=mode, fails=fails):
                     decoder = Mock()
+                    decoder.has_extended_cache = False
+                    decoder.extended_decode_cuda_graph = False
+                    decoder.residual_mixer = None
                     decoder.hidden_size = 4
                     decoder.modules.return_value = []
                     decoder._can_replay_decoder.return_value = True

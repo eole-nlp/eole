@@ -230,7 +230,7 @@ class TestPackedProjectionCUDA(unittest.TestCase):
                     torch.testing.assert_close(
                         mlp(x), mlp.down_proj(torch.nn.functional.silu(gate) * up), atol=0.02, rtol=0.02
                     )
-                    actual_qkv, actual_z = gdn._project_qkvz(x)
+                    actual_qkv, actual_z, _, _ = gdn._project_qkvz(x)
                     torch.testing.assert_close(actual_qkv, qkv.transpose(1, 2), atol=0.01, rtol=0.01)
                     torch.testing.assert_close(actual_z, z, atol=0.01, rtol=0.01)
                 compiled = torch.compile(gdn._project_qkvz, fullgraph=True, options={"triton.cudagraphs": False})

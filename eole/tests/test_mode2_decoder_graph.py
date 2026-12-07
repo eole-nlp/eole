@@ -57,6 +57,8 @@ class TestMode2DecoderGraph(unittest.TestCase):
 
     def test_single_token_mtp_tail_avoids_legacy_graph_trees(self):
         decoder = SimpleNamespace(
+            has_extended_cache=False,
+            residual_mixer=None,
             _verify_graph_request_allowed=True,
             _can_replay_verifier=Mock(return_value=False),
             _can_replay_decoder=Mock(side_effect=lambda emb, kwargs, **opts: opts.get("for_warmup", False)),

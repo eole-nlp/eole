@@ -95,6 +95,8 @@ def inference_backend_summary(model, compile_enabled, compile_mode, speculative=
         if compile_mode in ("0", "1")
         else any(hasattr(layer, "_forward_compile") for layer in getattr(decoder, "transformer_layers", []))
     )
+    extended_graph = getattr(decoder, "extended_decode_cuda_graph", False) is True
+    graphs_enabled = extended_graph or (compiled and compile_mode in ("0", "2"))
     scope = "decoder" if compile_mode in ("0", "1") else "layers"
     verifier = "compiled" if compiled and compile_mode in ("0", "1") else "eager"
     lines = [
@@ -102,7 +104,7 @@ def inference_backend_summary(model, compile_enabled, compile_mode, speculative=
         f"device={device}, dtype={dtype}",
         f"Inference compile: enabled={compile_enabled}, mode={compile_mode}, "
         f"{scope} path={'compiled' if compiled else 'eager'}, "
-        f"CUDA graphs requested={compiled and compile_mode in ('0', '2')}; capture not verified",
+        f"CUDA graphs requested={graphs_enabled}; capture not verified",
         f"Inference speculation: enabled={speculative}, drafts={num_drafts if speculative else 0}, "
         f"verifier={verifier if speculative else 'unused'}",
     ]

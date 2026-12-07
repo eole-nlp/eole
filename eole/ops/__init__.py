@@ -553,6 +553,7 @@ if EOLE_TORCH_COMPILE:
         attn_mask: torch.Tensor | None = None,
         dropout_p: float = 0.0,
         scale: float | None = None,
+        enable_gqa: bool = False,
     ) -> torch.Tensor:
 
         return F.scaled_dot_product_attention(
@@ -562,10 +563,11 @@ if EOLE_TORCH_COMPILE:
             attn_mask=attn_mask,
             dropout_p=dropout_p,
             scale=scale,
+            enable_gqa=enable_gqa,
         ).transpose(1, 2)
 
     @_sdpa.register_fake
-    def _(q, k, v, attn_mask=None, dropout_p=0.0, scale=None):
+    def _(q, k, v, attn_mask=None, dropout_p=0.0, scale=None, enable_gqa=False):
         return torch.empty_like(q)
 
 else:
@@ -745,7 +747,7 @@ else:
                 "moe_wna16_marlin_gemm is not available: " "eole._ops was not compiled with the Marlin MoE kernel."
             )
 
-    def _sdpa(q, k, v, attn_mask=None, dropout_p=0.0, scale=None):
+    def _sdpa(q, k, v, attn_mask=None, dropout_p=0.0, scale=None, enable_gqa=False):
 
         return F.scaled_dot_product_attention(
             q.transpose(1, 2),
@@ -754,6 +756,7 @@ else:
             attn_mask=attn_mask,
             dropout_p=dropout_p,
             scale=scale,
+            enable_gqa=enable_gqa,
         ).transpose(1, 2)
 
 

@@ -63,6 +63,10 @@ except ImportError:
 try:
     from fla.ops.gated_delta_rule import chunk_gated_delta_rule
     from fla.ops.gated_delta_rule import fused_recurrent_gated_delta_rule as _fla_fused_recurrent_gated_delta_rule
+
+    # The installed FLA recurrent kernel applies GVA natively (q/k with H heads,
+    # v with HV heads), so callers can skip materialising repeated Q/K.
+    FLA_RECURRENT_GVA = _fla_fused_recurrent_gated_delta_rule is not None
     from eole.ops.fla import _compiled_fla_recurrent_gated_delta_rule
 
     # FLA's fused_recurrent_gated_delta_rule has signature (q, k, v, g, gk, gv, beta, ...).
@@ -110,6 +114,7 @@ try:
         )
 
 except ImportError:
+    FLA_RECURRENT_GVA = False
     chunk_gated_delta_rule = None
     fused_recurrent_gated_delta_rule = None
 
@@ -336,6 +341,19 @@ def _torch_rms_norm_gated(x, g, weight, bias, eps, activation, residual=None, pr
 # ---------------------------------------------------------------------------
 # RMSNorm variants used inside GatedDeltaNet
 # ---------------------------------------------------------------------------
+
+
+class SigmoidRMSNormGated(nn.Module):
+    def __init__(self, hidden_size, eps):
+        super().__init__()
+        self.weight = nn.Parameter(torch.ones(hidden_size))
+        self.eps = eps
+
+    def forward(self, x, gate):
+        normed = x.float()
+        normed = normed * torch.rsqrt(normed.square().mean(dim=-1, keepdim=True) + self.eps)
+        return (self.weight * normed.to(x.dtype) * gate.float().sigmoid()).to(x.dtype)
+
 
 # Prefer the FLA fused kernel (faster on CUDA) when available; fall back to a
 # pure-PyTorch implementation that is behaviourally identical.

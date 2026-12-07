@@ -187,19 +187,32 @@ class MultiHeadedAttention(torch.nn.Module):
                 return
             self.linear_kvq = fused
         elif hasattr(self.linear_keys, "weight"):
+            indexer = getattr(self, "indexer", None)
+            indexer_weight = None
+            if indexer is not None and type(indexer.query_key) is nn.Linear:
+                indexer_weight = indexer.query_key.weight
+            out_features = sum(projection.weight.shape[0] for projection in projections) + (
+                indexer_weight.shape[0] if indexer_weight is not None else 0
+            )
             self.linear_kvq = skip_init(
                 nn.Linear,
                 in_features=self.model_config.hidden_size,
-                out_features=sum(projection.weight.shape[0] for projection in projections),
+                out_features=out_features,
                 bias=self.model_config.add_qkvbias,
             )
-            self.linear_kvq.weight = nn.Parameter(
-                torch.cat([self.linear_keys.weight, self.linear_values.weight, self.linear_query.weight], 0)
-            )
+            weights = [self.linear_keys.weight, self.linear_values.weight, self.linear_query.weight]
+            if indexer_weight is not None:
+                weights.append(indexer_weight)
+                self._qk_offset = sum(p.weight.shape[0] for p in projections)
+            self.linear_kvq.weight = nn.Parameter(torch.cat(weights, 0))
             if self.model_config.add_qkvbias:
-                self.linear_kvq.bias = nn.Parameter(
-                    torch.cat([self.linear_keys.bias, self.linear_values.bias, self.linear_query.bias], 0)
-                )
+                biases = [projection.bias for projection in projections]
+                if indexer_weight is not None:
+                    indexer_bias = getattr(self.indexer.query_key, "bias", None)
+                    if indexer_bias is None:
+                        indexer_bias = biases[0].new_zeros(indexer_weight.size(0))
+                    biases.append(indexer_bias)
+                self.linear_kvq.bias = nn.Parameter(torch.cat(biases))
 
         elif (
             hasattr(self.linear_keys, "qweight")
@@ -264,7 +277,12 @@ class MultiHeadedAttention(torch.nn.Module):
             kvdim = self.dim_per_head * self.heads_kv // self.parallel_gpu
             key = kvq[:, :, :kvdim]
             value = kvq[:, :, kvdim : 2 * kvdim]
-            query = kvq[:, :, 2 * kvdim :]
+            qk_offset = getattr(self, "_qk_offset", None)
+            query = kvq[:, :, 2 * kvdim :] if qk_offset is None else kvq[:, :, 2 * kvdim : qk_offset]
+            if getattr(self, "indexer", None) is not None and qk_offset is not None:
+                # The indexer's query/key projection rides along in the fused
+                # GEMM; expose the tail slice so the indexer skips its own GEMV.
+                self._kvq_indexer = kvq[:, :, qk_offset:]
         else:
             key = self.maybe_ckpt(self.linear_keys, key)
             value = self.maybe_ckpt(self.linear_values, value)
@@ -484,6 +502,17 @@ class SelfMHA(MultiHeadedAttention):
         self.position_encoding_type = model_config.position_encoding_type
         self.n_positions = model_config.n_positions
         super(SelfMHA, self).__init__(model_config, running_config, is_decoder)
+        self.indexer = None
+        if getattr(model_config, "indexed_attention", None) is not None:
+            from .indexed_attention import GroupedKeyIndexer
+
+            self.indexer = GroupedKeyIndexer(
+                model_config.indexed_attention,
+                model_config.hidden_size,
+                model_config.layer_norm,
+                model_config.norm_eps,
+                self.rotary_interleave,
+            )
 
     def _update_cache_w_inputs(
         self,
@@ -516,8 +545,10 @@ class SelfMHA(MultiHeadedAttention):
         cache_seqlens=None,
         cache_slice=None,
         pos_ids_2d=None,
+        fixed_index_cache=False,
     ) -> Tuple[Tensor, Tensor]:
 
+        hidden = query
         key, value, query = super()._prepare_inputs(
             query,
             query,
@@ -525,6 +556,24 @@ class SelfMHA(MultiHeadedAttention):
             position_embeddings=position_embeddings,
             pos_ids_2d=pos_ids_2d,
         )
+        if self.indexer is not None:
+            from .indexed_attention import forward_indexed_attention
+
+            return forward_indexed_attention(
+                self,
+                hidden,
+                query,
+                key,
+                value,
+                attn_mask=attn_mask,
+                return_attn=return_attn,
+                position_embeddings=position_embeddings,
+                cache_seqlens=cache_seqlens,
+                cache_slice=cache_slice,
+                pos_ids_2d=pos_ids_2d,
+                fixed_index_cache=fixed_index_cache,
+            )
+
         if self.kcache is not None:
 
             if cache_slice is not None:

@@ -16,12 +16,12 @@ class LayerwiseAttention(nn.Module):
         )
         self.gamma = nn.Parameter(torch.FloatTensor([1.0]), requires_grad=True)
 
-    def forward(self, tensors, mask=None):
+    def forward(self, tensors, mask=None, first_token=False):
         weights = torch.cat([parameter for parameter in self.scalar_parameters])
         normed_weights = self.transform_fn(weights, dim=0)
         chunks = torch.split(normed_weights, 1)
         if not self.layer_norm:
-            return self.gamma * sum(w * t for w, t in zip(chunks, tensors))
+            return self.gamma * sum(w * (t[:, :1] if first_token else t) for w, t in zip(chunks, tensors))
 
         if mask is None:
             raise ValueError("mask is required when layer_norm=True for layerwise attention")
@@ -34,7 +34,8 @@ class LayerwiseAttention(nn.Module):
             mean = (mean / num_elements_not_masked).view(batch_size, 1, 1)
             variance = (((tensor_masked - mean) * broadcast_mask) ** 2).view(batch_size, -1).sum(1)
             variance = variance / num_elements_not_masked
-            normalized = (tensor - mean) / torch.sqrt(variance + 1e-12).view(batch_size, 1, 1)
+            selected = tensor[:, :1] if first_token else tensor
+            normalized = (selected - mean) / torch.sqrt(variance + 1e-12).view(batch_size, 1, 1)
             return normalized
 
         mask_float = mask.float()

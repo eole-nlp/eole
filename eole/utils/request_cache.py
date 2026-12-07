@@ -18,6 +18,8 @@ class RequestCache:
     @classmethod
     def take(cls, decoder):
         """Transfer initialized cache tensors out of the decoder without copying."""
+        if getattr(decoder, "has_extended_cache", False):
+            raise ValueError("The decoder requires auxiliary state outside the ordinary request cache")
         if decoder.training or decoder.cache_seqlens is None:
             raise ValueError("Request caches require initialized inference state")
         if decoder.with_cross_attn or getattr(decoder, "_hybrid_cache_storage", None) is not None:
