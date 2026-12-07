@@ -66,6 +66,16 @@ class NgramEmbedding(nn.Module):
         self.conv1d = nn.Conv1d(width, width, config.conv_kernel_size, groups=width, dilation=self.order, bias=False)
         self.reset_cache()
 
+    def _apply(self, fn, recurse=True):
+        scale = self._buffers.pop("table_scale")
+        try:
+            super()._apply(fn, recurse=recurse)
+            device = fn(scale.new_empty(0)).device
+            scale = scale.to(device=device)
+        finally:
+            self._buffers["table_scale"] = scale
+        return self
+
     def reset_cache(self):
         self.token_history = None
         self.conv_history = None

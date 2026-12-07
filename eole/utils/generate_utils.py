@@ -126,6 +126,7 @@ def build_predictor_from_model(model, vocabs, model_config, device_id=0, gen_con
         global_scorer=scorer,
         report_score=False,
         logger=None,
+        prepare_projections=False,
     )
     return predictor
 

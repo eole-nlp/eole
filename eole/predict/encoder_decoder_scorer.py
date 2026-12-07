@@ -29,6 +29,7 @@ class EncoderDecoderScorer(Inference):
         report_score=True,
         logger=None,  # noqa: A002
         return_gold_log_probs=False,
+        prepare_projections=True,
     ):
         global_scorer = apply_scorer_inference_defaults(config, model_config, global_scorer)
 
@@ -42,6 +43,7 @@ class EncoderDecoderScorer(Inference):
             report_score=report_score,
             logger=logger,
             return_gold_log_probs=return_gold_log_probs,
+            prepare_projections=prepare_projections,
         )
         self.config = config
         compute_dtype = getattr(config, "compute_dtype", None)

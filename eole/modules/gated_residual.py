@@ -44,9 +44,11 @@ class GatedResidual(nn.Module):
 
     def _mix_gate(self, normed):
         """Return (mix_down output, inject output) from one or two GEMMs."""
-        if getattr(self, "_inject_fused", False):
-            from eole.triton.bf16_gemv import linear as decode_linear
-
+        if getattr(self, "_inject_fused", False) and not self.training and not torch.is_grad_enabled():
+            if normed.is_cuda:
+                from eole.triton.bf16_gemv import linear as decode_linear
+            else:
+                decode_linear = F.linear
             out = decode_linear(normed, self._mix_inject_weight)
             return out[..., : self.rank], out[..., self.rank :]
         gate = self.mix_down(normed)

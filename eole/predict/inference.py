@@ -302,6 +302,7 @@ class Inference(object):
         report_score=True,
         logger=None,
         return_gold_log_probs=False,
+        prepare_projections=True,
     ):
 
         id_tokenization = False
@@ -326,7 +327,8 @@ class Inference(object):
         self.extended_greedy_cuda_graph = getattr(config, "extended_greedy_cuda_graph", True)
         self.defer_token_feedback = getattr(config, "defer_token_feedback", False)
         self.parallel_gpu = getattr(config, "parallel_gpu", 1)
-        self._prepare_inference_projections(config)
+        if prepare_projections:
+            self._prepare_inference_projections(config)
 
         self.vocabs = vocabs
         self._tgt_vocab = vocabs["tgt"]

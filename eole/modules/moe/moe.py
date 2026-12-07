@@ -88,10 +88,12 @@ class MoE(nn.Module):
         x_flat = x.view(-1, C)
 
         shared_gate_logits = None
-        if getattr(self, "_router_fused", False):
+        if getattr(self, "_router_fused", False) and not self.training and not torch.is_grad_enabled():
             num_experts = self.gate.out_features
-            from eole.triton.bf16_gemv import linear as decode_linear
-
+            if x_flat.is_cuda:
+                from eole.triton.bf16_gemv import linear as decode_linear
+            else:
+                decode_linear = torch.nn.functional.linear
             router_out = decode_linear(x_flat, self._router_weight)
             if (
                 self.parallel_gpu == 1

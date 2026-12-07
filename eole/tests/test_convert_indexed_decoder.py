@@ -281,11 +281,13 @@ def test_ngram_moves_only_gathered_rows(device):
     for index, shard in enumerate(module.table):
         values = torch.arange(index * 8, index * 8 + 8, dtype=torch.float32).reshape(2, 4)
         shard.load_checkpoint_tensor("weight", values.to(torch.float8_e4m3fn))
-    module.table_scale.fill_(0.25)
-    module.to(device)
+    module.table_scale.fill_(0.251)
+    module.to(device=device, dtype=torch.bfloat16)
+    assert module.table_scale.dtype == torch.float32
+    assert module.table_scale.device.type == device
     assert all(shard.weight.device.type == "cpu" for shard in module.table)
     actual = module._lookup(torch.tensor([[[3], [0], [1]]], device=device))
-    expected = torch.tensor([[[12, 13, 14, 15], [0, 1, 2, 3], [4, 5, 6, 7]]], device=device).float() * 0.25
+    expected = torch.tensor([[[12, 13, 14, 15], [0, 1, 2, 3], [4, 5, 6, 7]]], device=device).float() * 0.251
     torch.testing.assert_close(actual, expected)
 
 

@@ -93,7 +93,13 @@ class Encoder(Inference):
         batch_size = len(batch["srclen"])
 
         # (1) Run the encoder on the src.
-        src, enc_final_hs, enc_out, src_len = self._run_encoder(batch)
+        model_output = None
+        if getattr(self.model, "layerwise_attention", None) is not None:
+            src, src_len = batch["src"], batch["srclen"]
+            model_output = self.model(src, None, src_len)
+            enc_out, enc_final_hs = model_output.dec_out, model_output.attns
+        else:
+            src, enc_final_hs, enc_out, src_len = self._run_encoder(batch)
 
         gold_score, gold_log_probs = self._gold_score(
             batch,
@@ -104,7 +110,9 @@ class Encoder(Inference):
             src,
         )
 
-        if self.add_estimator:
+        if model_output is not None:
+            estim = model_output.estim
+        elif self.add_estimator:
             """
             # Version with encoder out average
             pad_mask1 = ~src.eq(self._tgt_pad_idx)

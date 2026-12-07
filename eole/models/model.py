@@ -839,7 +839,8 @@ class BaseModel(nn.Module):
                             param.data = param.data.to(device=module_device, dtype=module_dtype)
                     for buf_name, buf in module._buffers.items():
                         if buf is not None:
-                            buf_dtype = module_dtype if buf.is_floating_point() else buf.dtype
+                            preserve_dtype = getattr(module, "preserve_checkpoint_dtype", False)
+                            buf_dtype = module_dtype if buf.is_floating_point() and not preserve_dtype else buf.dtype
                             module._buffers[buf_name] = buf.to(device=module_device, dtype=buf_dtype)
                 else:
                     module.to(device=module_device, dtype=module_dtype)

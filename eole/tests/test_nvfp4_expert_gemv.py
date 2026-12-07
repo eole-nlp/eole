@@ -1,8 +1,6 @@
 import pytest
 import torch
 
-from eole.triton.nvfp4_expert_gemv import project
-
 
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 12,
@@ -11,6 +9,8 @@ from eole.triton.nvfp4_expert_gemv import project
 @pytest.mark.parametrize("shared", [False, True])
 @torch.inference_mode()
 def test_nvfp4_project_matches_dequantized_reference(shared):
+    from eole.triton.nvfp4_expert_gemv import project
+
     torch.manual_seed(23)
     device = "cuda"
     ids = torch.tensor([[2, 0, 1], [1, 0, 2]], device=device)
