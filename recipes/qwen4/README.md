@@ -36,9 +36,10 @@ CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0 BENCH_RUNS=4 MAXLEN=500 CTX=8192 \
 
 `BENCH_RUNS=4` runs one warmup and three measured requests; the script prints
 each rate and the median of the measured ones. On an RTX 5090 this configuration
-measured 156 to 160 tok/s across sessions. The box is shared with a desktop
-session, so treat differences below 5 % between runs as noise and compare
-configurations by interleaving them rather than by running them in sequence.
+measured 158 to 160 tok/s in a quiet session and 138 to 153 when the machine was
+busy with other work. The box shares its GPU with a desktop session, so compare
+configurations by interleaving them rather than by running them one after the
+other, and treat differences below 5 % between runs as noise.
 
 With a fixed CUDA context, Eole selects extended graph replay, grouped NVFP4
 weight-only decode, and the compatible projection fusions on its own. The
