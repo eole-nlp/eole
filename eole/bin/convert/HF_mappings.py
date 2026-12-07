@@ -1445,9 +1445,6 @@ _GATE_MIX_WEIGHTS = {
 def _qwen4_moe_config_from_hf(top, text, vis):
     if text.get("indexer_kv_heads", 1) != 1:
         raise ValueError("Grouped indexed attention expects one shared index key head")
-    mtp_heads = text.get("mtp_num_hidden_layers", top.get("mtp_num_hidden_layers", 0))
-    if mtp_heads:
-        raise ValueError("Qwen4 MTP heads are not supported yet; convert a checkpoint without them")
     eos = text["eos_token_id"]
     return {
         "encoder": None,
@@ -1483,6 +1480,7 @@ def _qwen4_moe_config_from_hf(top, text, vis):
 
 MODEL_OVERRIDES["Qwen4MoeForConditionalGeneration"] = {
     "decoder_layer_prefix": "model.language_model.layers.",
+    "unsupported_weight_prefixes": {"mtp.": "multi-token prediction head"},
     "tgt_emb.embeddings.weight": "model.language_model.embed_tokens.weight",
     "decoder.layer_norm.weight": None,
     **{

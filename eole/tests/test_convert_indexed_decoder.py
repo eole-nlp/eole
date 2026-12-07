@@ -57,6 +57,9 @@ def test_convert_gated_residual_indexed_decoder(tmp_path, quantized):
         prefix + "layers.1.self_attn.indexer.index_qk_proj.weight": torch.rand(24, 16),
     }
     if quantized:
+        text["mtp_num_hidden_layers"] = 1
+        keys["mtp.fc_hidden.weight"] = torch.rand(16, 16)
+        keys["mtp.layers.0.self_attn.q_proj.weight"] = torch.rand(16, 16)
         nvfp4 = {"type": "float", "num_bits": 4, "group_size": 16, "dynamic": False}
         config["quantization_config"] = {
             "quant_method": "modelopt",
@@ -89,9 +92,10 @@ def test_convert_gated_residual_indexed_decoder(tmp_path, quantized):
 
     model, training, params = build_config_dict(hf)
     assert TransformerLMModelConfig(**model).decoder.ngram_embedding.layers == [0]
+    assert not model["decoder"].get("num_mtp_heads")
     args = SimpleNamespace(nshards=2, dtype="bf16", output=str(tmp_path))
     source_keys, converted, details = build_shards(model, hf, args, params)
-    assert source_keys == converted
+    assert source_keys - converted == {key for key in keys if key.startswith("mtp.")}
     assert not check_conversion_equality(hf, details, torch.bfloat16)
     shard = load_file(tmp_path / "model.00.safetensors")
     ngram = "decoder.transformer_layers.0.ngram_embedding"

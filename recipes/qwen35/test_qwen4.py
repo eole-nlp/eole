@@ -1,33 +1,35 @@
 # flake8: noqa
-"""Qwen4-35B-A3B NVFP4 (RadixArk) inference/benchmark recipe.
+r"""Qwen4-35B-A3B NVFP4 (RadixArk) inference and benchmark recipe.
 
 Requires the converted checkpoint at
 ``$EOLE_MODEL_DIR/Qwen4-35B-A3B-NVFP4-eole`` (see ``eole convert HF``).
 
 With a fixed CUDA context, Eole automatically selects extended graph replay,
-grouped NVFP4 decode, and the compatible projection fusions. This recipe also sets:
-  * ``vocabulary_quantization="int4"`` reduces weight traffic from the vocabulary
-    projection read at each token.
-  * Indexed attention gathers only selected KV positions. Group scoring still
-    considers the index cache.
+grouped NVFP4 weight-only decode, and compatible projection fusions. This recipe
+uses an INT4 vocabulary head (group size 128), batch size 1, and no MTP.
 
-Usage:
-    CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0 \
-        BENCH_RUNS=4 python recipes/qwen35/test_qwen4.py
+To reproduce the mapped-host benchmark, point ``EOLE_MODEL_DIR`` to the parent
+directory of the converted checkpoint and run:
 
-With multiple runs, the first is a warmup and the median covers subsequent runs.
-Set NVFP4_PREFILL_MAX_TOKENS (for example 128) to benchmark packed short prefill:
-with the default 0 a ~30-token prompt spends about 1.35 s in prefill, and about
-0.09 s once the packed expert path is admitted (decode rate is unaffected).
-Set NVFP4_PREFILL_ARITHMETIC=w4a4 on Blackwell to try native FP4 activation quantization.
-Set MAPPED_NGRAM_HOST_MEMORY=1 to pin the host table for GPU-initiated row lookup.
-Set EOLE_DEFER_FEEDBACK=0 (or defer_token_feedback=false) to materialize every
-sampled token on the host instead of letting the graph decode run ahead (one
-drain sync per 8 steps by default).
-Set BENCH_RUNS for the number of runs (the first is a warmup), MAXLEN for the
-decode budget and CTX for the fixed context length. The vocabulary head is
-always quantized to INT4 group 128 here; group scoring, fusion and graph replay
-are selected automatically for this architecture.
+    CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0 BENCH_RUNS=4 MAXLEN=500 CTX=8192 \
+        MAPPED_NGRAM_HOST_MEMORY=1 EOLE_DEFER_FEEDBACK=1 NVFP4_PREFILL_MAX_TOKENS=0 \
+        python recipes/qwen35/test_qwen4.py
+
+On an RTX 5090 this configuration measured 158.6 tok/s, compared with 156.4 tok/s
+with ``EOLE_DEFER_FEEDBACK=0``. An earlier run measured 159.1 tok/s with both
+options enabled. These are warm decode medians for the 499 tokens after the
+first token of each 500-token response. ``BENCH_RUNS=4`` runs one warmup and
+three measured requests.
+
+``MAPPED_NGRAM_HOST_MEMORY=1`` lets the GPU fetch rows directly from 19.07 GiB
+of pinned host RAM. The engram stays in host memory. By default Eole stages
+the rows through the CPU. ``EOLE_DEFER_FEEDBACK=1`` batches token readback
+every eight graphed greedy steps for non-streaming requests. Streaming reads
+tokens back immediately.
+
+Set ``NVFP4_PREFILL_MAX_TOKENS=128`` to test packed short prefill. Keep it at 0
+to match the measurements above. Set ``NVFP4_PREFILL_ARITHMETIC=w4a4`` on
+Blackwell to try native FP4 activation quantization for packed prefill.
 """
 import os
 from statistics import median

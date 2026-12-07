@@ -1693,6 +1693,12 @@ class LlamaHFConverter(BaseBin):
         # Build shards (skipped when --config-only is set)
         if not args.config_only:
             all_src_keys, consumed_src_keys, conversion_details = build_shards(model_config, hf, args, params)
+            unconverted = all_src_keys - consumed_src_keys
+            for prefix, component in KEY_MAPS[hf.arch].get("unsupported_weight_prefixes", {}).items():
+                skipped = {key for key in unconverted if key.startswith(prefix)}
+                if skipped:
+                    print(f"Skipped {len(skipped)} tensor(s) for the unsupported {component} ({prefix}*)")
+                    all_src_keys.difference_update(skipped)
 
             # Post-conversion validation (opt-in via --check-tensors)
             if args.check_tensors:

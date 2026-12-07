@@ -5,6 +5,9 @@ from eole.predict.decode_strategy import DecodeStrategy
 from eole.utils.tensor_parallel import broadcast_from_rank_zero
 
 
+FEEDBACK_DRAIN_STEPS = 8
+
+
 def sample_topp(logits, top_p):
     sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=1)
 
@@ -383,111 +386,63 @@ class GreedySearchLM(GreedySearch):
             device = src.device
         self.eos_t = torch.tensor(self.eos).to(device)
         fn_tile, _ = super(GreedySearchLM, self).initialize(None, src_len, device, target_prefix)
+        self._feedback_history = None
 
         return fn_tile, src
 
-    def enable_fast_greedy(self):
-        """Reserve request-local history for unconstrained single-sequence decoding.
-
-        The fast path replaces ``advance`` only where that call is a plain argmax
-        with no reshaping: one sequence, one beam, no prefix, no sampled
-        penalties, no attention output. It keeps the token history in one
-        preallocated buffer so each step is an in-place write instead of a
-        ``torch.cat``. ``eole/tests/test_greedy_search.py`` pins step-by-step
-        equivalence with ``advance``, and the caller applies the same guard.
-        """
-        if self.beam_size != 1 or self.parallel_paths != 1 or self.return_attention or self.target_prefix is not None:
-            raise ValueError("Fast greedy decoding requires one beam, no prefix and no attention output")
-        self._greedy_tokens = self.alive_seq.new_empty((1, self.alive_seq.size(1) + self.max_length))
-        self._greedy_tokens[:, : self.alive_seq.size(1)].copy_(self.alive_seq)
-        self._greedy_length = self.alive_seq.size(1)
-        self._deferred_feedback = False
+    def _enable_deferred_feedback(self):
+        """Reserve stable storage for tokens from the graph's reused output buffer."""
+        self._feedback_history = self.alive_seq.new_empty((1, self.max_length + 1))
+        self._feedback_history[:, : len(self)].copy_(self.alive_seq)
+        # A per-step score copy lets the drain roll back after an early EOS.
+        self._pending_scores = self.beams_scores.new_empty(self._feedback_history.shape)
         self._pending_tokens = 0
 
-    def enable_deferred_feedback(self):
-        """Keep token feedback on device so the host can enqueue decode graphs ahead.
-
-        Single-sequence graphed decoding feeds the next step from the device-side
-        token buffer, so the host never needs the sampled ID to launch the next
-        graph. Deferring the host read removes the per-step cudaStreamSynchronize;
-        ``drain_feedback`` materializes pending tokens in one sync per interval.
-        """
-        self._deferred_feedback = True
+    def _drain_feedback(self):
+        """Read the pending tokens together and roll back anything after EOS."""
+        end = len(self)
+        start = end - self._pending_tokens
         self._pending_tokens = 0
-        self._steps_since_drain = 0
-        # A per-step score copy: rollback after a late EOS needs it.
-        self._pending_scores = self._greedy_tokens.new_empty((1, self._greedy_tokens.size(1)), dtype=torch.float32)
-
-    def drain_feedback(self):
-        """Materialize pending sampled tokens with a single host sync.
-
-        Returns the host tokens up to and including the first EOS. In that case
-        the history, score and position accounting are rolled back so they match
-        eager per-step termination, and ``is_finished_list`` is set for the
-        caller's update_finished.
-        """
-        pending = self._pending_tokens
-        self._pending_tokens = 0
-        self._steps_since_drain = 0
-        if not pending:
-            return []
-        start = self._greedy_length - pending
-        # Read the reserved history slot: the sampled ID tensors alias the graph's
-        # static output buffer and would all show the latest token.
-        tokens = self._greedy_tokens[:, start : self._greedy_length].reshape(-1).to("cpu", non_blocking=False).tolist()
+        tokens = self.alive_seq[0, start:end].tolist()
         eos = set(self.eos)
-        first_eos = next((i for i, t in enumerate(tokens) if t in eos), None)
-        if first_eos is None:
-            return tokens
-        extra = len(tokens) - 1 - first_eos
-        if extra:
-            self.beams_scores.sub_(
-                self._pending_scores[:, start + first_eos + 1 : start + len(tokens)].sum(dim=1, keepdim=True)
-            )
-            if torch.is_tensor(self.src_len):
-                self.src_len.sub_(extra)
-            else:
-                self.src_len = self.src_len - extra
-        self._greedy_length = start + first_eos + 1
-        self.alive_seq = self._greedy_tokens[:, : self._greedy_length]
+        eos_offset = next((i for i, token in enumerate(tokens) if token in eos), None)
+        if eos_offset is None:
+            return
+        eos_pos = start + eos_offset
+        if eos_pos + 1 < end:
+            self.beams_scores.sub_(self._pending_scores[:, eos_pos + 1 : end].sum(dim=1, keepdim=True))
+            self.src_len -= end - eos_pos - 1
+            score = self._pending_scores[:, eos_pos : eos_pos + 1].to(self.topk_scores.dtype)
+            self.topk_scores = score / self.temperature if self.temperature > 0 else score
+            self.alive_seq = self.alive_seq[:, : eos_pos + 1]
         self.is_finished_list = [[True]]
-        return tokens[: first_eos + 1]
 
-    def _advance_fast_greedy(self, log_probs):
-        ids = log_probs.argmax(-1, keepdim=True)
-        self.advance_greedy_selection(ids, log_probs.gather(1, ids))
-
-    def advance_greedy_selection(self, ids, score):
-        """Apply an already selected token and return its host ID for streaming.
-
-        ``advance`` reaches the same state by selecting on the host; this entry
-        point exists so a graphed decoder can hand over ``(ids, scores)``
-        without a second host read. In deferred-feedback mode the host ID is not
-        materialized either: the step is recorded for ``drain_feedback`` and
-        None is returned.
-        """
+    def advance_greedy_selection(self, ids, score, *, defer_feedback=False):
+        """Apply the graph's selected token and return its host ID when available."""
         self.topk_scores = score / self.temperature if self.temperature > 0 else score
         self.beams_scores.add_(score)
-        slot = self._greedy_length
-        self._greedy_tokens[:, slot : slot + 1].copy_(ids)
-        self._greedy_length += 1
-        self.alive_seq = self._greedy_tokens[:, : self._greedy_length]
-        if getattr(self, "_deferred_feedback", False):
+        if defer_feedback:
+            if self._feedback_history is None:
+                self._enable_deferred_feedback()
+            slot = len(self)
+            self._feedback_history[:, slot : slot + 1].copy_(ids)
+            self.alive_seq = self._feedback_history[:, : slot + 1]
             self._pending_scores[:, slot : slot + 1].copy_(score)
             self._pending_tokens += 1
             token = None
-            self.is_finished_list = [[False]]  # decided on drain
+            self.is_finished_list = [[False]]
         else:
+            self.alive_seq = torch.cat((self.alive_seq, ids), dim=1)
             token = int(ids.item())
             self.is_finished_list = [[token in self.eos]]
         self.src_len += 1
         self.ensure_max_length()
+        # Read EOS once per interval, and always before finalizing at max length.
+        if defer_feedback and (self._pending_tokens == FEEDBACK_DRAIN_STEPS or self.is_finished_list[0][0]):
+            self._drain_feedback()
         return token
 
     def advance(self, log_probs, attn):
-        if getattr(self, "_greedy_tokens", None) is not None:
-            self._advance_fast_greedy(log_probs)
-            return
         super(GreedySearchLM, self).advance(log_probs, attn)
 
         # in LM task src_len is associated with currently generated src

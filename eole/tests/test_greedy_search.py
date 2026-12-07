@@ -28,7 +28,7 @@ class TestGreedySearch(unittest.TestCase):
 
     BLOCKED_SCORE = -10e20
 
-    def test_preallocated_lm_matches_ordinary_eos_and_scores(self):
+    def test_graph_greedy_matches_ordinary_eos_and_scores(self):
         for temperature in (0.0, 0.7, 1.0):
             strategies = [
                 GreedySearchLM(
@@ -55,7 +55,6 @@ class TestGreedySearch(unittest.TestCase):
             ]
             for strategy in strategies:
                 strategy.initialize(torch.tensor([[5, 6]]), torch.tensor([2]))
-            strategies[1].enable_fast_greedy()
             for token in (5, 7, 3):
                 scores = torch.full((1, 10), -5.0)
                 scores[0, token] = -0.5
@@ -70,41 +69,62 @@ class TestGreedySearch(unittest.TestCase):
                 torch.testing.assert_close(strategies[0].beams_scores, strategies[1].beams_scores)
                 torch.testing.assert_close(strategies[0].topk_scores, strategies[1].topk_scores)
                 self.assertEqual(strategies[0].is_finished_list, strategies[1].is_finished_list)
+            self.assertIsNone(strategies[1]._feedback_history)
             for strategy in strategies:
                 strategy.update_finished()
             self.assertTrue(strategies[1].done)
             torch.testing.assert_close(strategies[0].predictions[0][0], strategies[1].predictions[0][0])
 
     def test_deferred_feedback_drains_history_eos_and_scores(self):
-        def build():
-            return GreedySearchLM(
-                0, 1, [2, 3], 4, 1, 1, 1, GlobalScorerStub(), 0, 0, set(), False, 6, 0.0, 1, 0.0, 1, False
-            )
+        # Exercise a partial drain at max length and a full drain before max length.
+        for max_length, steps in ((5, 5), (10, 9)):
+            with self.subTest(max_length=max_length):
+                reference, deferred = [
+                    GreedySearchLM(
+                        0,
+                        1,
+                        [2, 3],
+                        4,
+                        1,
+                        1,
+                        1,
+                        GlobalScorerStub(),
+                        0,
+                        0,
+                        set(),
+                        False,
+                        max_length,
+                        0.0,
+                        1,
+                        0.0,
+                        1,
+                        False,
+                    )
+                    for _ in range(2)
+                ]
+                for strategy in (reference, deferred):
+                    strategy.initialize(torch.tensor([[5, 6]]), torch.tensor([2]))
 
-        reference, deferred = build(), build()
-        for strategy in (reference, deferred):
-            strategy.initialize(torch.tensor([[5, 6]]), torch.tensor([2]))
-        deferred.enable_fast_greedy()
-        deferred.enable_deferred_feedback()
+                # The graph reuses its output buffer. The prefill token takes the ordinary path.
+                sampled = torch.empty(1, 1, dtype=torch.long)
+                for step, token in enumerate((7, 5, 3, *([9] * (steps - 3)))):
+                    scores = torch.full((1, 10), -5.0)
+                    scores[0, token] = -0.25 * (step + 1)
+                    if token != 9:
+                        reference.advance(scores.clone(), None)
+                    if step == 0:
+                        deferred.advance(scores, None)
+                    else:
+                        sampled.fill_(token)
+                        self.assertIsNone(
+                            deferred.advance_greedy_selection(sampled, scores.gather(1, sampled), defer_feedback=True)
+                        )
+                    self.assertEqual(deferred.is_finished_list, [[step + 1 == steps]])
 
-        # One reused buffer, like a CUDA graph's static sampler output.
-        sampled = torch.empty(1, 1, dtype=torch.long)
-        tokens = (7, 5, 3, 9)  # 3 is EOS: the 9 arrives after termination
-        for token in tokens:
-            scores = torch.full((1, 10), -5.0)
-            scores[0, token] = -0.5
-            sampled.fill_(token)
-            if token != 9:
-                # The eager reference terminates right after EOS.
-                reference.advance(scores.clone(), None)
-            self.assertIsNone(deferred.advance_greedy_selection(sampled, scores.gather(1, sampled)))
-
-        self.assertEqual(deferred.drain_feedback(), [7, 5, 3])
-        self.assertEqual(deferred.is_finished_list, [[True]])
-        torch.testing.assert_close(deferred.alive_seq, reference.alive_seq)
-        torch.testing.assert_close(deferred.beams_scores, reference.beams_scores)
-        torch.testing.assert_close(deferred.src_len, reference.src_len)
-        self.assertEqual(deferred.drain_feedback(), [])
+                torch.testing.assert_close(deferred.alive_seq, reference.alive_seq)
+                torch.testing.assert_close(deferred.beams_scores, reference.beams_scores)
+                torch.testing.assert_close(deferred.topk_scores, reference.topk_scores)
+                torch.testing.assert_close(deferred.src_len, reference.src_len)
 
     def test_doesnt_predict_eos_if_shorter_than_min_len(self):
         # batch 0 will always predict EOS. The other batches will predict

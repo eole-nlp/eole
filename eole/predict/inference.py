@@ -324,7 +324,7 @@ class Inference(object):
 
         self.model = model
         self.extended_greedy_cuda_graph = getattr(config, "extended_greedy_cuda_graph", True)
-        self.defer_token_feedback = getattr(config, "defer_token_feedback", True)
+        self.defer_token_feedback = getattr(config, "defer_token_feedback", False)
         self.parallel_gpu = getattr(config, "parallel_gpu", 1)
         self._prepare_inference_projections(config)
 

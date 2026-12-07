@@ -303,9 +303,8 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         "Auto-enable for fixed indexed graphs; multi-row and training calls keep cuBLAS.",
     )
     defer_token_feedback: bool = Field(
-        default=True,
-        description="Keep sampled tokens on device between graphed greedy steps and read them back "
-        "once per drain interval instead of once per token.",
+        default=False,
+        description="Batch token readback for non-streaming graphed greedy decoding.",
     )
     profile: bool = Field(default=False, description="Report pytorch profiling stats.")
     batch_size: int = Field(default=30, description="Batch size.")
