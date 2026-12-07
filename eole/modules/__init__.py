@@ -5,6 +5,7 @@
 - moe/: Mixture-of-experts layer, executor interface/registry and expert placement/caching.
 - quant/: Quantized linear backends (GPTQ/AWQ/INT8/FP8/NVFP4/GGUF) and quantization selection.
 - speculation/: Speculative-decoding drafters (native MTP, DFlash2) and their graph adapters.
+- inkling/: Inkling 2 Mini looped decoder and optional Blackwell kernel adapter.
 - gdn/: Gated delta net (linear attention) layer and Triton ABI glue.
 - legacy/: Training-era components kept for RNN/CNN/scorer paths (StackedRNN, weight norm, sparsemax).
 
