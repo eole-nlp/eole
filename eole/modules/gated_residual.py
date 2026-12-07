@@ -39,7 +39,11 @@ class GatedResidual(nn.Module):
         if self.mix_down.bias is not None or self.inject.bias is not None:
             return
         with torch.no_grad():
-            self._mix_inject_weight = nn.Parameter(torch.cat([self.mix_down.weight, self.inject.weight], dim=0))
+            # A buffer, not a Parameter: mix_down and inject stay registered for
+            # the unfused path, and the folded copy must not reach state_dict().
+            self.register_buffer(
+                "_mix_inject_weight", torch.cat([self.mix_down.weight, self.inject.weight], dim=0), persistent=False
+            )
         self._inject_fused = True
 
     def _mix_gate(self, normed):
@@ -98,21 +102,25 @@ class GatedResidual(nn.Module):
         mixed = residual.mix(normed, self.mix_up(gate), self.streams)
         return mixed if injection is None else (mixed, injection)
 
+    def _can_fuse_update(self, x, update, weights, hidden_size):
+        """True when a residual update can take the fused Triton add."""
+        return (
+            self._can_fuse(x)
+            and update.shape == (*x.shape[:-1], hidden_size)
+            and weights.shape == (*x.shape[:-1], self.streams)
+            and update.device == weights.device == x.device
+            and update.dtype == weights.dtype == x.dtype
+            and update.is_contiguous()
+            and weights.is_contiguous()
+        )
+
     def norm_add(self, x, update, weights, norm):
         """Fused residual add + the following grouped norm (decode only).
 
         Returns (raw_add, normed) so the caller can keep the unnormed residual
         for the layer's final add while saving one kernel per layer.
         """
-        if (
-            self._can_fuse(x)
-            and update.shape == (*x.shape[:-1], norm.hidden_size)
-            and weights.shape == (*x.shape[:-1], self.streams)
-            and update.device == weights.device == x.device
-            and update.dtype == weights.dtype == x.dtype
-            and update.is_contiguous()
-            and weights.is_contiguous()
-        ):
+        if self._can_fuse_update(x, update, weights, norm.hidden_size):
             from eole.triton import residual
 
             add_out = torch.empty_like(x)
@@ -138,15 +146,7 @@ class GatedResidual(nn.Module):
         return mixed if injection is None else (mixed, injection)
 
     def add(self, x, update, weights):
-        if (
-            self._can_fuse(x)
-            and update.shape == (*x.shape[:-1], self.norm.hidden_size)
-            and weights.shape == (*x.shape[:-1], self.streams)
-            and update.device == weights.device == x.device
-            and update.dtype == weights.dtype == x.dtype
-            and update.is_contiguous()
-            and weights.is_contiguous()
-        ):
+        if self._can_fuse_update(x, update, weights, self.norm.hidden_size):
             from eole.triton import residual
 
             return residual.add(x, update, weights)
