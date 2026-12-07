@@ -5,9 +5,6 @@ from eole.predict.decode_strategy import DecodeStrategy
 from eole.utils.tensor_parallel import broadcast_from_rank_zero
 
 
-FEEDBACK_DRAIN_STEPS = 8
-
-
 def sample_topp(logits, top_p):
     sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=1)
 
@@ -386,60 +383,18 @@ class GreedySearchLM(GreedySearch):
             device = src.device
         self.eos_t = torch.tensor(self.eos).to(device)
         fn_tile, _ = super(GreedySearchLM, self).initialize(None, src_len, device, target_prefix)
-        self._feedback_history = None
 
         return fn_tile, src
 
-    def _enable_deferred_feedback(self):
-        """Reserve stable storage for tokens from the graph's reused output buffer."""
-        self._feedback_history = self.alive_seq.new_empty((1, self.max_length + 1))
-        self._feedback_history[:, : len(self)].copy_(self.alive_seq)
-        # A per-step score copy lets the drain roll back after an early EOS.
-        self._pending_scores = self.beams_scores.new_empty(self._feedback_history.shape)
-        self._pending_tokens = 0
-
-    def _drain_feedback(self):
-        """Read the pending tokens together and roll back anything after EOS."""
-        end = len(self)
-        start = end - self._pending_tokens
-        self._pending_tokens = 0
-        tokens = self.alive_seq[0, start:end].tolist()
-        eos = set(self.eos)
-        eos_offset = next((i for i, token in enumerate(tokens) if token in eos), None)
-        if eos_offset is None:
-            return
-        eos_pos = start + eos_offset
-        if eos_pos + 1 < end:
-            self.beams_scores.sub_(self._pending_scores[:, eos_pos + 1 : end].sum(dim=1, keepdim=True))
-            self.src_len -= end - eos_pos - 1
-            score = self._pending_scores[:, eos_pos : eos_pos + 1].to(self.topk_scores.dtype)
-            self.topk_scores = score / self.temperature if self.temperature > 0 else score
-            self.alive_seq = self.alive_seq[:, : eos_pos + 1]
-        self.is_finished_list = [[True]]
-
-    def advance_greedy_selection(self, ids, score, *, defer_feedback=False):
-        """Apply the graph's selected token and return its host ID when available."""
+    def advance_greedy_selection(self, ids, score):
+        """Apply the token the graph already selected on device and return its host ID."""
         self.topk_scores = score / self.temperature if self.temperature > 0 else score
         self.beams_scores.add_(score)
-        if defer_feedback:
-            if self._feedback_history is None:
-                self._enable_deferred_feedback()
-            slot = len(self)
-            self._feedback_history[:, slot : slot + 1].copy_(ids)
-            self.alive_seq = self._feedback_history[:, : slot + 1]
-            self._pending_scores[:, slot : slot + 1].copy_(score)
-            self._pending_tokens += 1
-            token = None
-            self.is_finished_list = [[False]]
-        else:
-            self.alive_seq = torch.cat((self.alive_seq, ids), dim=1)
-            token = int(ids.item())
-            self.is_finished_list = [[token in self.eos]]
+        self.alive_seq = torch.cat((self.alive_seq, ids), dim=1)
+        token = int(ids.item())
+        self.is_finished_list = [[token in self.eos]]
         self.src_len += 1
         self.ensure_max_length()
-        # Read EOS once per interval, and always before finalizing at max length.
-        if defer_feedback and (self._pending_tokens == FEEDBACK_DRAIN_STEPS or self.is_finished_list[0][0]):
-            self._drain_feedback()
         return token
 
     def advance(self, log_probs, attn):

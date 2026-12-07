@@ -302,10 +302,6 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         description="Route single-row bf16 decode projections through the Triton GEMV. "
         "Auto-enable for fixed indexed graphs; multi-row and training calls keep cuBLAS.",
     )
-    defer_token_feedback: bool = Field(
-        default=False,
-        description="Batch token readback for non-streaming graphed greedy decoding.",
-    )
     profile: bool = Field(default=False, description="Report pytorch profiling stats.")
     batch_size: int = Field(default=30, description="Batch size.")
     dynamic_shapes: bool | None = Field(default=None, description="Use batch_size / Cache length static or Dynamic")

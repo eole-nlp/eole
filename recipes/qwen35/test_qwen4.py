@@ -12,20 +12,18 @@ To reproduce the mapped-host benchmark, point ``EOLE_MODEL_DIR`` to the parent
 directory of the converted checkpoint and run:
 
     CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0 BENCH_RUNS=4 MAXLEN=500 CTX=8192 \
-        MAPPED_NGRAM_HOST_MEMORY=1 EOLE_DEFER_FEEDBACK=1 NVFP4_PREFILL_MAX_TOKENS=0 \
+        MAPPED_NGRAM_HOST_MEMORY=1 NVFP4_PREFILL_MAX_TOKENS=0 \
         python recipes/qwen35/test_qwen4.py
 
-On an RTX 5090 this configuration measured 158.6 tok/s, compared with 156.4 tok/s
-with ``EOLE_DEFER_FEEDBACK=0``. An earlier run measured 159.1 tok/s with both
-options enabled. These are warm decode medians for the 499 tokens after the
-first token of each 500-token response. ``BENCH_RUNS=4`` runs one warmup and
-three measured requests.
+On an RTX 5090 this configuration measured 156 to 160 tok/s across sessions.
+These are warm decode medians for the 499 tokens after the first token of each
+500-token response, and ``BENCH_RUNS=4`` runs one warmup and three measured
+requests. The box is shared with a desktop session, so treat differences below
+5 % between runs as noise and compare configurations by interleaving them.
 
 ``MAPPED_NGRAM_HOST_MEMORY=1`` lets the GPU fetch rows directly from 19.07 GiB
 of pinned host RAM. The engram stays in host memory. By default Eole stages
-the rows through the CPU. ``EOLE_DEFER_FEEDBACK=1`` batches token readback
-every eight graphed greedy steps for non-streaming requests. Streaming reads
-tokens back immediately.
+the rows through the CPU.
 
 Set ``NVFP4_PREFILL_MAX_TOKENS=128`` to test packed short prefill. Keep it at 0
 to match the measurements above. Set ``NVFP4_PREFILL_ARITHMETIC=w4a4`` on
