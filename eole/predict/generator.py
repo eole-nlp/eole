@@ -1,3 +1,4 @@
+import os
 from copy import deepcopy
 
 import torch
@@ -11,6 +12,10 @@ from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.modules.gdn.gated_delta_net import GatedDeltaNet
 from eole.utils.tensor_parallel import broadcast_from_rank_zero
 from time import time, perf_counter
+
+
+# Deferred token feedback drains once per this many graphed steps.
+FEEDBACK_DRAIN_STEPS = 8
 
 
 class GeneratorLM(Inference):
@@ -127,6 +132,8 @@ class GeneratorLM(Inference):
         if not hasattr(self.model, "decoder") or self.model.decoder is None:
             return
         decoder = self.model.decoder
+        if getattr(decoder, "has_extended_cache", False) or getattr(decoder, "residual_mixer", None) is not None:
+            return
         device = self._dev
         try:
             dtype = next(self.model.parameters()).dtype
@@ -296,6 +303,14 @@ class GeneratorLM(Inference):
         self.model.decoder._decode_graph_request_allowed = False
         self.model.decoder._verify_graph_request_allowed = False
         batch_size = len(batch["srclen"])
+        if getattr(self.model.decoder, "has_extended_cache", False) and (
+            batch_size != 1
+            or parallel_paths != 1
+            or self.self_speculative_decoding
+            or batch.get("images") is not None
+            or batch.get("tgt") is not None
+        ):
+            raise ValueError("This decoder supports ordinary single-sequence text generation")
         if getattr(self, "fp8_target_kv", False):
             if (
                 batch_size != 1
@@ -331,6 +346,9 @@ class GeneratorLM(Inference):
             target_prefix=target_prefix,
         )
         prefill_length = max(src_len.tolist())
+        if getattr(self.model.decoder, "extended_decode_cuda_graph", False):
+            if prefill_length + decode_strategy.max_length > self.model.decoder.kvcache_maxsize:
+                raise ValueError("Extended graph context must fit the prompt and output budget")
 
         use_spec_decoding = (
             self.self_speculative_decoding
@@ -370,6 +388,38 @@ class GeneratorLM(Inference):
                 "and a model with loaded MTP heads; using normal decoding"
             )
 
+        if (
+            isinstance(decode_strategy, GreedySearchLM)
+            and not use_spec_decoding
+            and batch_size == 1
+            and parallel_paths == 1
+            and getattr(self, "parallel_gpu", 1) == 1
+            and self.n_best == 1
+            and (self.top_k == 1 or self.temperature == 0)
+            and not getattr(decode_strategy, "presence_penalty", True)
+            and not getattr(decode_strategy, "frequency_penalty", True)
+            and not getattr(decode_strategy, "min_length", True)
+            and not getattr(decode_strategy, "ban_unk_token", True)
+            and not getattr(decode_strategy, "block_ngram_repeat", True)
+            and not decode_strategy.return_attention
+            and decode_strategy.target_prefix is None
+        ):
+            decode_strategy.enable_fast_greedy()
+
+        graph_greedy = (
+            getattr(self, "extended_greedy_cuda_graph", True)
+            and getattr(self.model.decoder, "extended_decode_cuda_graph", False)
+            and not self.global_scorer.has_cov_pen
+            and getattr(decode_strategy, "_greedy_tokens", None) is not None
+        )
+        defer_feedback = os.environ.get("EOLE_DEFER_FEEDBACK")
+        if defer_feedback is None:
+            defer_feedback = "1" if getattr(self, "defer_token_feedback", True) else "0"
+        if graph_greedy and defer_feedback == "1":
+            # The next decode graph consumes the device-side token buffer, so the
+            # host can enqueue graphs ahead of the GPU instead of syncing per step.
+            decode_strategy.enable_deferred_feedback()
+
         full_chunk_only = getattr(self.model.decoder, "_full_chunk_verifier", False) is True
         if use_spec_decoding:
             qwen_recurrent_mtp = (
@@ -383,7 +433,11 @@ class GeneratorLM(Inference):
         # (4) warmup for Torch compile
         # use the current batch to generate the decode graph (B, 1)
         # we need proper set up to run the forward pass of the decoder or decoder layer
-        if EOLE_TORCH_COMPILE:
+        if (
+            EOLE_TORCH_COMPILE
+            and not getattr(self.model.decoder, "has_extended_cache", False)
+            and getattr(self.model.decoder, "residual_mixer", None) is None
+        ):
             start_wu = time()
             images = batch.get("images", None)
             if images is not None:
@@ -501,6 +555,7 @@ class GeneratorLM(Inference):
                     images=batch.get("images", None) if step == 0 else None,
                     return_hidden=use_spec_decoding,
                     return_all_hidden=use_spec_decoding and step == 0,
+                    **({"graph_greedy": True} if graph_greedy and step > 0 else {}),
                 )
                 if use_spec_decoding:
                     if step == 0:
@@ -521,8 +576,24 @@ class GeneratorLM(Inference):
                 if step == 0:
                     log_probs = self.tile_to_beam_size_after_initial_step(fn_tile, log_probs)
 
-                decode_strategy.advance(log_probs, attn)
+                selected_token = None
+                if isinstance(log_probs, tuple):
+                    # The graphed decoder already selected the token on device and
+                    # returns (ids, scores) instead of host log probabilities.
+                    selected_token = decode_strategy.advance_greedy_selection(*log_probs)
+                else:
+                    decode_strategy.advance(log_probs, attn)
                 step += 1
+                deferred = getattr(decode_strategy, "_deferred_feedback", False)
+                if deferred:
+                    # One host sync per interval (and once at max length) instead of
+                    # one per token; drained tokens are streamed in order.
+                    decode_strategy._steps_since_drain += 1
+                    if decode_strategy._steps_since_drain >= FEEDBACK_DRAIN_STEPS or step >= decode_strategy.max_length:
+                        drained = decode_strategy.drain_feedback()
+                        if streamer is not None:
+                            for tok in drained:
+                                streamer.put([tok])
                 if self.report_time and step == 1:
                     if torch.cuda.is_available():
                         torch.cuda.synchronize()
@@ -530,8 +601,10 @@ class GeneratorLM(Inference):
                     decode_start = perf_counter()
                 any_finished = any([any(sublist) for sublist in decode_strategy.is_finished_list])
 
-                if streamer is not None:
-                    streamer.put(decode_strategy.current_predictions[:1])
+                if streamer is not None and not deferred:
+                    streamer.put(
+                        decode_strategy.current_predictions[:1] if selected_token is None else [selected_token]
+                    )
 
                 if any_finished:
                     decode_strategy.update_finished()

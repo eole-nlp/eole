@@ -6,12 +6,269 @@ from copy import deepcopy
 from time import time
 from math import exp
 import codecs
+from types import MethodType
 
 from eole.transforms import TransformPipe, AVAILABLE_TRANSFORMS
 from eole.constants import DefaultTokens
 from eole.predict.prediction import PredictionBuilder
 from eole.utils.misc import set_random_seed, report_matrix, sequence_mask, get_device
 from eole.utils.alignment import build_align_pharaoh
+
+
+def _decode_gemv_forward(module, x):
+    if torch.is_grad_enabled():
+        return torch.nn.Linear.forward(module, x)
+    from eole.triton.bf16_gemv import linear
+
+    return linear(x, module.weight, module.bias)
+
+
+def _fuse_residual_and_router(model, config):
+    """Fuse the gated-residual injections and the MoE router/shared gate."""
+    if not isinstance(model, torch.nn.Module):
+        return
+    from eole.modules.gated_residual import GatedResidual
+    from eole.modules.moe.moe import MoE
+
+    fuse_residual = getattr(config, "fuse_gated_residual", True)
+    for module in model.modules():
+        if getattr(module, "checkpoint_weight_layout", None) == "compressed_float":
+            module.post_init()
+        if isinstance(module, GatedResidual):
+            if fuse_residual:
+                module.fused_decode = True
+            module.fuse_inject()
+        elif isinstance(module, MoE):
+            module._fuse_router_shared_gate()
+
+
+def _map_ngram_tables(model, config, extended_graph):
+    """Pin the ngram tables in host memory so a decode step only gathers rows."""
+    if not (extended_graph and getattr(config, "mapped_ngram_host_memory", False) and torch.version.cuda):
+        return
+    from eole.modules.ngram_embedding import NgramEmbedding
+    from eole.utils.logging import logger
+
+    for module in model.decoder.modules():
+        if isinstance(module, NgramEmbedding) and module.table_scale.is_cuda:
+            try:
+                mapped_bytes = module.prepare_mapped_lookup(module.table_scale.device)
+                logger.info("Mapped %.2f GiB of pinned host n-gram weights for decode", mapped_bytes / 2**30)
+            except (RuntimeError, ValueError) as exc:
+                logger.warning("Mapped n-gram host lookup unavailable, using staged rows: %s", exc)
+
+
+def _prepare_shared_expert_gemv(module):
+    """Concatenate a bf16 shared expert into one bank for single-row decode."""
+    shared = module.shared_experts
+    if (
+        shared is not None
+        and getattr(shared, "up_proj", None) is not None
+        and type(shared.gate_up_proj) is torch.nn.Linear
+        and type(shared.up_proj) is torch.nn.Linear
+        and type(shared.down_proj) is torch.nn.Linear
+        and shared.gate_up_proj.bias is None
+        and shared.up_proj.bias is None
+        and shared.down_proj.bias is None
+        and shared.gate_up_proj.weight.is_cuda
+        and shared.gate_up_proj.weight.dtype == torch.bfloat16
+    ):
+        with torch.no_grad():
+            module._shared_gemv = (
+                torch.cat([shared.gate_up_proj.weight, shared.up_proj.weight], dim=0).contiguous(),
+                shared.down_proj.weight.contiguous(),
+            )
+
+
+def _prepare_weight_only_experts(model, config, extended_graph):
+    """Keep the packed NVFP4 experts resident so decode never dequantises them."""
+    backend = getattr(config, "nvfp4_expert_backend", "auto")
+    if backend != "weight_only" and not (backend == "auto" and extended_graph):
+        return
+    from eole.modules.moe.moe import MoE
+    from eole.modules.moe.nvfp4_weight_only import NVFP4WeightOnlyExperts
+    from eole.utils.logging import logger
+
+    count = 0
+    for module in model.modules():
+        if not (
+            isinstance(module, MoE)
+            and module.activation_function == "silu"
+            and NVFP4WeightOnlyExperts.supports(module.experts)
+        ):
+            continue
+        native_prefill = getattr(config, "nvfp4_prefill_arithmetic", "w4a16") == "w4a4"
+        if native_prefill:
+            from eole.ops import _CPP_OPS_AVAILABLE
+
+            device = module.experts[0].gate_up_proj.qweight.device
+            if (
+                torch.version.cuda is None
+                or torch.cuda.get_device_capability(device)[0] != 12
+                or not _CPP_OPS_AVAILABLE
+            ):
+                raise ValueError("Grouped W4A4 prefill requires NVIDIA Blackwell and the Eole CUDA extension")
+        module._weight_only_experts = NVFP4WeightOnlyExperts(
+            module.experts,
+            prefill_max_tokens=getattr(config, "nvfp4_prefill_max_tokens", 0),
+            prefill_w4a4=native_prefill,
+        )
+        _prepare_shared_expert_gemv(module)
+        count += 1
+    if backend == "weight_only" and not count:
+        raise ValueError("Weight-only expert decoding requires resident NVFP4 SiLU experts")
+    logger.info("Grouped NVFP4 weight-only decode: %d layers", count)
+
+
+def _check_dense_quantization(config):
+    """Validate the dense quantisation request and return the setting."""
+    dense_quantization = getattr(config, "dense_quantization", "none")
+    if dense_quantization != "none" and getattr(config, "parallel_gpu", 1) > 1:
+        raise ValueError("Runtime dense quantization currently requires single-GPU inference")
+    if dense_quantization == "w8a8":
+        from eole.ops import _DYNAMIC_QUANT_OPS_AVAILABLE
+
+        if not _DYNAMIC_QUANT_OPS_AVAILABLE:
+            raise ValueError("W8A8 decoder quantization requires rebuilt Eole CUDA kernels")
+    return dense_quantization
+
+
+def _quantize_vocabulary(model, config):
+    """Replace the output head with its quantised form when asked."""
+    vocabulary_quantization = getattr(config, "vocabulary_quantization", "none")
+    if vocabulary_quantization == "none":
+        return
+    from eole.modules.quant.vocabulary_quantization import quantize_vocabulary_head
+
+    if getattr(config, "parallel_gpu", 1) > 1:
+        raise ValueError("Runtime vocabulary quantization currently requires single-GPU inference")
+    model.generator = quantize_vocabulary_head(
+        model.generator,
+        int(vocabulary_quantization[3:]),
+        config.vocabulary_quantization_group_size,
+    )
+
+
+def _fuse_layer_projections(model, config, extended_graph, dense_quantization):
+    """Fuse the KVQ/gate projections layer by layer.
+
+    Returns the number of decoder layers that dense quantisation replaced.
+    """
+    from eole.config.inference import resolve_auto_flag
+    from eole.modules.quant.autoround_linear import finalize_deferred_autoround_linear
+
+    fuse_kvq = resolve_auto_flag(getattr(config, "fuse_kvq", None), auto=extended_graph)
+    fuse_gate = resolve_auto_flag(getattr(config, "fuse_gate", None), auto=extended_graph)
+    single_row = getattr(config, "batch_size", 1) == 1 and getattr(config, "beam_size", 1) == 1
+    dense_count = 0
+
+    decoder = getattr(model, "decoder", None)
+    if decoder is not None and hasattr(decoder, "transformer_layers"):
+        for layer in decoder.transformer_layers:
+            if dense_quantization != "none":
+                from eole.modules.quant.dense_quantization import quantize_decoder_layer
+
+                dense_count += quantize_decoder_layer(layer)
+            linear_attn = getattr(layer, "linear_attn", None)
+            if linear_attn is not None and getattr(config, "parallel_gpu", 1) == 1 and single_row:
+                linear_attn.prepare_ab_projections()
+            if linear_attn is not None and fuse_kvq:
+                linear_attn._fuse_QKVZ()
+            self_attn = getattr(layer, "self_attn", None)
+            if fuse_kvq and self_attn is not None:
+                self_attn._fuse_KVQ()
+            mlp = getattr(layer, "mlp", None)
+            mlp = getattr(mlp, "shared_experts", mlp)
+            if fuse_gate and getattr(mlp, "up_proj", None) is not None:
+                mlp._fuse_gate()
+            # Repack and release temporary fused layouts before the next layer.
+            if finalize_deferred_autoround_linear(layer, w8a8=dense_quantization == "w8a8"):
+                # Return unused allocator blocks from concatenation/repacking.
+                # This is setup only, never part of decoding.
+                torch.cuda.empty_cache()
+
+    encoder = getattr(model, "encoder", None)
+    if encoder is not None and hasattr(encoder, "transformer_layers"):
+        for layer in encoder.transformer_layers:
+            self_attn = getattr(layer, "self_attn", None)
+            if fuse_kvq and self_attn is not None:
+                self_attn._fuse_KVQ()
+            mlp = getattr(layer, "mlp", None)
+            mlp = getattr(mlp, "shared_experts", mlp)
+            if fuse_gate and getattr(mlp, "up_proj", None) is not None:
+                mlp._fuse_gate()
+            # Repack and release temporary fused layouts before the next layer.
+            if finalize_deferred_autoround_linear(layer):
+                # Return unused allocator blocks from concatenation/repacking.
+                # This is setup only, never part of decoding.
+                torch.cuda.empty_cache()
+    return dense_count
+
+
+def _prepare_decode_gemv(model, config, extended_graph):
+    """Route the remaining bf16 linears through the single-row GEMV kernel."""
+    from eole.config.inference import resolve_auto_flag
+    from eole.modules.quant.autoround_linear import finalize_deferred_autoround_linear
+    from eole.utils.logging import logger
+
+    if not isinstance(model, torch.nn.Module):
+        return
+    finalize_deferred_autoround_linear(model)
+    if not resolve_auto_flag(getattr(config, "fuse_decode_gemv", None), auto=extended_graph):
+        return
+    from eole.triton.bf16_gemv import MIN_GEMV_WEIGHT_ELEMENTS
+
+    gemv_count = 0
+    for module in model.modules():
+        if (
+            type(module) is torch.nn.Linear
+            and module.bias is None
+            and module.weight.is_cuda
+            and module.weight.dtype == torch.bfloat16
+            and module.weight.numel() >= MIN_GEMV_WEIGHT_ELEMENTS
+        ):
+            module.forward = MethodType(_decode_gemv_forward, module)
+            gemv_count += 1
+    if gemv_count:
+        logger.info("Single-row bf16 decode GEMV projections: %d", gemv_count)
+
+
+def _prepare_marlin_fp8(model, config):
+    """Switch the FP8 projections to the Marlin W8A16 kernel when requested."""
+    if getattr(config, "fp8_backend", "native") != "marlin" or not isinstance(model, torch.nn.Module):
+        return
+    from eole.utils.logging import logger
+
+    count = 0
+    for module in model.modules():
+        if getattr(module, "checkpoint_weight_layout", None) == "compressed_float":
+            module.prepare_marlin()
+            count += int(module.marlin_qweight is not None)
+    if count:
+        logger.info("Marlin FP8 W8A16 projections: %d", count)
+    else:
+        logger.warning("fp8_backend=marlin selected, but this model has no FP8 projections; no effect")
+    torch.cuda.empty_cache()
+
+
+def prepare_inference_projections(model, config):
+    """Prepare every fused or quantised projection once, before decoding starts."""
+    from eole.modules.moe.hybrid_experts import prepare_hybrid_experts
+    from eole.utils.logging import logger
+
+    extended_graph = getattr(getattr(model, "decoder", None), "extended_decode_cuda_graph", False)
+    _fuse_residual_and_router(model, config)
+    _map_ngram_tables(model, config, extended_graph)
+    _prepare_weight_only_experts(model, config, extended_graph)
+    dense_quantization = _check_dense_quantization(config)
+    _quantize_vocabulary(model, config)
+    dense_count = _fuse_layer_projections(model, config, extended_graph, dense_quantization)
+    _prepare_decode_gemv(model, config, extended_graph)
+    _prepare_marlin_fp8(model, config)
+    # Release native dense/head weights before allocating bounded expert banks.
+    prepare_hybrid_experts(model, config)
+    if dense_quantization != "none":
+        logger.info("Runtime %s decoder projections: %d (group size 32)", dense_quantization, dense_count)
 
 
 class Inference(object):
@@ -31,102 +288,8 @@ class Inference(object):
     """
 
     def _prepare_inference_projections(self, config):
-        from eole.modules.moe.hybrid_experts import prepare_hybrid_experts
-
-        if isinstance(self.model, torch.nn.Module):
-            for module in self.model.modules():
-                if getattr(module, "checkpoint_weight_layout", None) == "compressed_float":
-                    module.post_init()
-
-        dense_quantization = getattr(config, "dense_quantization", "none")
-        if dense_quantization != "none" and getattr(config, "parallel_gpu", 1) > 1:
-            raise ValueError("Runtime dense quantization currently requires single-GPU inference")
-        if dense_quantization == "w8a8":
-            from eole.ops import _DYNAMIC_QUANT_OPS_AVAILABLE
-
-            if not _DYNAMIC_QUANT_OPS_AVAILABLE:
-                raise ValueError("W8A8 decoder quantization requires rebuilt Eole CUDA kernels")
-        from eole.modules.quant.autoround_linear import finalize_deferred_autoround_linear
-
-        vocabulary_quantization = getattr(config, "vocabulary_quantization", "none")
-        if vocabulary_quantization != "none":
-            from eole.modules.quant.vocabulary_quantization import quantize_vocabulary_head
-
-            if getattr(config, "parallel_gpu", 1) > 1:
-                raise ValueError("Runtime vocabulary quantization currently requires single-GPU inference")
-            self.model.generator = quantize_vocabulary_head(
-                self.model.generator,
-                int(vocabulary_quantization[3:]),
-                config.vocabulary_quantization_group_size,
-            )
-
-        dense_count = 0
-        if hasattr(self.model, "decoder") and self.model.decoder is not None:
-            if hasattr(self.model.decoder, "transformer_layers"):
-                for layer in self.model.decoder.transformer_layers:
-                    if dense_quantization != "none":
-                        from eole.modules.quant.dense_quantization import quantize_decoder_layer
-
-                        dense_count += quantize_decoder_layer(layer)
-                    linear_attn = getattr(layer, "linear_attn", None)
-                    if (
-                        linear_attn is not None
-                        and getattr(config, "parallel_gpu", 1) == 1
-                        and config.batch_size == 1
-                        and config.beam_size == 1
-                    ):
-                        linear_attn.prepare_ab_projections()
-                    if linear_attn is not None and getattr(config, "fuse_kvq", False):
-                        linear_attn._fuse_QKVZ()
-                    self_attn = getattr(layer, "self_attn", None)
-                    if getattr(config, "fuse_kvq", False) and self_attn is not None:
-                        self_attn._fuse_KVQ()
-                    mlp = getattr(layer, "mlp", None)
-                    mlp = getattr(mlp, "shared_experts", mlp)
-                    if getattr(config, "fuse_gate", False) and getattr(mlp, "up_proj", None) is not None:
-                        mlp._fuse_gate()
-                    # Repack and release temporary fused layouts before the next layer.
-                    if finalize_deferred_autoround_linear(layer, w8a8=dense_quantization == "w8a8"):
-                        # Return unused allocator blocks from concatenation/repacking.
-                        # This is setup only, never part of decoding.
-                        torch.cuda.empty_cache()
-        if hasattr(self.model, "encoder") and self.model.encoder is not None:
-            if hasattr(self.model.encoder, "transformer_layers"):
-                for layer in self.model.encoder.transformer_layers:
-                    self_attn = getattr(layer, "self_attn", None)
-                    if getattr(config, "fuse_kvq", False) and self_attn is not None:
-                        self_attn._fuse_KVQ()
-                    mlp = getattr(layer, "mlp", None)
-                    mlp = getattr(mlp, "shared_experts", mlp)
-                    if getattr(config, "fuse_gate", False) and getattr(mlp, "up_proj", None) is not None:
-                        mlp._fuse_gate()
-                    # Repack and release temporary fused layouts before the next layer.
-                    if finalize_deferred_autoround_linear(layer):
-                        # Return unused allocator blocks from concatenation/repacking.
-                        # This is setup only, never part of decoding.
-                        torch.cuda.empty_cache()
-
-        if isinstance(self.model, torch.nn.Module):
-            finalize_deferred_autoround_linear(self.model)
-            if getattr(config, "fp8_backend", "native") == "marlin":
-                count = 0
-                for module in self.model.modules():
-                    if getattr(module, "checkpoint_weight_layout", None) == "compressed_float":
-                        module.prepare_marlin()
-                        count += int(module.marlin_qweight is not None)
-                from eole.utils.logging import logger
-
-                if count:
-                    logger.info("Marlin FP8 W8A16 projections: %d", count)
-                else:
-                    logger.warning("fp8_backend=marlin selected, but this model has no FP8 projections; no effect")
-                torch.cuda.empty_cache()
-        # Release native dense/head weights before allocating bounded expert banks.
-        prepare_hybrid_experts(self.model, config)
-        if dense_quantization != "none":
-            from eole.utils.logging import logger
-
-            logger.info("Runtime %s decoder projections: %d (group size 32)", dense_quantization, dense_count)
+        """Prepare every fused or quantised projection once, before decoding."""
+        prepare_inference_projections(self.model, config)
 
     def __init__(
         self,
@@ -160,6 +323,8 @@ class Inference(object):
         )
 
         self.model = model
+        self.extended_greedy_cuda_graph = getattr(config, "extended_greedy_cuda_graph", True)
+        self.defer_token_feedback = getattr(config, "defer_token_feedback", True)
         self.parallel_gpu = getattr(config, "parallel_gpu", 1)
         self._prepare_inference_projections(config)
 
@@ -266,7 +431,13 @@ class Inference(object):
                 adapter = DFlash2GraphAdapter
             self.dflash2 = adapter.load(config.dflash2_model, self.model)
             if config.dflash2_quantization == "int8":
-                self.dflash2.quantize_projections(fuse_kvq=config.fuse_kvq, fuse_gate=config.fuse_gate)
+                from eole.config.inference import resolve_auto_flag
+
+                extended_graph = getattr(getattr(self.model, "decoder", None), "extended_decode_cuda_graph", False)
+                self.dflash2.quantize_projections(
+                    fuse_kvq=resolve_auto_flag(getattr(config, "fuse_kvq", None), auto=extended_graph),
+                    fuse_gate=resolve_auto_flag(getattr(config, "fuse_gate", None), auto=extended_graph),
+                )
 
             if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "0":
                 start = time()
@@ -726,6 +897,11 @@ class Inference(object):
             )
         return msg
 
+    def _graph_select_greedy(self, hidden):
+        log_probs = log_softmax(self.model.generator(hidden.squeeze(1)), dim=-1)
+        ids = log_probs.argmax(-1, keepdim=True)
+        return ids, log_probs.gather(1, ids)
+
     def _decode_and_generate(
         self,
         decoder_in,
@@ -737,6 +913,7 @@ class Inference(object):
         return_hidden=False,
         return_all_hidden=False,
         profile_events=None,
+        graph_greedy=False,
     ):
 
         # Decoder forward, takes [batch, tgt_len, nfeats] as input
@@ -770,6 +947,10 @@ class Inference(object):
             # PAD. Sequential decode already consumes them; a multi-token
             # verifier must not turn those same inputs into GDN no-ops.
             tgt_pad_mask = torch.zeros_like(tgt_pad_mask)
+        # Host-side flag for the decoder graph guard: the graphed greedy path only
+        # sees all-false masks on generated steps, so it costs no device read.
+        # Every other caller passes None and lets the decoder check the mask.
+        tgt_pad_any = False if graph_greedy else None
 
         if step == 0:
             self.model.decoder._init_cache(emb, tgt_pad_mask, enc_out=enc_out)
@@ -778,6 +959,7 @@ class Inference(object):
         if profile_events is not None:
             decoder_events = (torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True))
             decoder_events[0].record()
+        graph_options = {"greedy_sampler": self._graph_select_greedy} if graph_greedy else {}
         dec_out, dec_attn = self.model.decoder(
             emb,
             enc_out=enc_out,
@@ -789,12 +971,17 @@ class Inference(object):
             pos_ids_2d=pos_ids_2d,
             # Pass raw token IDs so _forward_chunked_prefill can compute
             # rolling cache keys for the prefill KV cache.
-            src_ids=decoder_in if step == 0 else None,
+            src_ids=(decoder_in if step == 0 or getattr(self.model.decoder, "requires_token_ids", False) else None),
+            tgt_pad_any=tgt_pad_any,
+            **graph_options,
         )
 
         if decoder_events is not None:
             decoder_events[1].record()
             profile_events.setdefault("verify_decoder", []).append(decoder_events)
+
+        if "greedy_selection" in dec_attn:
+            return dec_attn["greedy_selection"], None
 
         if self.dflash2 is not None:
             self._dflash2_features = dec_attn["dflash2_features"]
