@@ -210,3 +210,31 @@ def project_bank(x, bank, routing, *, top_k, shared_input):
         num_stages=3,
     )
     return out
+
+
+def project(layer, x, routing, *, top_k, shared_input):
+    """Apply one checkpoint NVFP4 expert matrix to grouped token routes."""
+    if not layer.nvfp4:
+        raise ValueError("Native FP4 products require NVFP4 expert weights")
+    return project_bank(
+        x,
+        (layer.weight, layer.scales, layer.outer_scale),
+        routing,
+        top_k=top_k,
+        shared_input=shared_input,
+    )
+
+
+def native_experts(experts, inputs, weights, indices):
+    """Run grouped W4A4 experts on SM120/121, including both activations."""
+    from eole.modules.moe.moe_quant_utils import _moe_align_block_size
+
+    from eole.triton.looped_decoder import situ
+
+    routing = _moe_align_block_size(indices, 32, experts.gate_up.weight.size(0))
+    top_k = indices.size(1)
+    gate_up = project(experts.gate_up, inputs, routing, top_k=top_k, shared_input=True)
+    activated = situ(gate_up, experts.gate_softcap, experts.up_softcap)
+    routes = project(experts.down, activated, routing, top_k=top_k, shared_input=False)
+    routes = routes.view(inputs.size(0), top_k, inputs.size(1))
+    return (routes.float() * weights[..., None]).sum(1).to(inputs.dtype)
