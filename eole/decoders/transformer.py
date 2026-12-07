@@ -18,6 +18,13 @@ from eole.modules.attention.prefill_cache import PrefillCache
 from eole.constants import LayerNorm, PositionEncodingType
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.ops import _FLASH_ATTN_AVAILABLE
+from eole.utils.decoder_graph import decoder_compile_guards
+
+
+def _prefill_chunk_length(decoder):
+    if getattr(decoder, "layer_schedule", None) is not None:
+        return min(decoder.sliding_window, decoder.prefill_chunk_size or 128)
+    return decoder.sliding_window if decoder.sliding_window > 0 else decoder.prefill_chunk_size
 
 
 class TransformerDecoderLayer(nn.Module):
@@ -63,6 +70,13 @@ class TransformerDecoderLayer(nn.Module):
                 residual_config.streams if residual_config is not None else 1,
                 decoder_config.norm_eps,
             )
+        self.block_residual = None
+        if getattr(decoder_config, "layer_loop", None) is not None:
+            from eole.modules.looped.looped_transformer import BlockResidualLayer
+
+            self.block_residual = BlockResidualLayer(decoder_config, idx, running_config)
+            self.self_attn = self.context_attn = None
+            return
 
         # order of layers corresponds to forward flow of tensors
         self.input_layernorm = (
@@ -189,7 +203,7 @@ class TransformerDecoderLayer(nn.Module):
                 fullgraph=True,
                 dynamic=False,
                 options={
-                    "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                    "guard_filter_fn": decoder_compile_guards,
                     "triton.cudagraphs": EOLE_COMPILE_MODE == "2",
                 },
             )
@@ -308,7 +322,8 @@ class TransformerDecoderLayer(nn.Module):
 
     def forward(self, layer_in, **kwargs):
         if (
-            self.attention_residual is not None
+            self.block_residual is not None
+            or self.attention_residual is not None
             or self.ngram_embedding is not None
             or getattr(self.self_attn, "indexer", None) is not None
         ):
@@ -327,7 +342,7 @@ class TransformerDecoderLayer(nn.Module):
                         fullgraph=True,
                         dynamic=False,
                         options={
-                            "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                            "guard_filter_fn": decoder_compile_guards,
                             "triton.cudagraphs": False,
                         },
                     )
@@ -369,6 +384,9 @@ class TransformerDecoderLayer(nn.Module):
                 or ``None``.
         """
 
+        if self.block_residual is not None:
+            state, positions, cache, messages, fast = kwargs["visit_state"]
+            return self.block_residual(layer_in, state.blocks, positions, cache, messages, fast_decode=fast), None
         if self.ngram_embedding is not None:
             layer_in = layer_in + self.ngram_embedding(
                 layer_in,
@@ -601,6 +619,7 @@ class TransformerDecoder(DecoderBase):
             and EOLE_COMPILE_MODE in ("0", "2")
         )
         self._speculative_forward = False
+        self._saved_visits = None
 
         # Chunked prefill configuration.
         # When sliding_window > 0 the window size is the natural chunk boundary;
@@ -616,10 +635,22 @@ class TransformerDecoder(DecoderBase):
             else None
         )
 
+        self.layer_schedule = None
+        self.uses_layer_loop = getattr(decoder_config, "layer_loop", None) is not None
+        self._visit_caches = None
+        if self.uses_layer_loop:
+            from eole.modules.looped.looped_transformer import LoopedLayerSchedule
+
+            self.layer_schedule = LoopedLayerSchedule(decoder_config)
+            self._prefill_cache = None
+            self._loop_cache_capacity = None
+            self._fixed_visits = False
+            self._loop_graph_supported = False
         self._disable_cache()
 
         if (
-            not self.has_extended_cache
+            self.layer_schedule is None
+            and not self.has_extended_cache
             and self.residual_mixer is None
             and EOLE_TORCH_COMPILE
             and EOLE_COMPILE_MODE in ["0", "1"]
@@ -629,10 +660,89 @@ class TransformerDecoder(DecoderBase):
                 fullgraph=True,
                 dynamic=False,
                 options={
-                    "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                    "guard_filter_fn": decoder_compile_guards,
                     "triton.cudagraphs": EOLE_COMPILE_MODE == "0",
                 },
             )
+
+    def prepare_looped_inference(self, config):
+        """Prepare shared weights once, before any graph captures use their storage."""
+        if (
+            config.parallel_gpu != 1
+            or config.batch_size != 1
+            or config.beam_size != 1
+            or config.prefill_cache_size != 0
+            or config.kv_cache_dtype != "native"
+            or config.dense_quantization != "none"
+            or config.vocabulary_quantization != "none"
+            or getattr(config, "dflash2_model", None) is not None
+        ):
+            raise ValueError(
+                "Looped inference requires batch_size=1, beam_size=1, one device, native weights and KV precision, "
+                "no persistent prefill cache or external drafter"
+            )
+        native_fp4 = config.block_float_expert_backend == "native_fp4"
+        first = self.transformer_layers[0].block_residual.attention.output.weight
+        if native_fp4:
+            from eole.ops import _CPP_OPS_AVAILABLE
+
+            if (
+                first.device.type != "cuda"
+                or first.dtype != torch.bfloat16
+                or torch.version.cuda is None
+                or torch.cuda.get_device_capability(first.device)[0] != 12
+                or not _CPP_OPS_AVAILABLE
+                or config.moe_expert_backend != "resident"
+            ):
+                raise ValueError(
+                    "native_fp4 experts require Blackwell CUDA (SM120/121), BF16 compute, "
+                    "resident experts and routing ops"
+                )
+        self._loop_graph_supported = (
+            self._decode_graph_enabled
+            and first.device.type == "cuda"
+            and first.dtype == torch.bfloat16
+            and torch.version.cuda is not None
+            and torch.cuda.get_device_capability(first.device) >= (8, 9)
+        )
+        native_kernels = self._loop_graph_supported and torch.cuda.get_device_capability(first.device) >= (9, 0)
+        with torch.no_grad():
+            self.layer_schedule.prepare()
+            self.layer_norm.float()
+            fused_attention = (
+                self._loop_graph_supported
+                and config.relative_attention_backend == "fused"
+                and torch.cuda.get_device_capability(first.device)[0] == 12
+            )
+            for layer in self.transformer_layers:
+                layer.block_residual.prepare(self._loop_graph_supported)
+                experts = layer.block_residual.moe.experts
+                experts.native_fp4 = native_fp4 and experts.gate_up.nvfp4
+                layer.block_residual.attention.fused_attention_decode = fused_attention
+                if native_kernels:
+                    from eole.modules.looped.decode_kernels import EoleDecodeKernels, RoutedEoleExperts
+
+                    kernels = EoleDecodeKernels()
+                    block = layer.block_residual
+                    block.attention.kernels = kernels
+                    block.moe.decode_experts = RoutedEoleExperts(block.moe)
+                    if block.controllers is not None:
+                        block.controllers.kernels = kernels
+                        block.controllers.down = block.controllers.down.to(torch.bfloat16)
+                        block.controllers.up = block.controllers.up.to(torch.bfloat16)
+        if not self.prefill_chunk_size and self.grouped_expert_prefill:
+            self.prefill_chunk_size = 512
+
+    @property
+    def grouped_expert_prefill(self):
+        if not self.uses_layer_loop:
+            return False
+        layer = self.transformer_layers[0].block_residual
+        return layer.attention.output.weight.dtype == torch.bfloat16 and layer.moe.experts._grouped_prefill
+
+    @property
+    def loop_verifier_graph_supported(self):
+        return self.uses_layer_loop and self._loop_graph_supported and self.grouped_expert_prefill
 
     def _compile_decoder(
         self, emb=None, enc_out=None, src_pad_mask=None, tgt_pad_mask=None, fn_tile=None, return_attn=False
@@ -686,6 +796,13 @@ class TransformerDecoder(DecoderBase):
             self.left_pad_attn_mask = fn(self.left_pad_attn_mask)
         if self.cache_seqlens is not None:
             self.cache_seqlens = fn(self.cache_seqlens)
+        if getattr(self, "layer_schedule", None) is not None:
+            if self._visit_caches is not None:
+                for state in self._visit_caches:
+                    if state.key is not None:
+                        state.key, state.value = fn(state.key), fn(state.value)
+                    state.conv = {name: fn(value) for name, value in state.conv.items()}
+            return
         for layer in self.transformer_layers:
             if layer.layer_type == "linear_attention":
                 if layer.linear_attn.conv_state is not None:
@@ -928,7 +1045,7 @@ class TransformerDecoder(DecoderBase):
         B, S, _ = emb.size()
         # Sliding window takes priority as the chunk size because it is a
         # correctness constraint; prefill_chunk_size is an optional knob.
-        chunk_size = self.sliding_window if self.sliding_window > 0 else self.prefill_chunk_size
+        chunk_size = _prefill_chunk_length(self)
 
         tgt_pad_mask_full = kwargs.pop("tgt_pad_mask")
         # Extract image_locations and prefix_len so we can distribute them
@@ -951,6 +1068,7 @@ class TransformerDecoder(DecoderBase):
         if dflash2_window:
             # Prefix-cache entries contain final hidden states, not feature taps.
             use_cache = False
+        dspark_features = []
         all_emb_chunks = []
         all_std_attns = []
         all_align_attns = []
@@ -1035,6 +1153,8 @@ class TransformerDecoder(DecoderBase):
 
             emb_chunk_out, chunk_attns = self._forward_eager(emb_chunk, **chunk_kwargs)
             all_emb_chunks.append(emb_chunk_out)
+            if "dspark_features" in chunk_attns:
+                dspark_features.append(chunk_attns["dspark_features"])
             if dflash2_window:
                 dflash2_features.append(chunk_attns["dflash2_features"])
                 dflash2_features = [torch.cat(dflash2_features, dim=1)[:, -dflash2_window:].clone()]
@@ -1084,6 +1204,8 @@ class TransformerDecoder(DecoderBase):
 
         if dflash2_features:
             attns["dflash2_features"] = dflash2_features[0]
+        if dspark_features:
+            attns["dspark_features"] = torch.cat(dspark_features, dim=1)
         return torch.cat(all_emb_chunks, dim=1), attns
 
     def _reset_decode_graph(self):
@@ -1170,6 +1292,10 @@ class TransformerDecoder(DecoderBase):
         return DecoderGraph(function, fallback)
 
     def _replay_verifier(self, emb, kwargs, *, capture=True):
+        if getattr(self, "uses_layer_loop", False) is True:
+            if self._verify_graph is None:
+                self._verify_graph = self._make_decoder_graph(self._forward_verify_graph, self._forward_verify_graph)
+            return self._verify_graph(emb, tgt_pad_mask=kwargs["tgt_pad_mask"])
 
         # begin_speculation replaces these buffers when verification length
         # changes. A graph must never retain bindings to the old allocation.
@@ -1193,7 +1319,7 @@ class TransformerDecoder(DecoderBase):
                     fullgraph=True,
                     dynamic=False,
                     options={
-                        "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                        "guard_filter_fn": decoder_compile_guards,
                         "triton.cudagraphs": False,
                     },
                 )
@@ -1221,9 +1347,34 @@ class TransformerDecoder(DecoderBase):
         # from the legacy graph-tree backend's Dynamo cache entries.
         return self._forward_eager(emb, tgt_pad_mask=tgt_pad_mask)
 
+    def _fix_loop_caches(self, verify_width=0):
+        from eole.modules.looped.looped_transformer import FixedVisitCache
+
+        length = int(self.cache_seqlens[0])
+        capacity = self._loop_cache_capacity
+        caches = []
+        for index, state in zip(self.layer_schedule.layer_ids, self._visit_caches):
+            window = self.transformer_layers[index].block_residual.attention.window
+            # A block writes all its keys before attention. The extra ring slots
+            # protect the earliest query's live window, even after a rejection.
+            size = min(window + max(0, verify_width - 1), capacity) if window else capacity
+            caches.append(FixedVisitCache.from_prefill(state, size, length, verify_width))
+        self._visit_caches = caches
+        self._loop_history_commit = None
+        if verify_width and caches[0].key.is_cuda:
+            from eole.triton.looped_decoder import prepare_history_commit
+
+            self._loop_history_commit = prepare_history_commit(caches)
+        self._fixed_visits = True
+
     def _replay_decoder(self, emb, kwargs, *, capture=True):
+        looped = getattr(self, "layer_schedule", None) is not None
+        if looped and not self._fixed_visits:
+            self._fix_loop_caches()
         if self._decode_graph is None:
-            if EOLE_COMPILE_MODE == "2":
+            if looped:
+                function = fallback = self._forward_decode_graph
+            elif EOLE_COMPILE_MODE == "2":
                 function = self._forward_mode2_graph
                 # Keep capture failures independent of graph-tree TLS too.
                 fallback = function
@@ -1233,7 +1384,7 @@ class TransformerDecoder(DecoderBase):
                     fullgraph=True,
                     dynamic=False,
                     options={
-                        "guard_filter_fn": lambda guards: [g.guard_type == "TENSOR_MATCH" for g in guards],
+                        "guard_filter_fn": decoder_compile_guards,
                         "triton.cudagraphs": False,
                     },
                 )
@@ -1325,7 +1476,20 @@ class TransformerDecoder(DecoderBase):
                 return self._forward_chunked_prefill(emb, src_ids=src_ids, **kwargs)
             return self._forward_eager(emb, token_ids=src_ids, **kwargs)
 
-        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "2":
+        if getattr(self, "layer_schedule", None) is not None:
+            if self._fixed_visits and self._speculative_forward and S == self._verify_graph_sequence_length:
+                return self._replay_verifier(emb, kwargs)
+            if (
+                self._loop_graph_supported
+                and not torch.is_grad_enabled()
+                and getattr(self, "_decode_graph_request_allowed", False)
+                and self._loop_cache_capacity is not None
+                and S == 1
+                and self._visit_caches is not None
+                and self._visit_caches[0].key is not None
+            ):
+                return self._replay_decoder(emb, kwargs)
+        elif EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "2":
             if self._can_replay_verifier(emb, kwargs):
                 return self._replay_verifier(emb, kwargs)
             if self._can_replay_decoder(emb, kwargs):
@@ -1336,7 +1500,7 @@ class TransformerDecoder(DecoderBase):
                 and self._can_replay_decoder(emb, kwargs, for_warmup=True)
             ):
                 return self._replay_decoder(emb, kwargs, capture=False)
-        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ["0", "1"] and (S == 1 or self._speculative_forward):
+        elif EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ["0", "1"] and (S == 1 or self._speculative_forward):
             if self._can_replay_verifier(emb, kwargs):
                 return self._replay_verifier(emb, kwargs)
             if self._can_replay_decoder(emb, kwargs):
@@ -1358,8 +1522,13 @@ class TransformerDecoder(DecoderBase):
         # Determine the effective chunk size for chunked prefill.
         # Sliding window takes precedence (it is a correctness requirement);
         # prefill_chunk_size is an optional performance knob for non-sliding models.
-        effective_chunk = self.sliding_window if self.sliding_window > 0 else self.prefill_chunk_size
-        if effective_chunk > 0 and S > effective_chunk and self.cache_seqlens is not None:
+        effective_chunk = _prefill_chunk_length(self)
+        if (
+            effective_chunk > 0
+            and S > effective_chunk
+            and self.cache_seqlens is not None
+            and getattr(self, "_saved_visits", None) is None
+        ):
             return self._forward_chunked_prefill(emb, src_ids=src_ids, **kwargs)
         return self._forward_eager(emb, **kwargs)
 
@@ -1487,7 +1656,25 @@ class TransformerDecoder(DecoderBase):
         else:
             pos_emb_list = [None] * len(self.transformer_layers)
 
-        if not self.flash:
+        loop_state = None
+        loop_dtype = emb.dtype
+        if getattr(self, "layer_schedule", None) is not None:
+            if self.training:
+                raise ValueError("Looped layers support inference only")
+            from eole.modules.looped.looped_transformer import BlockResidualState, _rms
+
+            if return_attn:
+                raise ValueError("Looped decoder does not expose attention weights")
+            loop_state = BlockResidualState()
+            visit_caches = self._visit_caches if self._visit_caches is not None else self.layer_schedule.new_cache()
+            normalized = self.layer_schedule.normalize_embedding(emb)
+            image_locations = kwargs.get("image_locations")
+            if image_locations is not None:
+                # Vision features enter the decoder after the text embedding norm.
+                normalized = torch.where(image_locations[:, pos_ids_1d, None], emb, normalized)
+            emb = normalized
+            attn_mask = attn_mask_full = lin_attn_mask = cache_slice = None
+        elif not self.flash:
             cache_slice = pos_ids_1d  # tensor of position indices to update
             # A single token with no cache is a teacher-forced forward, not a decode step.
             if self.cache_seqlens is None or S > 1:
@@ -1603,7 +1790,15 @@ class TransformerDecoder(DecoderBase):
 
         dflash2_layer_ids = getattr(self, "_dflash2_layer_ids", ())
         dflash2_features = []
-        for layer_index, (layer, pos_emb) in enumerate(zip(self.transformer_layers, pos_emb_list)):
+        dspark_visits = getattr(self, "_dspark_visits", ()) if loop_state is not None else ()
+        dspark_features = []
+        if loop_state is None:
+            visits = enumerate(zip(range(len(self.transformer_layers)), self.transformer_layers, pos_emb_list))
+        else:
+            visits = enumerate(
+                (index, self.transformer_layers[index], pos_emb_list[index]) for index in self.layer_schedule.layer_ids
+            )
+        for visit, (layer_index, layer, pos_emb) in visits:
             if lin_attn_mask is not None and layer.layer_type == "linear_attention":
                 layer_attn_mask = lin_attn_mask
             elif self.has_sliding_attn and layer.layer_type == "full_attention":
@@ -1611,8 +1806,19 @@ class TransformerDecoder(DecoderBase):
             else:
                 layer_attn_mask = attn_mask
 
+            if loop_state is None:
+                visit_kwargs = {}
+            else:
+                emb, messages = self.layer_schedule.before_visit(
+                    visit, layer_index, emb, loop_state, self._fixed_visits
+                )
+                if visit in dspark_visits:
+                    dspark_features.append(emb)
+                visit_kwargs = {
+                    "visit_state": (loop_state, pos_ids_1d, visit_caches[visit], messages, self._fixed_visits)
+                }
             emb, attn = layer(
-                emb.clone() if (EOLE_COMPILE_MODE == "2" and EOLE_TORCH_COMPILE) else emb,
+                emb.clone() if (loop_state is None and EOLE_COMPILE_MODE == "2" and EOLE_TORCH_COMPILE) else emb,
                 enc_out=enc_out,
                 src_pad_mask=src_pad_mask,
                 attn_mask=layer_attn_mask,
@@ -1624,6 +1830,7 @@ class TransformerDecoder(DecoderBase):
                 token_ids=token_ids,
                 ngram_features=staged_ngram.get(layer_index),
                 fixed_index_cache=fixed_index_cache,
+                **visit_kwargs,
             )
             if layer_index in dflash2_layer_ids:
                 window = getattr(self, "_dflash2_window", S)
@@ -1646,7 +1853,11 @@ class TransformerDecoder(DecoderBase):
                 if attn_align is not None:
                     attn_aligns.append(attn_align)
 
-        emb = self.layer_norm(emb) if self.residual_mixer is None else self.residual_mixer(emb)
+        if loop_state is None:
+            emb = self.layer_norm(emb) if self.residual_mixer is None else self.residual_mixer(emb)
+        else:
+            emb = self.layer_schedule.finish(emb, loop_state, self._fixed_visits)
+            emb = _rms(emb, self.layer_schedule.eps, self.layer_norm.weight.float()).to(loop_dtype)
         if self.cache_seqlens is not None:
             self.cache_seqlens.add_(S)
 
@@ -1655,6 +1866,8 @@ class TransformerDecoder(DecoderBase):
         attns = {"std": top_attn}
         if dflash2_layer_ids:
             attns["dflash2_features"] = torch.cat(dflash2_features, dim=-1)
+        if dspark_features:
+            attns["dspark_features"] = torch.cat((*dspark_features, emb), dim=-1)
         if with_align and self.alignment_layer < len(attn_aligns):
             attns["align"] = attn_aligns[self.alignment_layer]  # `(B, Q, K)`
         if all_cross_attns is not None:
@@ -1684,6 +1897,12 @@ class TransformerDecoder(DecoderBase):
         if torch.is_autocast_enabled(device.type):
             dtype = torch.get_autocast_dtype(device.type)
 
+        if getattr(self, "layer_schedule", None) is not None:
+            self._visit_caches = self.layer_schedule.new_cache()
+            self._fixed_visits = False
+            self.cache_seqlens = torch.zeros((b,), device=device, dtype=torch.int64)
+            return
+        self.flash = self._can_use_flash_cache(dtype, device)
         self.flash = not self.has_indexed_attention and self._can_use_flash_cache(dtype, device)
 
         if self.dynamic_shapes:
@@ -1752,7 +1971,61 @@ class TransformerDecoder(DecoderBase):
                 if layer.context_attn:
                     layer.context_attn._prefill_cache(enc_out)
 
+    def begin_loop_verification(self):
+        from eole.modules.looped.looped_transformer import LayerVisitCache
+
+        if not self._fixed_visits and (
+            self.loop_verifier_graph_supported and getattr(self, "_verify_graph_request_allowed", False)
+        ):
+            self._fix_loop_caches(self._verify_graph_sequence_length)
+        self._saved_visits = self._visit_caches, self.cache_seqlens.clone()
+        if self._fixed_visits:
+            for state in self._visit_caches:
+                state.verifying = True
+            return
+
+        self._visit_caches = [
+            LayerVisitCache(state.key, state.value, state.conv.copy(), verifying=True) for state in self._visit_caches
+        ]
+
+    def finish_loop_verification(self, committed):
+        saved_visits, position = self._saved_visits
+        if self._fixed_visits:
+            # Speculative writes cannot overwrite the live prefix. Rewinding
+            # the cursor hides rejected K/V and only convolution state needs copying.
+            descriptor = getattr(self, "_loop_history_commit", None)
+            if descriptor is not None:
+                from eole.triton.looped_decoder import commit_histories
+
+                commit_histories(descriptor, committed)
+                for state in self._visit_caches:
+                    state.verifying = False
+            else:
+                for state in self._visit_caches:
+                    state.commit_convolutions(committed)
+        elif not committed:
+            self._visit_caches = saved_visits
+        else:
+            for visit, state in enumerate(self._visit_caches):
+                layer = self.transformer_layers[self.layer_schedule.layer_ids[visit]].block_residual
+                limit = layer.attention.window
+                for name in ("key", "value"):
+                    tensor = getattr(state, name)
+                    previous = getattr(saved_visits[visit], name)
+                    stop = previous.size(2) + committed
+                    start = 0 if limit is None else max(0, stop - limit + 1)
+                    setattr(state, name, tensor[:, :, start:stop].contiguous())
+                state.conv = {
+                    name: history[..., committed - 1 : committed - 1 + layer.attn_conv.width - 1].clone()
+                    for name, history in state.conv.items()
+                }
+                state.verifying = False
+        self.cache_seqlens.copy_(position + committed)
+        self._saved_visits = None
+
     def _extend_cache(self, threshold=1, addzeros=32):
+        if getattr(self, "layer_schedule", None) is not None:
+            return  # The visit state owns its cache geometry.
         if self.dynamic_shapes and (self.cache_len_tgt - self.cache_seqlens[0].item()) < threshold:
             for layer in self.transformer_layers:
                 if layer.layer_type == "linear_attention":
@@ -1778,6 +2051,11 @@ class TransformerDecoder(DecoderBase):
         self.left_pad_attn_mask = None
         self.cache_seqlens = None
         self.flash = False
+        if getattr(self, "layer_schedule", None) is not None:
+            self._visit_caches = None
+            self._saved_visits = None
+            self._fixed_visits = False
+            return
         for layer in self.transformer_layers:
             ngram = getattr(layer, "ngram_embedding", None)
             if ngram is not None:
