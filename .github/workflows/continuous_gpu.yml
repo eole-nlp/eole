@@ -26,11 +26,12 @@ on:
       - eole/tests/test_continuous*gpu.py
       - eole/tests/test_dflash2.py
       - eole/tests/test_qsa_and_gdn_fusions.py
-      - eole/triton/qsa_decode.py
-      - eole/triton/gdn_fused.py
-      - eole/triton/dflash2.py
-      - eole/triton/fp8_kv.py
+      - eole/triton/**
       - eole/modules/fp8_kv.py
+      - eole/tests/test_fused_decode_defaults.py
+      - eole/tests/test_fused_gated_residual.py
+      - eole/tests/test_nvfp4_expert_gemv.py
+      - eole/tests/test_router_fusions.py
       - eole/tests/test_fp8_kv.py
       - eole/tests/test_request_cache.py
       - csrc/**
@@ -71,6 +72,7 @@ jobs:
       - name: Install this checkout and build matching native ops
         run: |
           "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e .
+          "$TEST_PYTHON" -m pip install pytest
       - name: Compare real decoder states, logits and scheduler output
         run: |
           "$TEST_PYTHON" -m unittest -v \
@@ -81,4 +83,11 @@ jobs:
             eole.tests.test_qsa_and_gdn_fusions \
             eole.tests.test_dflash2.TestDFlash2.test_batched_rope_matches_independent_rows \
             eole.tests.test_dflash2.TestDFlash2.test_arbitrary_block_ring_writes_preserve_uncommitted_slots \
-            eole.tests.test_request_cache.RequestRotaryCudaTests
+            eole.tests.test_request_cache.RequestRotaryCudaTests \
+            eole.tests.test_router_fusions
+      - name: Compare the decode kernels with the aten expressions they replace
+        run: |
+          "$TEST_PYTHON" -m pytest -q \
+            eole/tests/test_nvfp4_expert_gemv.py \
+            eole/tests/test_fused_gated_residual.py \
+            eole/tests/test_fused_decode_defaults.py
