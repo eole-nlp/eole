@@ -92,12 +92,17 @@ Rules worth preserving, because each one has a concrete cost when broken:
   Eole repository.
 
 `eole/decoders/` and `eole/encoders/`
-: The layer stacks. `decoders/transformer.py` is the main one: it owns the KV
-  cache, the attention-mask construction, chunked prefill, CUDA-graph replay and
-  the looped-decoder schedule. `encoders/vision.py`, `encoders/audio.py` and
-  `encoders/deepseek_sam.py` are the multimodal encoders. `str2enc` and `str2dec`
-  in the package `__init__.py` are the type → class tables used by the model
-  builders.
+: The layer stacks. `decoders/transformer.py` is the main one: it owns the
+  forward dispatch, the CUDA-graph replay and the looped-decoder schedule. The
+  rest of the decoder is one concern per file: `transformer_layer.py` is the
+  layer that gets stacked (the MTP head reuses it too), `attn_masks.py` builds
+  the causal, image-aware and chunked-prefill masks, `kv_cache.py` allocates,
+  grows and releases the per-layer caches, and `chunked_prefill.py` runs a long
+  prefill in windows with the optional prefill cache. Those three are mixins, so
+  their methods still read `self` exactly as they did inline.
+  `encoders/vision.py`, `encoders/audio.py` and `encoders/deepseek_sam.py` are
+  the multimodal encoders. `str2enc` and `str2dec` in the package `__init__.py`
+  are the type → class tables used by the model builders.
 
 `eole/adapters/`
 : Vision→text projectors feeding a text decoder, registered in `str2adapter`.
@@ -260,7 +265,7 @@ all three.
 | A new attention variant | `modules/attention/`, then the dispatch in `decoders/transformer.py` |
 | A new quantization format | `modules/quant/` (`QUANT_BACKENDS`) plus a kernel in `csrc/quantization/` or `eole/triton/` |
 | A new MoE execution backend | `modules/moe/expert_execution.py` (`EXPERT_EXECUTORS`) |
-| A new search strategy | `predict/decode_strategy.py` subclass, then the strategy construction in `predict/generator.py` / `translator.py` / `encoder.py` |
+| A new search strategy | `predict/decode_strategy.py` subclass, then the branch that builds it in `build_decode_strategy()` |
 | A new protocol endpoint | `server/<protocol>.py` with a `register_<protocol>(app, server)` function, wired in `server/app.py::create_app` |
 | A new CLI command | a module under `eole/bin/<group>/` with `add_args` and `run`, plus an entry in that family's `COMMANDS` manifest |
 | A new text transform | `transforms/<name>.py` with `@register_transform`, then document it in `docs/source/Config/transforms.rst` |
