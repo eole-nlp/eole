@@ -97,12 +97,3 @@ def recursive_update_dict(_dict, new_dict, defaults, silent=False):
                 logger.info(f"Option: {k}, value: {v}, overriding model: {previous_v}")
             _dict[k] = v
     return _dict
-
-
-def get_non_default_values(parsed_args, defaults):
-    non_default_values = {}
-    # defaults = vars(parse_args())
-    for key, value in vars(parsed_args).items():
-        if value != defaults.get(key, None):
-            non_default_values[key] = value
-    return non_default_values
