@@ -9,13 +9,21 @@ from eole.constants import DefaultTokens
 
 
 class BaseIdTokenizerConfig(TransformConfig):
-    # model_name: str | None = Field(default=None)  # if tokenizer deduced from model
-    path: str | None = Field(default=None)  # if local tokenizer
+    path: str | None = Field(
+        default=None,
+        description="Path to a local ``tokenizer.json`` to load instead of downloading one.",
+    )
 
 
 class HuggingfaceTokenizerConfig(BaseIdTokenizerConfig):
-    huggingface_model: str | None = Field(default=None)  # if retrieved from huggingface
-    max_length: int | None = Field(default=None)
+    huggingface_model: str | None = Field(
+        default=None,
+        description="HuggingFace model ID whose tokenizer is downloaded and used.",
+    )
+    max_length: int | None = Field(
+        default=None,
+        description="Truncate examples to this many tokens.",
+    )
 
 
 class IntTokenizerTransform(Transform):

@@ -26,15 +26,19 @@ class BaseVocabConfig(Config):
     )
     bos_token: str | None = Field(
         default=constants.DefaultTokens.BOS,
+        description="Token marking the beginning of a sequence.",
     )
     eos_token: str | None = Field(
         default=constants.DefaultTokens.EOS,
+        description="Token marking the end of a sequence.",
     )
     unk_token: str | None = Field(
         default=constants.DefaultTokens.UNK,
+        description="Token that represents words missing from the vocabulary.",
     )
     pad_token: str | None = Field(
         default=constants.DefaultTokens.PAD,
+        description="Token used to pad sequences to a common length.",
     )
     # pre trained embeddings stuff, might be put elsewhere
     both_embeddings: str | None = Field(
@@ -64,39 +68,89 @@ class VocabConfig(BaseVocabConfig):
 
 
 class Dataset(Config):
-    name: str | None = None  # we could put some auto name generation in validation (from path, uuid ,etc.) # noqa: E501
-    weight: int | None = 1
-    # streams: List[Stream] # maybe implemented later
-    transforms: List[str] | None = None
-    path_src: str | None = None
-    path_tgt: str | None = None
-    path_sco: str | None = None
-    path_txt: str | None = None  # not sure we need this one with proper path_src handling
-    path_align: str | None = None
-    # optional stuff for some transforms
-    # TODO: define a better mechanism to support such settings
-    src_prefix: str | None = None
-    tgt_prefix: str | None = None
-    src_suffix: str | None = None
-    tgt_suffix: str | None = None
-    # normalize
-    src_lang: str | None = None
-    tgt_lang: str | None = None
-    penn: bool | None = True
-    norm_quote_commas: bool | None = True
-    norm_numbers: bool | None = True
-    pre_replace_unicode_punct: bool | None = False
-    post_remove_control_chars: bool | None = False
-    # clean
-    src_eq_tgt: bool | None = True
-    same_char: bool | None = True
-    same_word: bool | None = True
-    scripts_ok: List[str] | None = ["Latin", "Common"]
-    scripts_nok: List[str] | None = []
-    src_tgt_ratio: float | None = 2
-    avg_tok_min: float | None = 3
-    avg_tok_max: float | None = 20
-    lang_id: List[str] | None = ["en", "fr"]
+    name: str | None = Field(default=None, description="Name of this corpus. Defaults to its key in ``data``.")
+    weight: int | None = Field(
+        default=1,
+        description="Weight of this corpus when examples are sampled across the training corpora.",
+    )
+    transforms: List[str] | None = Field(
+        default=None,
+        description="Transforms applied to this corpus, overriding the top-level ``transforms`` list.",
+    )
+    path_src: str | None = Field(
+        default=None,
+        description="Path to the source file, or to a whitespace-separated list of source files.",
+    )
+    path_tgt: str | None = Field(
+        default=None,
+        description="Path to the target file, or to a whitespace-separated list of target files.",
+    )
+    path_sco: str | None = Field(
+        default=None,
+        description="Path to a per-line score file, used to weight or score the examples.",
+    )
+    path_txt: str | None = Field(
+        default=None,
+        description="Path to a plain-text corpus, used as monolingual data with no target side.",
+    )
+    path_align: str | None = Field(
+        default=None,
+        description="Path to a word-alignment file, used by alignment-aware transforms.",
+    )
+    # settings forwarded to the transforms, per corpus
+    src_prefix: str | None = Field(default=None, description="String prepended to every source example.")
+    tgt_prefix: str | None = Field(default=None, description="String prepended to every target example.")
+    src_suffix: str | None = Field(default=None, description="String appended to every source example.")
+    tgt_suffix: str | None = Field(default=None, description="String appended to every target example.")
+    src_lang: str | None = Field(
+        default=None,
+        description="Source language code, used by the normalize and language-identification transforms.",
+    )
+    tgt_lang: str | None = Field(
+        default=None,
+        description="Target language code, used by the normalize and language-identification transforms.",
+    )
+    penn: bool | None = Field(default=True, description="Apply Penn-treebank substitutions when normalizing.")
+    norm_quote_commas: bool | None = Field(default=True, description="Normalize quotations and commas.")
+    norm_numbers: bool | None = Field(default=True, description="Normalize numbers.")
+    pre_replace_unicode_punct: bool | None = Field(
+        default=False,
+        description="Replace Unicode punctuation before tokenization.",
+    )
+    post_remove_control_chars: bool | None = Field(
+        default=False,
+        description="Remove control characters after normalization.",
+    )
+    src_eq_tgt: bool | None = Field(default=True, description="Drop examples whose source and target are identical.")
+    same_char: bool | None = Field(
+        default=True,
+        description="Drop examples where the same character repeats more than four times.",
+    )
+    same_word: bool | None = Field(
+        default=True,
+        description="Drop examples where the same word repeats more than three times.",
+    )
+    scripts_ok: List[str] | None = Field(
+        default=["Latin", "Common"],
+        description="Unicode scripts accepted in an example (e.g. Latin, Common).",
+    )
+    scripts_nok: List[str] | None = Field(default=[], description="Unicode scripts rejected in an example.")
+    src_tgt_ratio: float | None = Field(
+        default=2,
+        description="Maximum source/target length ratio; examples further apart are dropped.",
+    )
+    avg_tok_min: float | None = Field(
+        default=3,
+        description="Minimum average token length for an example to be kept.",
+    )
+    avg_tok_max: float | None = Field(
+        default=20,
+        description="Maximum average token length for an example to be kept.",
+    )
+    lang_id: List[str] | None = Field(
+        default=["en", "fr"],
+        description="Languages accepted by the language-identification filter.",
+    )
 
 
 # add all opts from all transforms (like in eole.opts._add_transform_opt)
@@ -106,9 +160,13 @@ class Dataset(Config):
 transforms_configs = {}
 for name, transform_cls in AVAILABLE_TRANSFORMS.items():
     if hasattr(transform_cls, "config_model"):
+        docstring = (transform_cls.__doc__ or "").strip().splitlines()
         transforms_configs[name] = (
             transform_cls.config_model,
-            transform_cls.config_model(),
+            Field(
+                default_factory=transform_cls.config_model,
+                description=docstring[0] if docstring else f"Settings of the {name} transform.",
+            ),
         )
 
 
@@ -144,7 +202,10 @@ class DataConfig(CorpusReadingConfig, VocabConfig):  # , AllTransformsConfig):
         description="Default transform pipeline to apply to data. "
         "Can be specified in each corpus of data to override.",
     )  # this should be validated against AVAILABLE_TRANSFORMS.keys() (Enum ?)
-    transforms_configs: NestedAllTransformsConfig | None = Field(default_factory=NestedAllTransformsConfig)
+    transforms_configs: NestedAllTransformsConfig | None = Field(
+        default_factory=NestedAllTransformsConfig,
+        description="Settings of each transform, keyed by transform name.",
+    )
     _all_transforms: List[str]
     # NameError: Fields must not use names with leading underscores
     # _all_transforms: List[str] = Field(

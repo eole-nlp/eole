@@ -119,7 +119,10 @@ class TrainingConfig(
         default=None,
         description="If a valid path is specified, will load pretrained " "word embeddings on the decoder side.",
     )
-    data_type: str | None = "text"  # not really useful for now
+    data_type: str | None = Field(
+        default="text",
+        description="Kind of data the model is trained on: ``text`` or ``audio``.",
+    )
     bucket_size: int = Field(
         default=262144,
         description="A bucket is a buffer of bucket_size examples "

@@ -29,9 +29,15 @@ class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelC
         default=False,
         description="Print data loading and statistics for all process " "(default only logs the first process shard).",
     )  # not sure this still works
-    model: ModelConfig | None = None  # TypeAdapter handling discrimination directly
-    training: TrainingConfig | None = Field(default_factory=TrainingConfig)
-    inference: InferenceConfig | None = Field(default=None)
+    model: ModelConfig | None = Field(default=None, description="Model configuration: architecture and its dimensions.")
+    training: TrainingConfig | None = Field(
+        default_factory=TrainingConfig,
+        description="Training configuration: optimization, schedules and checkpointing.",
+    )
+    inference: InferenceConfig | None = Field(
+        default=None,
+        description="Inference settings used when the model generates during validation or scoring.",
+    )
 
     def get_model_path(self):
         return self.training.get_model_path()
@@ -97,14 +103,22 @@ class PredictConfig(
     LoggingConfig,
     MiscConfig,
 ):
-    transforms: List[str] | None = []
-    transforms_configs: NestedAllTransformsConfig | None = Field(default_factory=NestedAllTransformsConfig)
+    transforms: List[str] | None = Field(default=[], description="Transforms applied to the input before decoding.")
+    transforms_configs: NestedAllTransformsConfig | None = Field(
+        default_factory=NestedAllTransformsConfig,
+        description="Settings of each transform, keyed by transform name.",
+    )
     # predict does not inherit BaseVocabConfig, but it must know whether the checkpoint
     # shares src/tgt vocabularies to rebuild them (see `_update_with_model_config`).
     share_vocab: bool = Field(default=False, description="Share source and target vocabulary.")
     _all_transform: List[str] | None = None  # might be a cleaner way to do this
-    src_subword_vocab: str | None = None  # patch for CT2 inference engine (to improve later)
-    model: ModelConfig | None = None
+    src_subword_vocab: str | None = Field(
+        default=None, description="Path to the subword vocabulary file used by the CT2 inference engine."
+    )
+    model: ModelConfig | None = Field(
+        default=None,
+        description="Model configuration, read from the checkpoint or the HuggingFace config when omitted.",
+    )
     model_path: str | List[str] = Field(
         description="Path to model .pt file(s). "
         "Multiple models can be specified for ensemble decoding. "
