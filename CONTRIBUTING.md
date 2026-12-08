@@ -3,6 +3,10 @@
 EOLE is a community developed project and we love developer contributions.
 
 ## Guidelines
+Start with the [architecture map](docs/ARCHITECTURE.md): it describes the package
+layout, the import direction each layer may use, and where a new model, backend or
+endpoint belongs.
+
 Before sending a PR, please do this checklist first:
 
 - Please run `eole/tests/pull_request_check.sh` and fix any errors. When adding new functionality, also add tests to this script. Included checks:
