@@ -1,4 +1,3 @@
-import os
 from copy import deepcopy
 
 import torch
@@ -403,15 +402,6 @@ class GeneratorLM(Inference):
             and not decode_strategy.return_attention
             and decode_strategy.target_prefix is None
         )
-        defer_feedback = (
-            graph_greedy
-            and streamer is None
-            and (
-                os.environ.get("EOLE_DEFER_FEEDBACK", "1" if getattr(self, "defer_token_feedback", False) else "0")
-                == "1"
-            )
-        )
-
         full_chunk_only = getattr(self.model.decoder, "_full_chunk_verifier", False) is True
         if use_spec_decoding:
             qwen_recurrent_mtp = (
@@ -572,7 +562,7 @@ class GeneratorLM(Inference):
                 if isinstance(log_probs, tuple):
                     # The graphed decoder already selected the token on device and
                     # returns (ids, scores) instead of host log probabilities.
-                    selected_token = decode_strategy.advance_greedy_selection(*log_probs, defer_feedback=defer_feedback)
+                    selected_token = decode_strategy.advance_greedy_selection(*log_probs)
                 else:
                     decode_strategy.advance(log_probs, attn)
                 step += 1

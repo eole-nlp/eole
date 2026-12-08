@@ -187,6 +187,15 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
     model_config = get_config_dict()
     model_config["arbitrary_types_allowed"] = True  # to allow torch.dtype
 
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_legacy_token_feedback(cls, values):
+        # Older inference YAML files may still include the retired setting.
+        if isinstance(values, dict) and "defer_token_feedback" in values:
+            values = {**values}
+            del values["defer_token_feedback"]
+        return values
+
     kv_cache_dtype: Literal["native", "fp8_e4m3"] = Field(
         default="native", description="Target attention KV cache dtype for fixed-shape CUDA inference."
     )
@@ -301,10 +310,6 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         default=None,
         description="Route single-row bf16 decode projections through the Triton GEMV. "
         "Auto-enable for fixed indexed graphs; multi-row and training calls keep cuBLAS.",
-    )
-    defer_token_feedback: bool = Field(
-        default=False,
-        description="Batch token readback for non-streaming graphed greedy decoding.",
     )
     profile: bool = Field(default=False, description="Report pytorch profiling stats.")
     batch_size: int = Field(default=30, description="Batch size.")
