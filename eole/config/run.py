@@ -13,6 +13,7 @@ from eole.config.data import (
     DataConfig,
     BaseVocabConfig,
     VocabConfig,
+    CorpusReadingConfig,
     NestedAllTransformsConfig,
 )
 from eole.transforms import get_transforms_cls
@@ -24,11 +25,6 @@ import torch
 
 # Models below somewhat replicate prior opt behavior to facilitate transition
 class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelConfig, TrainingConfig
-    n_sample: int = Field(
-        default=0,
-        description="Number of transformed samples per corpus to use to build the vocabulary. "
-        "Set to -1 to use the full corpora.",
-    )  # not sure how to handle the legacy build_vocab_only flag here (different default value in both cases) # noqa: E501
     verbose: bool = Field(
         default=False,
         description="Print data loading and statistics for all process " "(default only logs the first process shard).",
@@ -99,21 +95,16 @@ TrainConfig.model_rebuild()
 
 
 class PredictConfig(
+    CorpusReadingConfig,
     InferenceConfig,
     LoggingConfig,
     MiscConfig,
 ):
     transforms: List[str] | None = []
     transforms_configs: NestedAllTransformsConfig | None = Field(default_factory=NestedAllTransformsConfig)
-    skip_empty_level: Literal["silent", "warning", "error"] = Field(
-        default="warning",
-        description="Logging level when encountering empty examples during inference. "
-        "(silent: silently ignore/skip empty examples, "
-        "warning: warn when ignoring/skipping empty examples, "
-        "error: raise an error and stop execution when any empty example)",
-    )
-    # patch to make it work
-    share_vocab: bool | None = False
+    # predict does not inherit BaseVocabConfig, but it must know whether the checkpoint
+    # shares src/tgt vocabularies to rebuild them (see `_update_with_model_config`).
+    share_vocab: bool = Field(default=False, description="Share source and target vocabulary.")
     _all_transform: List[str] | None = None  # might be a cleaner way to do this
     src_subword_vocab: str | None = None  # patch for CT2 inference engine (to improve later)
     model: ModelConfig | None = None
@@ -150,6 +141,18 @@ class PredictConfig(
         default="eole",
         description="engine to run inference: eole or ct2",
     )
+
+    @field_validator("share_vocab", mode="before")
+    @classmethod
+    def _null_share_vocab_is_false(cls, value):
+        """Keep accepting the ``share_vocab: null`` that existing config files carry.
+
+        This field used to be declared ``bool | None`` here, so a YAML file written
+        against it can hold an explicit null. Such a value never reached the code as
+        a third state (it was falsy, and a checkpoint config overrides it anyway), so
+        it is read as ``False`` rather than rejected.
+        """
+        return False if value is None else value
 
     @model_validator(mode="after")
     def _validate_predict_config(self):
@@ -284,11 +287,13 @@ class BuildVocabConfig(DataConfig, MiscConfig, BaseVocabConfig):  # , AllTransfo
     )
     learn_subwords_size: int = Field(default=32000, description="Number of subwords operations to learn.")
     vocab_sample_queue_size: int = Field(default=20, description="Size of queues used for dumping samples.")
+    # Building a vocabulary only needs a sample of each corpus, whereas training saves
+    # samples only on demand: hence the different default than DataConfig.n_sample.
     n_sample: int = Field(
         default=5000,
         description="Number of transformed samples per corpus to use to build the vocabulary. "
         "Set to -1 to use the full corpora.",
-    )  # not sure how to handle the legacy build_vocab_only flag here (different default value in both cases) # noqa: E501
+    )
 
     # We might want to validate that we have onmt_tokenize transform if learn_subwords...
     @model_validator(mode="after")

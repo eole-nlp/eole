@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 import torch
 
+from eole.config.cli import read_config_file
 from eole.config.run import PredictConfig
 
 
@@ -40,6 +41,17 @@ def test_predict_config_score_level_defaults_to_segment():
     cfg = PredictConfig(**_base_kwargs())
 
     assert cfg.score_level == "segment"
+
+
+def test_predict_config_accepts_a_null_share_vocab(tmp_path):
+    """Existing config files can hold an explicit null for this option."""
+    config_file = tmp_path / "predict.yaml"
+    body = "\n".join(f"{key}: {value}" for key, value in _base_kwargs().items())
+    config_file.write_text(f"{body}\nshare_vocab:\n")
+
+    cfg = PredictConfig(**read_config_file(str(config_file)))
+
+    assert cfg.share_vocab is False
 
 
 def test_predict_config_accepts_legacy_token_feedback():
