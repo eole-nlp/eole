@@ -166,9 +166,12 @@ Rules worth preserving, because each one has a concrete cost when broken:
 : FastAPI application. `app.py::create_app` builds the app and calls the
   `register_*` functions, one per protocol or workspace page
   (`openai_chat.py`, `anthropic.py`, `responses.py`, `ui*.py`). `model.py` owns
-  model lifecycle and the request queue; `continuous.py` runs the continuous
-  batching loop; `streaming.py`, `lifecycle.py`, `tool_parsing.py`, `utils.py` are
-  the shared helpers.
+  model lifecycle and the request queue, and exposes `require_model()`, the one
+  404 every route raises for an unknown model; `continuous.py` runs the
+  continuous batching loop; `output_parser.py` holds the incremental scanner
+  shared by the chat and Responses streamers (one loop, two policies);
+  `streaming.py`, `lifecycle.py`, `tool_parsing.py`, `utils.py` are the shared
+  helpers.
 
 `eole/bin/`
 : The CLI. Each command family declares its commands in its own manifest,

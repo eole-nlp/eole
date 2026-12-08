@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from PIL import Image, ImageOps
 from pydantic import BaseModel, Field
 
+from eole.server.model import require_model
 from eole.server.streaming import inference_stream
 from eole.server.ui_runtime import event
 from eole.server.ui_ocr_models import DEEPSEEK, ocr_adapter, extract_tables
@@ -91,9 +92,7 @@ def register_ocr(app, server, workspace):
     @app.post("/ui/ocr/page")
     async def recognize(request: OCRPage):
         started = perf_counter()
-        model = server.models.get(request.model)
-        if model is None:
-            raise HTTPException(404, "Unknown model")
+        model = require_model(server, request.model)
         adapter = ocr_adapter(model)
         if adapter is None:
             raise HTTPException(422, "Select a DeepSeek-OCR or HunyuanOCR model for this workflow")

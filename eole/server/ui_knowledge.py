@@ -19,6 +19,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from eole.predict.generator import GeneratorLM
+from eole.server.model import require_model
 from eole.server.ui_documents import extract_document
 from eole.server.ui_runtime import event
 
@@ -470,9 +471,7 @@ def register_knowledge(app, server, workspace):
     @app.post("/ui/knowledge/collections/{collection_id}/ask")
     async def ask(collection_id: str, request: Question, x_eole_knowledge_session: str = Header(default="")):
         await cpu_job(knowledge.list, x_eole_knowledge_session)
-        model = server.models.get(request.model)
-        if model is None:
-            raise HTTPException(404, "Unknown model")
+        model = require_model(server, request.model)
 
         async def events():
             async with workspace.track(request.model, "knowledge") as row:

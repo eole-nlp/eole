@@ -4,7 +4,7 @@ import json
 import uuid
 from typing import Any, List, Union, Optional, Literal
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from eole.utils.logging import logger
@@ -302,14 +302,13 @@ def register_anthropic(app, server):
         Returns an Anthropic-format model descriptor with ``max_input_tokens``
         and ``max_tokens`` derived from the model's inference configuration.
         """
-        from fastapi.responses import JSONResponse as _JSONResponse
 
         if model_id in server.models:
             resolved_id = model_id
         elif server.models:
             resolved_id = next(iter(server.models))
         else:
-            return _JSONResponse(
+            return JSONResponse(
                 status_code=404,
                 content={
                     "type": "error",
@@ -338,14 +337,13 @@ def register_anthropic(app, server):
 
             {"input_tokens": <int>}
         """
-        from fastapi.responses import JSONResponse as _JSONResponse
 
         model_id = request.model
         if model_id not in server.models:
             if server.models:
                 resolved_id = next(iter(server.models))
             else:
-                return _JSONResponse(
+                return JSONResponse(
                     status_code=404,
                     content={
                         "type": "error",
@@ -393,7 +391,6 @@ def register_anthropic(app, server):
         and by parsing tool-call blocks from the model output back into
         structured ``tool_use`` content blocks.
         """
-        from fastapi.responses import JSONResponse as _JSONResponse
 
         try:
             # _log_json_payload("INCOMING REQUEST [anthropic]", request.model_dump())
@@ -409,7 +406,7 @@ def register_anthropic(app, server):
                     # the response (mirrors llama.cpp behaviour).
                     resolved_id = next(iter(server.models))
                 else:
-                    return _JSONResponse(
+                    return JSONResponse(
                         status_code=404,
                         content={
                             "type": "error",
@@ -475,7 +472,7 @@ def register_anthropic(app, server):
             if _max_input_tokens > 0:
                 input_token_count = model_obj.count_tokens(chat_input)
                 if input_token_count > _max_input_tokens:
-                    return _JSONResponse(
+                    return JSONResponse(
                         status_code=400,
                         content={
                             "type": "error",
@@ -657,9 +654,8 @@ def register_anthropic(app, server):
 
         except Exception as e:
             logger.error(f"Error in Anthropic messages endpoint: {e}")
-            from fastapi.responses import JSONResponse as _JSONResponse2
 
-            return _JSONResponse2(
+            return JSONResponse(
                 status_code=500,
                 content={
                     "type": "error",

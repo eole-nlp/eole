@@ -17,7 +17,7 @@ from jinja2.exceptions import TemplateError
 
 from eole.utils.logging import logger
 
-from eole.constants import DefaultTokens
+from eole.server.output_parser import _THINK_CLOSE, _THINK_OPEN, IncrementalScanner
 from eole.server.streaming import inference_stream
 from eole.server.tool_parsing import _coerce_tool_inputs_from_schema, _parse_anthropic_response_content
 
@@ -150,67 +150,17 @@ def responses_tools(request):
     return tools, schemas, custom, choice
 
 
-class OutputParser:
-    """Incremental tag scanner; never leak partial reasoning/tool markup."""
+class OutputParser(IncrementalScanner):
+    """Responses policy: watch every marker, hide reasoning, refuse partial blocks."""
+
+    emit_reasoning = False
+    strict_final = True
 
     def __init__(self):
-        self.pending = ""
-        self.thinking = False
-        self.tool_end = None
-        self.tool = ""
+        super().__init__(parse_tools=True)
 
-    def feed(self, chunk, final=False):
-        self.pending += chunk
-        result = []
-        tags = ("<think>", "</think>", "<tool_call>", "<tool_use", DefaultTokens.SEP)
-        while self.pending:
-            if self.tool_end:
-                end = self.pending.find(self.tool_end)
-                if end < 0:
-                    self.tool += self.pending
-                    self.pending = ""
-                    # Retain a suffix so a closing tag split across chunks is found.
-                    keep = len(self.tool_end) - 1
-                    self.pending, self.tool = self.tool[-keep:], self.tool[:-keep]
-                    break
-                end += len(self.tool_end)
-                # Normalize after assembling the whole block so sentinels
-                # split across chunks are replaced before XML/schema parsing.
-                tool = (self.tool + self.pending[:end]).replace(DefaultTokens.SEP, "\n")
-                result.append(("tool", tool))
-                self.pending, self.tool, self.tool_end = self.pending[end:], "", None
-                continue
-            found = [(self.pending.find(tag), tag) for tag in tags if tag in self.pending]
-            if found:
-                pos, tag = min(found)
-                if pos and not self.thinking:
-                    result.append(("text", self.pending[:pos]))
-                self.pending = self.pending[pos + len(tag) :]
-                if tag == "<think>":
-                    self.thinking = True
-                elif tag == "</think>":
-                    self.thinking = False
-                elif tag in ("<tool_call>", "<tool_use"):
-                    self.tool = tag
-                    self.tool_end = "</tool_call>" if tag == "<tool_call>" else "</tool_use>"
-                elif not self.thinking:
-                    result.append(("text", "\n"))
-                continue
-            keep = 0
-            if not final:
-                for size in range(1, min(len(self.pending), max(map(len, tags))) + 1):
-                    if any(tag.startswith(self.pending[-size:]) for tag in tags):
-                        keep = size
-            text = self.pending[:-keep] if keep else self.pending
-            self.pending = self.pending[-keep:] if keep else ""
-            if text and not self.thinking:
-                result.append(("text", text))
-            break
-        if final and self.thinking:
-            raise ValueError("Model output ended inside a reasoning block")
-        if final and self.tool_end:
-            raise ValueError("Model output ended inside a tool call; refusing to execute incomplete arguments")
-        return result
+    def think_tags(self):
+        return (_THINK_OPEN, _THINK_CLOSE)
 
 
 class ResponseEvents:
