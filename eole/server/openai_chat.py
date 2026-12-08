@@ -351,10 +351,13 @@ def map_openai_to_eole_settings(openai_request: OpenAIChatRequest) -> dict:
     return settings
 
 
-def register_openai_chat(app, server):
-    @app.post("/v1/chat/completions", response_model=OpenAIChatResponse)
-    @app.post("/openai/chat/completions", response_model=OpenAIChatResponse)  # Alternative path
-    async def openai_chat(request: OpenAIChatRequest):
+class OpenAIChatRoutes:
+    """OpenAI-compatible chat completions, one method per endpoint family."""
+
+    def __init__(self, server):
+        self.server = server
+
+    async def openai_chat(self, request: OpenAIChatRequest):
         """
         OpenAI-compatible chat completions endpoint.
         This allows the server to be used as a drop-in replacement
@@ -385,7 +388,7 @@ def register_openai_chat(app, server):
 
             # Ensure model is loaded
             model_id = request.model
-            if model_id not in server.models:
+            if model_id not in self.server.models:
 
                 return JSONResponse(
                     status_code=404,
@@ -398,7 +401,7 @@ def register_openai_chat(app, server):
                     },
                 )
 
-            await server.maybe_load_model(model_id)
+            await self.server.maybe_load_model(model_id)
 
             # Forward tools/tool_choice to the chat template if provided.
             template_tools = request.tools or None
@@ -424,7 +427,7 @@ def register_openai_chat(app, server):
             # Streaming path
             # ----------------------------------------------------------------
             if request.stream:
-                model_obj = server.models[model_id]
+                model_obj = self.server.models[model_id]
                 if not model_obj.loaded:
                     model_obj.load()
 
@@ -540,7 +543,7 @@ def register_openai_chat(app, server):
             # ----------------------------------------------------------------
             # Non-streaming path
             # ----------------------------------------------------------------
-            model_obj = server.models[model_id]
+            model_obj = self.server.models[model_id]
             chat_input = model_obj.apply_chat_template(
                 messages,
                 tools=template_tools,
@@ -611,5 +614,11 @@ def register_openai_chat(app, server):
                 content={"error": {"message": str(e), "type": "internal_error", "code": "internal_error"}},
             )
 
-    # -----------------------------------------------------------------------
-    # Anthropic Messages API endpoints
+
+def register_openai_chat(app, server):
+    """Wire the chat completions routes onto *app*."""
+    routes = OpenAIChatRoutes(server)
+    # Same order as the two stacked decorators this replaces: the alternate
+    # path was registered first, the canonical one last.
+    app.post("/openai/chat/completions", response_model=OpenAIChatResponse)(routes.openai_chat)  # Alternative path
+    app.post("/v1/chat/completions", response_model=OpenAIChatResponse)(routes.openai_chat)
