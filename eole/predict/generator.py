@@ -4,8 +4,8 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 from eole.predict.inference import Inference
 from eole.constants import ModelType
+from eole.predict.decode_strategy import build_decode_strategy
 from eole.predict.greedy_search import GreedySearchLM
-from eole.predict.beam_search import BeamSearchLM
 from eole.utils.misc import tile
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.modules.gdn.gated_delta_net import GatedDeltaNet
@@ -42,59 +42,7 @@ class GeneratorLM(Inference):
         batch_size = batch["srclen"].size(0)
         max_length = 0 if scoring else self.max_length
         with torch.no_grad():
-            if (
-                self.top_k != 0
-                or self.top_p != 0
-                or self.self_speculative_decoding
-                or getattr(self, "presence_penalty", 0.0)
-                or getattr(self, "frequency_penalty", 0.0)
-            ):
-                decode_strategy = GreedySearchLM(
-                    pad=self._tgt_pad_idx,
-                    bos=self._tgt_bos_idx,
-                    eos=self._tgt_eos_idx,
-                    unk=self._tgt_unk_idx,
-                    start=self._tgt_start_with,
-                    n_best=self.n_best,
-                    batch_size=batch_size,
-                    global_scorer=self.global_scorer,
-                    min_length=self.min_length,
-                    max_length=max_length,
-                    block_ngram_repeat=self.block_ngram_repeat,
-                    exclusion_tokens=self._exclusion_idxs,
-                    return_attention=attn_debug or self.replace_unk,
-                    presence_penalty=getattr(self, "presence_penalty", 0.0),
-                    frequency_penalty=getattr(self, "frequency_penalty", 0.0),
-                    temperature=self.temperature,
-                    top_k=self.top_k,
-                    top_p=self.top_p,
-                    beam_size=self.beam_size,
-                    ban_unk_token=self.ban_unk_token,
-                    add_estimator=self.add_estimator,
-                )
-            else:
-                # TODO: support these blacklisted features
-                assert not self.dump_beam
-                decode_strategy = BeamSearchLM(
-                    self.beam_size,
-                    batch_size=batch_size,
-                    pad=self._tgt_pad_idx,
-                    bos=self._tgt_bos_idx,
-                    eos=self._tgt_eos_idx,
-                    unk=self._tgt_unk_idx,
-                    start=self._tgt_start_with,
-                    n_best=self.n_best,
-                    global_scorer=self.global_scorer,
-                    min_length=self.min_length,
-                    max_length=max_length,
-                    return_attention=attn_debug or self.replace_unk,
-                    block_ngram_repeat=self.block_ngram_repeat,
-                    exclusion_tokens=self._exclusion_idxs,
-                    stepwise_penalty=self.stepwise_penalty,
-                    ratio=self.ratio,
-                    ban_unk_token=self.ban_unk_token,
-                    add_estimator=self.add_estimator,
-                )
+            decode_strategy = build_decode_strategy(self, batch_size, max_length, attn_debug, language_model=True)
             return self._predict_batch_with_strategy(batch, decode_strategy, streamer=streamer)
 
     @classmethod
