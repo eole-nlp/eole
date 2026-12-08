@@ -16,7 +16,7 @@ from eole.config.models import (
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
 from eole.config import recursive_model_fields_set
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
 """
@@ -42,7 +42,6 @@ class Tokenizer:
         self.vocab = [self.sp_model.id_to_piece(i) for i in range(self.n_words)]
 
 
-@register_bin(name="T5")
 class T5Converter(BaseBin):
     @classmethod
     def add_args(cls, parser):

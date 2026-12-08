@@ -5,10 +5,9 @@ import sys
 import math
 from eole.constants import DefaultTokens
 
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
-@register_bin(name="spm_to_vocab")
 class SpmtoVocab(BaseBin):
     OMIT = (DefaultTokens.UNK, DefaultTokens.BOS, DefaultTokens.EOS)
 

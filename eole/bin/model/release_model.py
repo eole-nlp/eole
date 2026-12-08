@@ -1,9 +1,8 @@
 #!/usr/bin/env python
 import torch
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
-@register_bin(name="release")
 class ReleaseModel(BaseBin):
     @classmethod
     def add_args(cls, parser):

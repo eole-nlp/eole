@@ -12,7 +12,7 @@ import random
 import statistics
 from typing import TYPE_CHECKING, List
 from dataclasses import dataclass
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 if TYPE_CHECKING:
     import aiohttp
@@ -305,7 +305,6 @@ class LoadTester:
         print("=" * 60 + "\n")
 
 
-@register_bin(name="load_test")
 class LoadTest(BaseBin):
     """Load testing tool for Eole inference server."""
 

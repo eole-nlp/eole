@@ -7,7 +7,7 @@ import json
 import torch
 from eole.utils.logging import logger
 from eole.inputters.inputter import dict_to_vocabs
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
 def get_vocabs(model_path):
@@ -65,7 +65,6 @@ def calc_vocab_load_stats(vocab, loaded_embed_dict):
     return matching_count, missing_count, percent_matching
 
 
-@register_bin(name="embeddings_to_torch")
 class EmbeddingsToTorch(BaseBin):
     @classmethod
     def add_args(cls, parser):

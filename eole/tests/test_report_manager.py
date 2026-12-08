@@ -13,7 +13,7 @@ from pydantic import PrivateAttr
 
 import eole
 
-from eole.bin.run import RunBin
+from eole.bin.run.base import RunBin
 from eole.config.config import Config
 from eole.config.run import TrainConfig
 from eole.utils.report_manager import (

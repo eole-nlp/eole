@@ -1,37 +1,79 @@
-# Main Entrypoint
+"""Command line entry point for ``eole``."""
 
+import sys
 from argparse import ArgumentParser
-from eole.bin import AVAILABLE_BINS
+
+from eole.bin import GROUP_HELP, GROUPS, get_command, iter_commands
+
+
+def _selected(argv):
+    """Return the ``(group, name)`` of the command named in ``argv``.
+
+    The command token is located before parsing, so that only the selected
+    command module is imported when flags are registered. ``eole --help`` and
+    ``eole convert --help`` therefore print the command list without importing
+    the commands themselves.
+
+    Args:
+        argv (list): command line arguments, without the program name.
+
+    Returns:
+        (str, str): the group and command names, both ``None`` when ``argv``
+        does not name a command.
+    """
+    tokens = [token for token in argv if not token.startswith("-")]
+    if not tokens:
+        return None, None
+    head, remaining = tokens[0], tokens[1:]
+    if get_command(None, head) is not None:
+        return None, head
+    if head in GROUP_HELP:
+        for token in remaining:
+            if get_command(head, token) is not None:
+                return head, token
+    return None, None
+
+
+def _add_command(container, command, selected):
+    """Declare ``command`` under ``container``, with its flags if it is selected."""
+    subparser = container.add_parser(command.name, help=command.help, description=command.help)
+    if command is selected:
+        command.load().add_args(subparser)
+
+
+def build_parser(selected=None):
+    """Build the command tree.
+
+    Args:
+        selected (Command, optional): the command chosen on this invocation. It is
+        the only one whose module is imported and whose flags are registered.
+    """
+    parser = ArgumentParser(prog="eole", description="Open language modeling toolkit")
+    subparsers = parser.add_subparsers(dest="bin", metavar="command")
+
+    for command in iter_commands(None):
+        _add_command(subparsers, command, selected)
+
+    for group in GROUPS:
+        group_parser = subparsers.add_parser(group, help=GROUP_HELP[group], description=GROUP_HELP[group])
+        group_subparsers = group_parser.add_subparsers(dest="sub_bin", metavar="command")
+        for command in iter_commands(group):
+            _add_command(group_subparsers, command, selected)
+
+    return parser
 
 
 def main():
-    parser = ArgumentParser()
-    subparsers = parser.add_subparsers(help="Executable to run.", dest="bin")
-    for bin_type, bins in AVAILABLE_BINS.items():
-        # specific case for "run" which should be done at root level
-        if bin_type == "run":
-            for bin_name, bin_cls in bins.items():
-                subparser = subparsers.add_parser(bin_name)
-                bin_cls.add_args(subparser)
-
-        else:
-            subparser = subparsers.add_parser(bin_type)
-            sub_subparsers = subparser.add_subparsers(dest="sub_bin")
-            for bin_name, bin_cls in bins.items():
-                sub_subparser = sub_subparsers.add_parser(bin_name)  # define some helpstring in the tool class
-                bin_cls.add_args(sub_subparser)
-
+    group, name = _selected(sys.argv[1:])
+    selected = get_command(group, name)
+    parser = build_parser(selected)
     args = parser.parse_args()
 
-    if args.bin in AVAILABLE_BINS.keys() and args.sub_bin in AVAILABLE_BINS[args.bin].keys():
-        bin_cls = AVAILABLE_BINS[args.bin][args.sub_bin]
-    elif args.bin in AVAILABLE_BINS["run"].keys():
-        bin_cls = AVAILABLE_BINS["run"][args.bin]
-    else:
-        print(parser.format_help())
-        exit(1)
+    if selected is None:
+        parser.print_help()
+        sys.exit(1)
 
-    bin_cls.run(args)
+    selected.load().run(args)
 
 
 if __name__ == "__main__":

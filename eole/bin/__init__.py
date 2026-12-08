@@ -1,57 +1,82 @@
+"""Registry of the ``eole`` command line.
+
+Each command family declares its commands in its own package manifest, next to
+the modules they describe::
+
+    # eole/bin/convert/__init__.py
+    from eole.bin.base import build_commands
+
+    COMMANDS = build_commands(
+        __name__,
+        ("HF", "convert_HF", "LlamaHFConverter", "Convert a Hugging Face checkpoint to the Eole format"),
+    )
+
+Adding a command is therefore a new module plus one line in the manifest of its
+family. This module only concatenates the manifests into ``COMMANDS``.
+
+Names and help text are declared here rather than read from the command classes
+because importing a command module costs seconds (torch, huggingface_hub, ...):
+the manifests are what let ``eole --help`` describe every command without
+importing any. Group packages must import their command modules lazily for the
+same reason; ``eole/tests/test_bin_registry.py`` enforces both properties.
+"""
+
 import os
-import importlib
-import inspect
+from dataclasses import replace
 
+from eole.bin.base import BaseBin, Command
+from eole.bin.convert import COMMANDS as _CONVERT
+from eole.bin.model import COMMANDS as _MODEL
+from eole.bin.run import COMMANDS as _RUN
+from eole.bin.tools import COMMANDS as _TOOLS
 
-class BaseBin(object):
-    """
-    Abstract base class for tools.
-    """
-
-    @classmethod
-    def add_args(cls, parser):
-        raise NotImplementedError
-
-    @classmethod
-    def run(cls, parser):
-        raise NotImplementedError
-
+__all__ = [
+    "BaseBin",
+    "Command",
+    "COMMANDS",
+    "COMMAND_INDEX",
+    "GROUPS",
+    "GROUP_HELP",
+    "get_command",
+    "iter_commands",
+]
 
 os.environ["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
-AVAILABLE_BINS = {}
+
+# (group name, description, manifest); group None is listed at the top level.
+_MANIFESTS = (
+    (None, None, _RUN),
+    ("convert", "Convert checkpoints from other formats to the Eole format", _CONVERT),
+    ("model", "Checkpoint utilities: average, LoRA, embeddings, release", _MODEL),
+    ("tools", "Standalone evaluation, scoring and reranking scripts", _TOOLS),
+)
+
+GROUP_HELP = {group: description for group, description, _ in _MANIFESTS if group}
+
+GROUPS = tuple(GROUP_HELP)
+
+COMMANDS = tuple(replace(command, group=group) for group, _, manifest in _MANIFESTS for command in manifest)
 
 
-def register_bin(name):
-    """Wrapper to automatically register available tools."""
-
-    def register_bin_cls(cls):
-        # patch to ignore standalone imports to prevent conflicts (e.g. in build docs)
-        if not (cls.__module__.startswith("eole")):
-            return cls
-        # bin_type is retrieved from bin parent dirname
-        bin_type = os.path.basename(os.path.dirname(inspect.stack()[1].filename))
-        if bin_type in AVAILABLE_BINS:
-            if name in AVAILABLE_BINS[bin_type] and cls != AVAILABLE_BINS[bin_type][name]:
-                raise ValueError(
-                    f'Name "{name}" registered twice for different classes: \n'
-                    f"{AVAILABLE_BINS[bin_type][name]} != {cls}"
-                )
-            else:
-                AVAILABLE_BINS[bin_type][name] = cls
-        else:
-            AVAILABLE_BINS[bin_type] = {name: cls}
-        return cls
-
-    return register_bin_cls
+def _index(commands):
+    """Index commands by ``(group, name)``, rejecting duplicate names."""
+    index = {}
+    for command in commands:
+        key = (command.group, command.name)
+        if key in index:
+            raise ValueError(f"Duplicate command {command.name!r} in group {command.group!r}")
+        index[key] = command
+    return index
 
 
-# Auto import python files in all subdirectories
-bin_dir = os.path.dirname(__file__)
-for dir in os.listdir(bin_dir):
-    abs_dir = os.path.join(os.path.dirname(__file__), dir)
-    if os.path.isdir(abs_dir):
-        for file in os.listdir(abs_dir):
-            _path = os.path.join(abs_dir, file)
-            if not file.startswith("_") and not file.startswith(".") and (file.endswith(".py") or os.path.isdir(_path)):
-                file_name = file[: file.find(".py")] if file.endswith(".py") else file
-                module = importlib.import_module(f"eole.bin.{dir}." + file_name)
+COMMAND_INDEX = _index(COMMANDS)
+
+
+def get_command(group, name):
+    """Return the command registered as ``group name``, or ``None``."""
+    return COMMAND_INDEX.get((group, name))
+
+
+def iter_commands(group):
+    """Yield the commands of ``group`` in declaration order."""
+    return tuple(command for command in COMMANDS if command.group == group)

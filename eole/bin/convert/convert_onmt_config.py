@@ -1,5 +1,5 @@
 import ast
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 import yaml
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
@@ -57,7 +57,6 @@ def _to_dict(d):
     return d
 
 
-@register_bin(name="onmt_config")
 class OnmtConfigConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):

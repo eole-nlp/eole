@@ -6,8 +6,7 @@ from argparse import ArgumentParser
 from eole.utils.misc import use_gpu, set_random_seed
 from torch.profiler import profile, record_function, ProfilerActivity
 from eole.config.run import PredictConfig
-from eole.bin import register_bin
-from eole.bin.run import RunBin
+from eole.bin.run.base import RunBin
 
 
 def model_type(config) -> ModelType:
@@ -31,7 +30,6 @@ def predict(config):
     engine.terminate()
 
 
-@register_bin(name="predict")
 class Predict(RunBin):
     config_class = PredictConfig
     require_config = False

@@ -4,7 +4,7 @@ from eole.models.model_saver import get_metadata
 from eole.inputters.inputter import dict_to_vocabs
 
 from eole.utils.logging import logger
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
 def write_embeddings(filename, vocab, embeddings):
@@ -16,7 +16,6 @@ def write_embeddings(filename, vocab, embeddings):
             file.write(str + b"\n")
 
 
-@register_bin(name="extract_embeddings")
 class ExtractEmbeddings(BaseBin):
     @classmethod
     def add_args(cls, parser):

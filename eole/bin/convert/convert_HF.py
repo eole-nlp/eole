@@ -35,7 +35,7 @@ from eole.bin.convert.compressed_tensors import (
     validate_config,
     validate_float_config,
 )
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 from eole.config import recursive_model_fields_set, recursive_update_dict
 from eole.constants import DefaultTokens, TORCH_DTYPES, PositionEncodingType
 from eole.inputters.inputter import vocabs_to_dict
@@ -1609,7 +1609,6 @@ def save_vocab(vocabs, src_vocab, directory_path):
             vocabfile.write(tok.replace("\n", DefaultTokens.SEP) + "\n")
 
 
-@register_bin(name="HF")
 class LlamaHFConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):
