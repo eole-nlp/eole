@@ -354,11 +354,15 @@ async def unlocked():
     yield
 
 
-def register_responses(app, server):
-    locks = {}
+class ResponsesRoutes:
+    """OpenAI Responses API endpoint, addressable by name."""
 
-    @app.post("/v1/responses")
-    async def responses(request: ResponsesRequest):
+    def __init__(self, server):
+        self.server = server
+        # One lock per model: this endpoint serializes its own requests.
+        self.locks = {}
+
+    async def responses(self, request: ResponsesRequest):
         try:
             messages = responses_messages(request)
             tools, schemas, custom, choice = responses_tools(request)
@@ -367,10 +371,10 @@ def register_responses(app, server):
             return JSONResponse(
                 status_code=400, content={"error": {"type": "invalid_request_error", "message": str(exc)}}
             )
-        if request.model not in server.models:
+        if request.model not in self.server.models:
             raise HTTPException(status_code=404, detail=f"Model '{request.model}' not found")
-        await server.maybe_load_model(request.model)
-        model = server.models[request.model]
+        await self.server.maybe_load_model(request.model)
+        model = self.server.models[request.model]
         try:
             prompt = model.apply_chat_template(messages, tools=tools or None, tool_choice=choice)
         except TemplateError as exc:
@@ -426,7 +430,7 @@ def register_responses(app, server):
                 return JSONResponse(
                     status_code=400, content={"error": {"type": "invalid_request_error", "message": str(exc)}}
                 )
-        lock = locks.setdefault(request.model, asyncio.Lock()) if continuous is None else unlocked()
+        lock = self.locks.setdefault(request.model, asyncio.Lock()) if continuous is None else unlocked()
 
         async def events():
             state, parser = ResponseEvents(request, schemas, custom), OutputParser()
@@ -472,3 +476,9 @@ def register_responses(app, server):
             if event["type"] in ("response.completed", "response.incomplete", "response.failed"):
                 final = event["response"]
         return JSONResponse(content=final, status_code=500 if final["status"] == "failed" else 200)
+
+
+def register_responses(app, server):
+    """Wire the Responses API route onto *app*."""
+    routes = ResponsesRoutes(server)
+    app.post("/v1/responses")(routes.responses)
