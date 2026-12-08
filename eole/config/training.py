@@ -351,28 +351,26 @@ class TrainingConfig(
         self.check_self_attn_backend()
         # self._validate_language_model_compatibilities_opts()
         if self.world_size < len(self.gpu_ranks):
-            raise AssertionError("parameter counts of -gpu_ranks must be less or equal " "than -world_size.")
+            raise ValueError("parameter counts of -gpu_ranks must be less or equal than -world_size.")
         if self.world_size == len(self.gpu_ranks) and self.world_size > 0 and min(self.gpu_ranks) > 0:
-            raise AssertionError(
-                "-gpu_ranks should have master(=0) rank " "unless -world_size is greater than len(gpu_ranks)."
+            raise ValueError(
+                "-gpu_ranks should have master(=0) rank unless -world_size is greater than len(gpu_ranks)."
             )
 
-        assert len(self.dropout) == len(self.dropout_steps), "Number of dropout values must match accum_steps values"
+        if len(self.dropout) != len(self.dropout_steps):
+            raise ValueError("Number of dropout values must match dropout_steps values")
 
-        assert len(self.attention_dropout) == len(
-            self.dropout_steps
-        ), "Number of attention_dropout values must match accum_steps values"
+        if len(self.attention_dropout) != len(self.dropout_steps):
+            raise ValueError("Number of attention_dropout values must match dropout_steps values")
 
-        assert len(self.accum_count) == len(
-            self.accum_steps
-        ), "Number of accum_count values must match number of accum_steps"
+        if len(self.accum_count) != len(self.accum_steps):
+            raise ValueError("Number of accum_count values must match number of accum_steps")
 
         if self.update_vocab:
-            assert self.train_from, "-update_vocab needs -train_from option"
-            assert self.reset_optim in [
-                "states",
-                "all",
-            ], '-update_vocab needs -reset_optim "states" or "all"'
+            if not self.train_from:
+                raise ValueError("-update_vocab needs -train_from option")
+            if self.reset_optim not in ["states", "all"]:
+                raise ValueError('-update_vocab needs -reset_optim "states" or "all"')
 
         if (
             "param_init" in self.model_fields_set
@@ -381,9 +379,8 @@ class TrainingConfig(
         ):
             logger.warn(f"xavier_uniform initialization does not require param_init ({self.param_init})")
 
-        assert (
-            self.compute_dtype != torch.int8
-        ), "int8 compute_dtype is currently only used for inference dynamic quantization"
+        if self.compute_dtype == torch.int8:
+            raise ValueError("int8 compute_dtype is currently only used for inference dynamic quantization")
 
         if self.lora_embedding and (self.freeze_encoder or self.freeze_decoder):
             raise ValueError("Cannot use LoRa embedding with Enc/Dec-oder freezing")

@@ -81,11 +81,8 @@ class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelC
                 "You should either finetune from an existing model, "
                 "or specify a model configuration."
             )
-        if self.n_sample != 0:
-            assert (
-                self.save_data
-            ), "-save_data should be set if \
-                want save samples."
+        if self.n_sample != 0 and not self.save_data:
+            raise ValueError("-save_data should be set if you want to save samples.")
         # if torch.cuda.is_available() and len(self.training.gpu_ranks) == 0:
         #     logger.warn("You have a CUDA device, should run with -gpu_ranks")
         return self
@@ -299,6 +296,5 @@ class BuildVocabConfig(DataConfig, MiscConfig, BaseVocabConfig):  # , AllTransfo
     @model_validator(mode="after")
     def _validate_build_vocab_config(self):
         if self.learn_subwords:
-            assert "onmt_tokenize" in self.transforms, (
-                "The onmt_tokenizer transform should be set " "and configured to enable learn_subwords."
-            )
+            if "onmt_tokenize" not in self.transforms:
+                raise ValueError("The onmt_tokenizer transform should be set and configured to enable learn_subwords.")

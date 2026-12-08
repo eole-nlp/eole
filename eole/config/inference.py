@@ -353,13 +353,16 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
     def _validate_running_config(self):
         # super()._validate_running_config()
         if self.gold_align:
-            assert self.report_align, "-report_align should be enabled with -gold_align"
-            assert not self.replace_unk, "-replace_unk option can not be used with -gold_align enabled"
-            assert self.tgt, "-tgt should be specified with -gold_align"
+            if not self.report_align:
+                raise ValueError("-report_align should be enabled with -gold_align")
+            if self.replace_unk:
+                raise ValueError("-replace_unk option can not be used with -gold_align enabled")
+            if not self.tgt:
+                raise ValueError("-tgt should be specified with -gold_align")
         # originally in validate_translate_opts_dynamic, not sure why
         # self.__dict__["share_vocab"] = False
-        if self.compute_dtype == torch.int8:
-            assert self.gpu < 0, "Dynamic 8-bit quantization is not supported on GPU"
+        if self.compute_dtype == torch.int8 and self.gpu >= 0:
+            raise ValueError("Dynamic 8-bit quantization is not supported on GPU")
         return self
 
     @computed_field
