@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from eole.server.responses import (
     OutputParser,
     ResponsesRequest,
+    ResponsesRoutes,
     register_responses,
     responses_messages,
 )
@@ -469,6 +470,24 @@ class TestResponsesAPI(unittest.TestCase):
                 expected = actual
             self.assertEqual(actual, expected)
         self.assertEqual(expected[0], "a < b\nokafter")
+
+
+class ResponsesRouteTests(unittest.TestCase):
+    def test_the_route_points_at_an_importable_method(self):
+        """Not a closure inside register_responses()."""
+
+        app = FastAPI()
+        register_responses(app, SimpleNamespace(models={}))
+        endpoints = {route.path: route.endpoint for route in app.routes if route.path == "/v1/responses"}
+        self.assertEqual(set(endpoints), {"/v1/responses"})
+        endpoint = endpoints["/v1/responses"]
+        self.assertNotIn("<locals>", endpoint.__qualname__)
+        self.assertIsInstance(endpoint.__self__, ResponsesRoutes)
+
+    def test_each_registration_gets_its_own_lock_table(self):
+        first, second = ResponsesRoutes(object()), ResponsesRoutes(object())
+
+        self.assertIsNot(first.locks, second.locks)
 
 
 if __name__ == "__main__":
