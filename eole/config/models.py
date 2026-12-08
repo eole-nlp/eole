@@ -1095,10 +1095,6 @@ class TransformerEncoderScorerModelConfig(BaseModelConfig):
         description="Transformer encoder settings for encoder scorer models.",
     )
     decoder: None = Field(default=None, description="Encoder scorer models do not use a decoder.")
-    embeddings: EmbeddingsConfig = Field(
-        default_factory=EmbeddingsConfig,
-        description="Embedding settings for encoder scorer models.",
-    )
 
     scoring_type: Literal["comet", "pooled_regression"] = Field(default="comet")
     pretrained_model: str = Field(default="xlm-roberta-large")

@@ -119,7 +119,23 @@ NestedAllTransformsConfig = create_model(
 )
 
 
-class DataConfig(VocabConfig):  # , AllTransformsConfig):
+class CorpusReadingConfig(Config):
+    """Options that control how corpora are read.
+
+    Shared by every config that iterates over data (training, vocabulary building and
+    inference) so that their behaviour cannot drift apart.
+    """
+
+    skip_empty_level: Literal["silent", "warning", "error"] = Field(
+        default="warning",
+        description="Logging level when encountering empty examples. "
+        "(silent: silently ignore/skip empty examples, "
+        "warning: warn when ignoring/skipping empty examples, "
+        "error: raise an error and stop execution when any empty example)",
+    )
+
+
+class DataConfig(CorpusReadingConfig, VocabConfig):  # , AllTransformsConfig):
     data: Dict[str, Dataset] | None = Field(
         description="All datasets and their specifications. See ``examples/*.yaml`` for further details."
     )
@@ -136,15 +152,11 @@ class DataConfig(VocabConfig):  # , AllTransformsConfig):
     #     description="Dummy field, programmatically deduced from "
     #                 "general and corpus-specific transforms."
     # )  # might be a cleaner way to do this
-    skip_empty_level: Literal["silent", "warning", "error"] = Field(
-        default="warning",
-        description="Logging level when encoutering empty examples. "
-        "(silent: silently ignore/skip empty examples, "
-        "warning: warn when ignoring/skipping empty examples, "
-        "error: raise an error and stop execution when any empty example)",
+    n_sample: int = Field(
+        default=0,
+        description="Stop after saving this many transformed samples per corpus (0: do not sample). "
+        "Set to -1 to use the full corpora.",
     )
-    # patch to allow test_data_prepare to pass for now
-    n_sample: int | None = 0  # mostly overridden in Vocab/Train configs
     save_data: str | None = Field(
         default=None,
         description="Output base path for objects that will be saved " "(vocab, transforms, embeddings, ...)",
@@ -180,8 +192,6 @@ class DataConfig(VocabConfig):  # , AllTransformsConfig):
         self._all_transform = all_transforms
 
     def _validate_vocab_config(self, build_vocab_only=False):
-        # patch for n_sample default value around here?
-
         if build_vocab_only:
             if not self.share_vocab:
                 assert self.tgt_vocab, "-tgt_vocab is required if not -share_vocab."
