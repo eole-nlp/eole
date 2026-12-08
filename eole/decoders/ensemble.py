@@ -10,7 +10,8 @@ import torch.nn as nn
 import copy
 from eole.encoders.encoder import EncoderBase
 from eole.decoders.decoder import DecoderBase
-from eole.models.model import EncoderDecoderModel, get_model_class, get_metadata
+from eole.models.model import EncoderDecoderModel, get_metadata
+from eole.models.registry import get_model_class
 
 
 class EnsembleDecoderOutput(object):

@@ -27,19 +27,21 @@ class TestQuantizationSelection(unittest.TestCase):
         self.assertFalse(is_selected("decoder.down_proj", []))
 
     def test_packed_checkpoint_selection_mismatch(self):
+        import torch
         import torch.nn as nn
-        from eole.models.model import BaseModel
+        from eole.models.checkpoint_io import CheckpointLoader
 
         class Model(nn.Module):
             _checkpoint_key_for_param = staticmethod(lambda key: key)
 
         model = Model()
         model.down_proj = nn.Linear(8, 8)
+        loader = CheckpointLoader(model)
         with self.assertRaisesRegex(ValueError, "quant_layers"):
-            BaseModel._validate_packed_quantization_selection(model, {"down_proj.qweight": 0})
-        BaseModel._validate_packed_quantization_selection(model, {"down_proj.weight": 0})
+            loader.validate_packed_quantization_selection({"down_proj.qweight": 0})
+        loader.validate_packed_quantization_selection({"down_proj.weight": 0})
         model.down_proj = nn.Module()
-        model.down_proj.register_buffer("qweight", __import__("torch").zeros(1))
+        model.down_proj.register_buffer("qweight", torch.zeros(1))
         with self.assertRaisesRegex(ValueError, "floating-point"):
-            BaseModel._validate_packed_quantization_selection(model, {"down_proj.weight": 0})
-        BaseModel._validate_packed_quantization_selection(model, {"down_proj.qweight": 0})
+            loader.validate_packed_quantization_selection({"down_proj.weight": 0})
+        loader.validate_packed_quantization_selection({"down_proj.qweight": 0})

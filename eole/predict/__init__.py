@@ -8,7 +8,7 @@ from eole.predict.streamer import GenerationStreamer  # noqa: F401
 
 from eole.predict.beam_search import GNMTGlobalScorer
 from eole.decoders.ensemble import EnsembleModel
-from eole.models.model import get_model_class
+from eole.models.registry import get_model_class
 from eole.models.hf_resolver import is_hf_model_directory, is_hf_model_id, resolve_preconverted_eole_hf_repo
 from eole import EOLE_TORCH_COMPILE
 

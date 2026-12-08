@@ -1,0 +1,46 @@
+"""Model architectures, checkpoint loading, and the config to class registry.
+
+The public surface is deliberate: import from here rather than reaching into the
+modules, so a rename inside :mod:`eole.models.model` stays local. Submodules that
+pull heavy or deferred dependencies (``hf_loader``, which imports the conversion
+tooling) are not re-exported here on purpose.
+"""
+
+from eole.models.checkpoint_io import CheckpointLoader, load_safetensors_shards
+from eole.models.model import (
+    AudioEncoderDecoderModel,
+    BaseModel,
+    DecoderModel,
+    EncoderDecoderModel,
+    EncoderDecoderScoringModel,
+    EncoderModel,
+    EncoderScoringModel,
+    ModelOutput,
+    VisionEncoderDecoderModel,
+    build_adapter,
+    build_decoder,
+    build_encoder,
+    build_src_emb,
+    build_tgt_emb,
+)
+from eole.models.registry import get_model_class
+
+__all__ = [
+    "AudioEncoderDecoderModel",
+    "BaseModel",
+    "CheckpointLoader",
+    "DecoderModel",
+    "EncoderDecoderModel",
+    "EncoderDecoderScoringModel",
+    "EncoderModel",
+    "EncoderScoringModel",
+    "ModelOutput",
+    "VisionEncoderDecoderModel",
+    "build_adapter",
+    "build_decoder",
+    "build_encoder",
+    "build_src_emb",
+    "build_tgt_emb",
+    "get_model_class",
+    "load_safetensors_shards",
+]

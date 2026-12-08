@@ -8,7 +8,7 @@ dequantizes them on-the-fly during the forward pass via the vLLM fused op.
 The quantization type is persisted as a model buffer (``gguf_qtype``, int32)
 and stored alongside the quantized weight buffer (``weight``, uint8) in the
 safetensors shard.  Both buffers are loaded automatically by
-:meth:`~eole.models.model.BaseModel.load_safe_state_dict`.
+:meth:`~eole.models.checkpoint_io.CheckpointLoader.load`.
 
 vLLM fused op
 -------------
@@ -103,7 +103,7 @@ class GGUFLinear(nn.Module):
         self.in_features = in_features
         self.out_features = out_features
 
-        # Quantized weight data – filled by load_safe_state_dict.
+        # Quantized weight data – filled by CheckpointLoader.load.
         # Initialised to a 1-byte placeholder; the actual size depends on the
         # quantisation type and will be set when the shard is loaded.
         self.register_buffer("weight", torch.zeros(1, dtype=torch.uint8))
@@ -196,7 +196,7 @@ def replace_gguf_linear(
     Walks the model recursively and replaces any ``nn.Linear`` module whose
     name appears in *module_to_convert* with a ``GGUFLinear`` placeholder.
     The quantized weight data and ``gguf_qtype`` are populated later by
-    :meth:`~eole.models.model.BaseModel.load_safe_state_dict`.
+    :meth:`~eole.models.checkpoint_io.CheckpointLoader.load`.
 
     Parameters
     ----------
