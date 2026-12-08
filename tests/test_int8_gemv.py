@@ -160,9 +160,11 @@ class TestW8A8CUDA(unittest.TestCase):
                     "src": torch.tensor([[4, 5, 6, 7]], device="cuda"),
                     "left_pad": True,
                 }
+                # EOLE_TORCH_COMPILE is bound per module: patch each module that
+                # decodes here, or the layer keeps compiling while the decoder is eager.
                 with torch.inference_mode(), patch("eole.decoders.transformer.EOLE_TORCH_COMPILE", False), patch(
-                    "eole.predict.generator.EOLE_TORCH_COMPILE", False
-                ):
+                    "eole.decoders.transformer_layer.EOLE_TORCH_COMPILE", False
+                ), patch("eole.predict.generator.EOLE_TORCH_COMPILE", False):
                     expected = _generator(plain, vocab, False).predict_batch(batch, False)
                     gen = _generator(target, vocab, True)
                     actual = gen.predict_batch(batch, False)
