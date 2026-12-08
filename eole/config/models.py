@@ -65,15 +65,17 @@ class EmbeddingsConfig(Config):
             PositionEncodingType.Learned,
             PositionEncodingType.Relative,
         ]:
-            assert self.n_positions is not None, (
-                "n_positions must be set if position_encoding_type "
-                f"is {PositionEncodingType.Learned} or {PositionEncodingType.Relative}"
-            )
+            if self.n_positions is None:
+                raise ValueError(
+                    "n_positions must be set if position_encoding_type "
+                    f"is {PositionEncodingType.Learned} or {PositionEncodingType.Relative}"
+                )
         elif self.position_encoding_type in [
             PositionEncodingType.SinusoidalInterleaved,
             PositionEncodingType.SinusoidalConcat,
         ]:
-            assert not (self.normalize), "embeddings normalization is already handled in PositionalEncoding"
+            if self.normalize:
+                raise ValueError("embeddings normalization is already handled in PositionalEncoding")
         return self
 
 
@@ -565,11 +567,11 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
         # When head_dim is explicitly set (e.g. Qwen3.5 MoE: head_dim=256,
         # heads=24, hidden_size=5120), the projection size is heads*head_dim
         # which may differ from hidden_size, so skip the divisibility check.
-        if self.head_dim is None:
-            assert (
-                self.hidden_size % self.heads == 0
-            ), "Transformer Model dimension {} must be divisible by the number of heads {}".format(
-                self.hidden_size, self.heads
+        if self.head_dim is None and self.hidden_size % self.heads != 0:
+            raise ValueError(
+                "Transformer Model dimension {} must be divisible by the number of heads {}".format(
+                    self.hidden_size, self.heads
+                )
             )
         if self.ngram_embedding is not None:
             layers = self.ngram_embedding.layers
@@ -943,12 +945,12 @@ class BaseModelConfig(Config):
             if isinstance(self.encoder, (VisionEncoderConfig, AudioEncoderConfig)):
                 pass
             else:
-                same_size = self.encoder.hidden_size == self.decoder.hidden_size
-                assert same_size, "The encoder and decoder must have the same hidden size for seq2seq models."
+                if self.encoder.hidden_size != self.decoder.hidden_size:
+                    raise ValueError("The encoder and decoder must have the same hidden size for seq2seq models.")
 
         if self.share_embeddings:
             if self.encoder is None or self.decoder is None:
-                raise AssertionError("--share_embeddings is for EncoderDecoder models only.")
+                raise ValueError("--share_embeddings is for EncoderDecoder models only.")
 
         return self
 

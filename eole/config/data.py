@@ -193,8 +193,8 @@ class DataConfig(CorpusReadingConfig, VocabConfig):  # , AllTransformsConfig):
 
     def _validate_vocab_config(self, build_vocab_only=False):
         if build_vocab_only:
-            if not self.share_vocab:
-                assert self.tgt_vocab, "-tgt_vocab is required if not -share_vocab."
+            if not self.share_vocab and not self.tgt_vocab:
+                raise ValueError("-tgt_vocab is required if not -share_vocab.")
             return
         # validation when train:
         self.__class__._validate_file(self.src_vocab, info="src vocab")
@@ -202,11 +202,8 @@ class DataConfig(CorpusReadingConfig, VocabConfig):  # , AllTransformsConfig):
             self.__class__._validate_file(self.tgt_vocab, info="tgt vocab")
 
         # Check embeddings stuff
-        if self.both_embeddings is not None:
-            assert (
-                self.src_embeddings is None and self.tgt_embeddings is None
-            ), "You don't need -src_embeddings or -tgt_embeddings \
-                if -both_embeddings is set."
+        if self.both_embeddings is not None and (self.src_embeddings is not None or self.tgt_embeddings is not None):
+            raise ValueError("You don't need -src_embeddings or -tgt_embeddings if -both_embeddings is set.")
 
         if any(
             [
@@ -215,11 +212,10 @@ class DataConfig(CorpusReadingConfig, VocabConfig):  # , AllTransformsConfig):
                 self.tgt_embeddings is not None,
             ]
         ):
-            assert self.embeddings_type is not None, "You need to specify an -embeddings_type!"
-            assert (
-                self.save_data
-            ), "-save_data should be set if use \
-                pretrained embeddings."
+            if self.embeddings_type is None:
+                raise ValueError("You need to specify an -embeddings_type!")
+            if not self.save_data:
+                raise ValueError("-save_data should be set if use pretrained embeddings.")
 
     @staticmethod
     def _validate_file(file_path, info):
