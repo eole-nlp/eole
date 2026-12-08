@@ -322,6 +322,23 @@ class TrainingConfig(
             raise ValueError(f"use_ckpting only supports these layers: {_layers}")
         return field
 
+    # The trainer reads every schedule with ``values[0]``, so an empty list is not a
+    # schedule: it means "leave this one alone", which is what an unset option does.
+    # Keep reading it that way, from the default declared next to the field.
+    @field_validator(
+        "accum_count",
+        "accum_steps",
+        "dropout",
+        "attention_dropout",
+        "dropout_steps",
+        "estim_loss_lambda",
+        "estim_loss_lambda_steps",
+        mode="before",
+    )
+    @classmethod
+    def empty_schedule_keeps_the_default(cls, value, info):
+        return value or cls.model_fields[info.field_name].default
+
     def get_model_path(self):
         # TODO: clarify this
         if self.train_from is not None:
