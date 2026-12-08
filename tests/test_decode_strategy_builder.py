@@ -51,9 +51,7 @@ def predictor(**overrides):
 
 
 def build(**overrides):
-    return build_decode_strategy(
-        predictor(**overrides), batch_size=2, max_length=12, attn_debug=False
-    )
+    return build_decode_strategy(predictor(**overrides), batch_size=2, max_length=12, attn_debug=False)
 
 
 def test_no_sampling_option_selects_beam_search():
@@ -85,8 +83,14 @@ def test_a_presence_penalty_selects_the_sampling_strategy():
     assert isinstance(build(frequency_penalty=0.5), GreedySearch)
 
 
-def test_speculative_decoding_selects_the_sampling_strategy():
-    assert isinstance(build(self_speculative_decoding=True), GreedySearch)
+def test_speculative_decoding_selects_sampling_for_a_language_model_only():
+    """A translator has no speculative path: the flag must leave it in beam search."""
+
+    assert isinstance(build(self_speculative_decoding=True), BeamSearch)
+    assert isinstance(
+        build_decode_strategy(predictor(self_speculative_decoding=True), 2, 12, False, language_model=True),
+        GreedySearchLM,
+    )
 
 
 def test_language_model_variants_are_built_on_request():
@@ -137,17 +141,19 @@ def test_beam_search_refuses_to_dump_beams():
 def test_the_builder_only_passes_options_the_strategy_accepts(strategy_cls, extra):
     """`sampling_temp=` reached `GreedySearch` and raised `TypeError`; nothing checks a dict."""
 
-    passed = set(
-        decoding_kwargs(predictor(), batch_size=1, max_length=4, attn_debug=False)
-    ) | set(extra)
+    passed = set(decoding_kwargs(predictor(), batch_size=1, max_length=4, attn_debug=False)) | set(extra)
     accepted = set(inspect.signature(strategy_cls.__init__).parameters)
 
-    assert (
-        passed <= accepted
-    ), f"{strategy_cls.__name__} does not accept {sorted(passed - accepted)}"
+    assert passed <= accepted, f"{strategy_cls.__name__} does not accept {sorted(passed - accepted)}"
 
 
 def test_the_predicate_stays_false_without_sampling_options():
-    assert not sampling_requested(predictor())
-    assert not sampling_requested(predictor(self_speculative_decoding=False))
+    translator = predictor()
+    language_model = predictor(self_speculative_decoding=True)
+
+    assert not sampling_requested(translator)
+    assert not sampling_requested(translator, language_model=True)
+    # speculative decoding only means sampling for the predictor that implements it
+    assert not sampling_requested(language_model)
+    assert sampling_requested(language_model, language_model=True)
     assert sampling_requested(predictor(presence_penalty=0.5))

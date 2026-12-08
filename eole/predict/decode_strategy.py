@@ -334,19 +334,27 @@ class DecodeStrategy(object):
         raise NotImplementedError()
 
 
-def sampling_requested(predictor):
+def sampling_requested(predictor, language_model=False):
     """Whether the predictor's options ask for sampling instead of beam search.
 
     One predicate for every predictor: a translation, a language model generation
     and an encoder extraction all pick the same strategy for the same options.
+
+    Args:
+        predictor: the ``Inference`` subclass about to decode a batch.
+        language_model (bool): also consider self-speculative decoding, which only
+            ``GeneratorLM`` implements. A translator has no speculative path, so
+            the flag must not move it from beam search to sampling.
     """
-    return bool(
+    sampling = (
         predictor.top_k != 0
         or predictor.top_p != 0
         or getattr(predictor, "presence_penalty", 0.0)
         or getattr(predictor, "frequency_penalty", 0.0)
-        or getattr(predictor, "self_speculative_decoding", False)
     )
+    if language_model:
+        sampling = sampling or getattr(predictor, "self_speculative_decoding", False)
+    return bool(sampling)
 
 
 def decoding_kwargs(predictor, batch_size, max_length, attn_debug):
@@ -404,7 +412,7 @@ def build_decode_strategy(predictor, batch_size, max_length, attn_debug, languag
         greedy_cls, beam_cls = GreedySearch, BeamSearch
 
     kwargs = decoding_kwargs(predictor, batch_size, max_length, attn_debug)
-    if sampling_requested(predictor):
+    if sampling_requested(predictor, language_model):
         kwargs.update(
             temperature=predictor.temperature,
             top_k=predictor.top_k,
