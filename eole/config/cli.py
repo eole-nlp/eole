@@ -1,74 +1,109 @@
-# some utilitary functions to facilitate cli tests
-# and transition to config paradigm
-import ast
+"""Bridge between the Pydantic config classes and ``argparse``.
+
+Every field of a config class becomes one flag. Three properties matter:
+
+* the flag keeps the field type, so ``--batch_size 30`` reaches the config as an
+  ``int`` and a bad value fails at parse time with argparse's own message instead
+  of deep inside validation;
+* boolean fields accept ``--no-<field>``, so a flag set to true in a YAML file can
+  be turned off from the command line;
+* flags default to ``argparse.SUPPRESS``, so the namespace only carries what was
+  actually typed. The config classes stay the single source of defaults, and
+  passing a value equal to its default is not silently dropped.
+"""
+
+import argparse
+import os
 import types
-from typing import Union
+from typing import Union, get_args, get_origin
+
+import yaml
+
+# Types argparse converts from a command-line string on its own. Anything else
+# (nested configs, literals, dicts, enums) stays a string and Pydantic parses it,
+# which is how nested sections such as ``-model '{...}'`` keep working.
+SCALAR_TYPES = (int, float, str)
+
+# Namespace keys argparse adds for command dispatch; they are not config fields.
+NON_CONFIG_KEYS = ("bin", "sub_bin", "config")
 
 
-def is_potentially_bool(field_type):
-    if field_type is None:
-        return False
-    return bool in getattr(field_type, "__args__", [field_type])
+def _unwrap_optional(annotation):
+    """Return the inner type of ``X | None`` or ``Optional[X]``, else ``annotation``."""
+    if get_origin(annotation) is Union or isinstance(annotation, types.UnionType):
+        inner = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if len(inner) == 1:
+            return inner[0]
+    return annotation
 
 
-def is_list(field_type):
-    """This is very dirty and should not be kept in the future."""
-    if field_type is None or isinstance(field_type, type(None)):
-        return False
-    # cases like "int | None" are types.UnionType instead of typing.Union
-    elif isinstance(field_type, types.UnionType):
-        return False
-    elif getattr(field_type, "__origin__", None) == Union:
-        return any([is_list(item) for item in field_type.__args__])
-    else:
-        return getattr(field_type, "_name", None) == "List"
+def is_bool(annotation):
+    """Return whether a field annotation is a boolean."""
+    return _unwrap_optional(annotation) is bool
 
 
-def parse_type_annotation(annotation: str):
-    try:
-        # Parse the type annotation using ast
-        tree = ast.parse(annotation, mode="eval")
+def list_item_type(annotation):
+    """Return the item type when a field accepts a list, else ``None``.
 
-        # Convert ast expression to a callable type
-        return eval(compile(tree, filename="", mode="eval"))
-    except (SyntaxError, TypeError):
-        # Handle parsing errors
+    A field may also accept a single value or a list, as ``model_path`` does to
+    allow ensembles (``Union[str, List[str]]``); on the command line it then has to
+    accept several values.
+    """
+    if get_origin(annotation) is Union or isinstance(annotation, types.UnionType):
+        for argument in get_args(annotation):
+            item_type = list_item_type(argument)
+            if item_type is not None:
+                return item_type
         return None
+    if get_origin(annotation) is list:
+        items = get_args(annotation)
+        return items[0] if items else str
+    return None
 
 
-# test workaround to facilitate migration/testing
-def add_model(parser, model):
-    "Add Pydantic model to an ArgumentParser"
-    fields = model.__fields__
-    for name, field in fields.items():
-        # special case for bool flags
-        if is_potentially_bool(field.annotation):
-            parser.add_argument(
-                f"--{name}",
-                f"-{name}",
-                dest=name,
-                action="store_true",
-                default=field.default,
-                help=field.description,
-            )
-        # we might also need one for nargs+
-        elif is_list(field.annotation):
-            parser.add_argument(
-                f"--{name}",
-                f"-{name}",
-                dest=name,
-                type=parse_type_annotation(field.annotation),
-                nargs="+",
-                default=field.default,
-                help=field.description,
-            )
+def scalar_type(annotation):
+    """Return the argparse ``type`` to use for a scalar annotation, else ``None``."""
+    inner = _unwrap_optional(annotation)
+    return inner if inner in SCALAR_TYPES else None
+
+
+def add_config_args(parser, model):
+    """Add one flag per field of a Pydantic config model.
+
+    Args:
+        parser (ArgumentParser): the parser to extend.
+        model (type): a config class such as ``PredictConfig``.
+    """
+    for name, field in model.model_fields.items():
+        options = {"dest": name, "default": argparse.SUPPRESS, "help": field.description}
+        annotation = field.annotation
+        if is_bool(annotation):
+            options["action"] = argparse.BooleanOptionalAction
+        elif (item_type := list_item_type(annotation)) is not None:
+            options["nargs"] = "+"
+            item_scalar = scalar_type(item_type)
+            if item_scalar is not None:
+                options["type"] = item_scalar
         else:
-            parser.add_argument(
-                f"--{name}",
-                f"-{name}",
-                dest=name,
-                type=parse_type_annotation(field.annotation),
-                default=field.default,
-                help=field.description,
-                # help=field.field_info.description,
-            )
+            scalar = scalar_type(annotation)
+            if scalar is not None:
+                options["type"] = scalar
+        parser.add_argument(f"--{name}", f"-{name}", **options)
+
+
+def config_from_args(args):
+    """Return the config fields given explicitly on the command line.
+
+    Unset fields are absent, so the caller can let YAML, the checkpoint or the
+    config class supply them.
+    """
+    return {key: value for key, value in vars(args).items() if key not in NON_CONFIG_KEYS}
+
+
+def read_config_file(path):
+    """Return the YAML mapping at ``path``, or an empty dict when ``path`` is ``None``."""
+    if path is None:
+        return {}
+    with open(path) as config_file:
+        config = yaml.safe_load(os.path.expandvars(config_file.read()))
+    return config or {}

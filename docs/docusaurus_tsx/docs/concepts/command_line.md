@@ -31,6 +31,18 @@ description: Recap of command line utilities and how to call them.
 
 The main entrypoints are typically used with a `yaml` configuration file. Top-level run parameters can be overridden with CLI flags; edit nested YAML fields directly. Dotted overrides are not supported.
 
+Each flag keeps the type of its config field, so `--beam_size 3` reaches the config
+as an integer and a malformed value fails at parse time. Boolean fields also accept
+a `--no-` form, which is how a value set to `true` in YAML is turned off from the
+command line:
+
+```sh
+eole predict -c predict.yaml --no-stepwise_penalty -beam_size 3
+```
+
+A flag given explicitly always wins over the YAML file, including when its value
+equals the config default.
+
 ### Examples
 
 ```sh
