@@ -4,9 +4,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from eole.server.app import create_app
+from eole.server.openai_chat import OpenAIChatRoutes, register_openai_chat
 
 
 def make_client():
@@ -96,3 +98,14 @@ class TestProtocolRoutes(unittest.TestCase):
                     else:
                         self.assertTrue(response.json()["choices"][0]["message"]["content"] == "Hello")
                         self.assertTrue(response.json()["choices"][0]["finish_reason"] == "stop")
+
+    def test_openai_chat_handlers_are_importable(self):
+        """The routes point at a method, not at a closure inside register_*()."""
+
+        app = FastAPI()
+        register_openai_chat(app, SimpleNamespace(models={}))
+        endpoints = {route.path: route.endpoint for route in app.routes if route.path.endswith("/chat/completions")}
+        self.assertEqual(set(endpoints), {"/v1/chat/completions", "/openai/chat/completions"})
+        for endpoint in endpoints.values():
+            self.assertNotIn("<locals>", endpoint.__qualname__)
+            self.assertIsInstance(endpoint.__self__, OpenAIChatRoutes)
