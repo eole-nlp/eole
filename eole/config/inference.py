@@ -40,7 +40,9 @@ class DecodingConfig(Config):
     vocabulary_quantization: Literal["none", "int8", "int4"] = Field(
         default="none", description="Runtime symmetric RTN vocabulary head quantization (CUDA Marlin)."
     )
-    vocabulary_quantization_group_size: Literal[32, 64, 128] = Field(default=128)
+    vocabulary_quantization_group_size: Literal[32, 64, 128] = Field(
+        default=128, description="Group size used by the runtime vocabulary head quantization."
+    )
 
     presence_penalty: float = Field(
         default=0.0, ge=-2.0, le=2.0, description="Generated-token presence penalty for greedy/sampling decoding."
@@ -332,8 +334,14 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         "Otherwise, the log probabilities will be averaged directly. "
         "Necessary for models whose output layers can assign zero probability.",
     )
-    data_type: str | None = "text"  # deprecated? hopefully will change with input streams logic
-    chat_template: str | None = None
+    data_type: str | None = Field(
+        default="text",
+        description="Kind of data the model consumes: ``text`` or ``audio``.",
+    )
+    chat_template: str | None = Field(
+        default=None,
+        description="Chat template recorded by the conversion step, used to normalize messages for chat requests.",
+    )
     optional_eos: List[str] | None = Field(
         default=[],
         description="Optional EOS tokens that stop generation, e.g. ``<|eot_id|>`` for Llama 3.",

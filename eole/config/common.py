@@ -167,8 +167,9 @@ class LoggingConfig(Config):
         default="runs/eole",
         description="Log directory for tensorboard (also the name of the run).",
     )
-    tensorboard_log_dir_dated: str | None = (
-        None  # field dynamically populated in build_report_manager, might improve later
+    tensorboard_log_dir_dated: str | None = Field(
+        default=None,
+        description="Dated run directory under ``tensorboard_log_dir``. Filled in by the report manager.",
     )
     trackio: bool = Field(default=False, description="Use trackio for experiment tracking during training.")
     trackio_project: str = Field(default="eole", description="Trackio project name.")

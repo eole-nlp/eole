@@ -9,13 +9,21 @@ from eole.constants import DefaultTokens
 
 
 class BaseIdTokenizerConfig(TransformConfig):
-    # model_name: str | None = Field(default=None)  # if tokenizer deduced from model
-    path: str | None = Field(default=None)  # if local tokenizer
+    path: str | None = Field(
+        default=None,
+        description="Path to a local ``tokenizer.json`` to load instead of downloading one.",
+    )
 
 
 class HuggingfaceTokenizerConfig(BaseIdTokenizerConfig):
-    huggingface_model: str | None = Field(default=None)  # if retrieved from huggingface
-    max_length: int | None = Field(default=None)
+    huggingface_model: str | None = Field(
+        default=None,
+        description="HuggingFace model ID whose tokenizer is downloaded and used.",
+    )
+    max_length: int | None = Field(
+        default=None,
+        description="Truncate examples to this many tokens.",
+    )
 
 
 class IntTokenizerTransform(Transform):
@@ -63,6 +71,10 @@ class HuggingfaceTokenizer(IntTokenizerTransform):
             logger.info(f"Initialized tokenizers from HF model: {self.huggingface_model}")
         else:
             raise RuntimeError(f"Either model_name or path must be configured for {self.name} transform")
+        if self.max_length is not None:
+            # without this the option is accepted and silently ignored
+            self.tokenizer.enable_truncation(max_length=self.max_length)
+            logger.info(f"Truncating tokenized examples to {self.max_length} tokens")
         """
         Previous version from FH
         # https://github.com/huggingface/transformers/issues/22794#issuecomment-2092623992
