@@ -10,7 +10,8 @@ import torch
 from torch.nn import functional as F
 
 from eole.comet_training import CometObjective, combined, sample_mode, save_model, training_batches
-from eole.trainer import Trainer, TrainerConfig
+from eole.config.training import TrainingConfig
+from eole.trainer import Trainer
 from eole.utils import Statistics
 from eole.utils.optimizers import Optimizer
 
@@ -62,7 +63,9 @@ class TestCometTraining(unittest.TestCase):
             scoring_preparator=None,
             valid_scorers={},
             optim=Optimizer(torch.optim.AdamW(head.parameters(), lr=0.01), 0.01, max_grad_norm=1.0, use_amp=False),
-            config=TrainerConfig(accum_count=[2], n_gpu=0, gpu_rank=-1),
+            config=TrainingConfig(accum_count=[2]),
+            n_gpu=0,
+            gpu_rank=-1,
             model_saver=saver,
             batch_objective=objective,
         )
