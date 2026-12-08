@@ -311,6 +311,7 @@ which a normal Docker image build does not provide.
 ## Documentation and contributing
 
 - [Full documentation](https://eole-nlp.github.io/eole)
+- [Architecture map](docs/ARCHITECTURE.md): package layout, import rules, and where to add a model, backend or endpoint
 - [Recipes](recipes/README.md) and [release changelog](https://github.com/eole-nlp/eole/blob/main/CHANGELOG.md)
 - [Training precision](https://github.com/eole-nlp/eole/blob/main/docs/training-precision.md)
 - [Contributing](https://github.com/eole-nlp/eole/blob/main/CONTRIBUTING.md)

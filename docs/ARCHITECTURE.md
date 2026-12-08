@@ -1,0 +1,292 @@
+# Architecture map
+
+Read this before the code. It answers three questions:
+
+- What are the layers, and which direction may an import flow?
+- Which package owns the behaviour I am looking for?
+- How do I add a model, a backend or an endpoint without touching dispatch code?
+
+This page describes the intended structure and, where reality differs, says so
+under [Known deviations](#known-deviations-from-the-layering). Nothing here is
+generated: edit it when the layout changes, the same way you would edit
+`eole/modules/README.md`.
+
+## The layers
+
+Eole is a training and inference toolkit that runs the same model definitions in
+three very different hosts: a CLI training loop, a CLI inference loop, and a
+FastAPI server. The layering exists so those three hosts share model code without
+sharing control flow.
+
+| # | Layer | Packages | Owns |
+|---|---|---|---|
+| 1 | Schema | `eole/config/`, `eole/constants.py` | Pydantic config classes and enums. The single source of defaults. |
+| 2 | Blocks | `eole/modules/`, `eole/decoders/`, `eole/encoders/`, `eole/adapters/` | `nn.Module`s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors. |
+| 3 | Model | `eole/models/` | Assembles blocks into a model, loads checkpoints, exposes `for_training` / `for_inference`. |
+| 4 | Data and metrics | `eole/inputters/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
+| 5 | Decoding | `eole/predict/`, `eole/inference_engine.py` | Search strategies, batching, streaming, the two engine façades. |
+| 6 | Hosts | `eole/trainer.py`, `eole/train_single.py`, `eole/trainer_rl.py`, `eole/comet_training.py`, `eole/bin/`, `eole/server/` | Training loop; CLI; HTTP server. |
+| — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
+| — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture, caches, loss and optimizers. |
+
+Layers 1 → 6 are a stack: an import points downward. Kernels are called by layer
+2 and depend on nothing above it. `eole/utils/` is cross-cutting by design, which
+is exactly why it is the hardest package to keep honest — see the deviations.
+
+## Import direction
+
+```
+   eole/bin/        eole/server/        trainer*.py       layer 6 - hosts
+          \             /                   /
+           v           v                   v
+        eole/inference_engine.py ---> eole/predict/      layer 5 - decoding
+                       \                  /
+                        v                v
+                        eole/models/                    layer 3 - assembly
+                          /        \
+                         v          v
+              eole/decoders/      eole/encoders/        layer 2 - blocks
+              eole/adapters/ <--- eole/modules/
+                         \          /
+                          v        v
+                     eole/ops/   eole/triton/           kernels
+
+   eole/config/, eole/constants.py                       layer 1 - imported by all
+   eole/utils/                                           cross-cutting
+```
+
+Rules worth preserving, because each one has a concrete cost when broken:
+
+| Rule | Why | Status |
+|---|---|---|
+| `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Holds |
+| `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Holds |
+| `server/` and `bin/` own all I/O and process lifecycle | Keeps the library importable without side effects | Partly — see deviations |
+| `models/` never imports `bin/` | A library must not depend on its CLI | **Violated**: `models/hf_loader.py` imports tensor-mapping tables from `bin/convert/` |
+| `utils/` imports only stdlib + `config` + `constants` | Everything imports `utils/`; upward imports there create cycles | **Violated** in several modules |
+
+## Package by package
+
+`eole/config/`
+: Pydantic v2 models, all inheriting `Config` (`config/config.py`), which pins
+  `extra="forbid"` and `validate_assignment=True`. One class per bin —
+  `TrainConfig`, `PredictConfig`, `BuildVocabConfig` in `config/run.py` — composed
+  by multiple inheritance from smaller mixins (`RunningConfig`, `DecodingConfig`,
+  `LoRAConfig`, `QuantizeConfig`, `LoggingConfig`). Model architectures are
+  subclasses in `config/models.py`, collected into a discriminated union
+  `ModelConfig` keyed on the `architecture` field; `build_model_config` is that
+  union's validator. `config/cli.py` turns a config class into argparse flags.
+  Precedence, weakest to strongest: pydantic defaults, then the checkpoint's
+  `config.json` (which only fills fields you did not set), then YAML, then a flag
+  passed explicitly on the command line. Nested fields cannot be overridden from
+  the CLI; `docs/source/Config/config.md` covers which ones can.
+
+`eole/models/`
+: The assembly layer. `models/model.py` holds `BaseModel` plus one class per
+  topology (`EncoderDecoderModel`, `DecoderModel`, `EncoderModel`,
+  `EncoderDecoderScoringModel`, `EncoderScoringModel`, and the vision/audio
+  variants), the `build_*` factories, the checkpoint loader, and
+  `get_model_class()`, which maps a config to a class. `models/hf_loader.py`
+  remaps Hugging Face tensors in memory; `models/model_saver.py` writes
+  checkpoints; `models/hf_resolver.py` decides whether a repo ID is a pre-converted
+  Eole repository.
+
+`eole/decoders/` and `eole/encoders/`
+: The layer stacks. `decoders/transformer.py` is the main one: it owns the KV
+  cache, the attention-mask construction, chunked prefill, CUDA-graph replay and
+  the looped-decoder schedule. `encoders/vision.py`, `encoders/audio.py` and
+  `encoders/deepseek_sam.py` are the multimodal encoders. `str2enc` and `str2dec`
+  in the package `__init__.py` are the type → class tables used by the model
+  builders.
+
+`eole/adapters/`
+: Vision→text projectors feeding a text decoder, registered in `str2adapter`.
+
+`eole/modules/`
+: The building blocks, split by concern. **Start with
+  [`eole/modules/README.md`](../eole/modules/README.md)** — it documents the layout,
+  the layering rules, and the `modules/` vs `utils/` boundary better than this page
+  can. Three registries live here: `QUANT_BACKENDS` (`modules/quant/__init__.py`),
+  `EXPERT_EXECUTORS` (`modules/moe/expert_execution.py`), and the kernel dispatch
+  in `modules/gdn/kernels.py`.
+
+`eole/ops/` and `eole/triton/` and `csrc/`
+: Kernel surfaces. `csrc/` builds the `eole._ops` extension (RMSNorm, rotary,
+  fused activations, Marlin GEMMs); `eole/ops/__init__.py` is the Python facade
+  that resolves each op to the extension, a torch fallback, or a `custom_op`
+  registration needed by `torch.compile`; `eole/triton/` holds the Triton kernels.
+  Layer 2 code imports from `eole.ops`, never from `csrc/` directly.
+
+`eole/inputters/`
+: Everything between a file on disk and a batch tensor: corpus readers
+  (`text_corpus.py`, `audio_corpus.py`, `image_utils.py`), tokenization helpers
+  (`text_utils.py`), vocab file I/O (`inputter.py`), and the dynamic batch
+  iterator (`dynamic_iterator.py`). The package name is inherited from OpenNMT-py
+  and no longer describes it well: nothing here "inputs".
+
+`eole/transforms/`
+: Corpus-level text pre/post-processing. Each transform registers itself with
+  `@register_transform("name")` into `AVAILABLE_TRANSFORMS`; the configured list
+  runs through `TransformPipe`. Order matters and is currently enforced by
+  per-transform assertions.
+
+`eole/scorers/`
+: Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
+  `@register_scorer` into `AVAILABLE_SCORERS`, so a metric can be used both for
+  validation and for scoring models.
+
+`eole/utils/`
+: Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
+  `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
+  the caches (`request_cache.py`, `verifier_cache.py`), plus training-side pieces
+  (`loss.py`, `optimizers.py`, `earlystopping.py`, `statistics.py`,
+  `report_manager.py`, `rl_loss.py`) and scorer plumbing (`scorer.py`,
+  `comet_scorer.py`, `scoring_utils.py`). Treat additions here with suspicion: a
+  new module in `utils/` is usually a module that should live in a layer.
+
+`eole/predict/`
+: Decoding. `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
+  search; `prediction.py` holds the batched result type; `generator.py`,
+  `translator.py`, `encoder.py`, `audio_predictor.py` and the two scorer
+  predictors are the per-task drivers; `continuous*.py` are the continuous-batching
+  runners; `streamer.py` pushes tokens out while decoding.
+
+`eole/inference_engine.py`
+: The façade the hosts actually call. `InferenceEnginePY` drives `eole/predict/`;
+  `InferenceEngineCT2` drives the optional CTranslate2 backend
+  (`--engine ct2`). The CLI `predict`, the server, and the `eole/bin/tools/*`
+  evaluation scripts all go through here.
+
+`eole/server/`
+: FastAPI application. `app.py::create_app` builds the app and calls the
+  `register_*` functions, one per protocol or workspace page
+  (`openai_chat.py`, `anthropic.py`, `responses.py`, `ui*.py`). `model.py` owns
+  model lifecycle and the request queue; `continuous.py` runs the continuous
+  batching loop; `streaming.py`, `lifecycle.py`, `tool_parsing.py`, `utils.py` are
+  the shared helpers.
+
+`eole/bin/`
+: The CLI. `main.py` builds the argparse tree from `AVAILABLE_BINS`, which
+  `@register_bin(name=...)` populates at import time. `run/` holds the four
+  user-facing verbs (`train`, `predict`, `build_vocab`, `serve`); `convert/` holds
+  the HF/GGUF/COMET/MetricX checkpoint converters; `model/` holds checkpoint
+  utilities; `tools/` holds standalone evaluation scripts. **Note:** despite the
+  name, `bin/convert/` and `bin/tools/` also contain reusable library code — see
+  the deviations.
+
+`eole/tests/`
+: The test suite. It currently lives inside the installed package.
+
+Root modules
+: `eole/__init__.py` reads the `EOLE_*` environment switches and sets the Triton
+  cache directory; `constants.py` holds the enums and token defaults;
+  `trainer.py` is the training loop; `train_single.py` is one process's
+  initialisation; `trainer_rl.py` subclasses `Trainer` for REINFORCE;
+  `comet_training.py` fits a native COMET scoring head.
+
+## Registries: how to extend without editing dispatch
+
+Every extensible axis is a dict or a decorator, not an `if/elif`. Use the same
+pattern for anything new.
+
+| To extend | Register in | Symbol |
+|---|---|---|
+| Encoder type | `eole/encoders/__init__.py` | `str2enc` |
+| Decoder type | `eole/decoders/__init__.py` | `str2dec` |
+| Vision→text projector | `eole/adapters/__init__.py` | `str2adapter` |
+| Model architecture | `eole/config/models.py` | `ModelConfig` union + `build_model_config` |
+| CLI command | `eole/bin/<group>/<file>.py` | `@register_bin(name=...)` |
+| Text transform | `eole/transforms/<file>.py` | `@register_transform("name")` |
+| Metric | `eole/scorers/<file>.py` | `@register_scorer("name")` |
+| Quantized weight format | `eole/modules/quant/__init__.py` | `QUANT_BACKENDS` / `register_quant_backend` |
+| MoE expert execution backend | `eole/modules/moe/expert_execution.py` | `EXPERT_EXECUTORS` |
+| Fused activation | `eole/constants.py` | `ACTIVATION_FUNCTIONS` |
+
+`EXPERT_EXECUTORS` is the reference implementation of the pattern: a factory dict,
+a lookup in `build_expert_executor`, and an error message that lists the valid
+keys. Copy that shape.
+
+Adding an architecture is the one case that still needs several edits, because
+per-architecture knowledge is spread over `config/models.py`,
+`bin/convert/HF_mappings.py` and `bin/convert/convert_gguf.py`. Expect to touch
+all three.
+
+## Two traces
+
+**Training, `eole train -config recipe.yaml`**
+
+1. `eole/bin/main.py` dispatches to `bin/run/train.py::Train.run`.
+2. `RunBin.build_config` merges YAML, non-default CLI flags, and the checkpoint's
+   `config.json` into a `TrainConfig`.
+3. `TrainingOrchestrator` picks single-GPU / multi-process / CPU and calls
+   `train(config)`.
+4. `train_single.py::main` initialises the process: logging, seeds, metadata,
+   vocabs, transform pipe, then `BaseModel.for_training` and the batch iterators.
+5. `trainer.py::Trainer.train` runs the loop: forward → `utils/loss.py` →
+   optimiser/AMP → validation → `ModelSaver`.
+
+**Serving, `POST /v1/chat/completions`**
+
+1. `eole serve -c server_conf.yaml` → `bin/run/serve.py::Serve.run` →
+   `server/app.py::create_app`, which loads the configured models and calls
+   `register_openai_chat` (and the other protocol registrars).
+2. The route resolves the model on `server/model.py::Server`, which owns the
+   request queue.
+3. `server/continuous.py` batches requests and calls
+   `inference_engine.py::InferenceEnginePY`.
+4. That builds a batch through `eole/inputters/`, applies the chat template, and
+   hands off to `eole/predict/generator.py::GeneratorLM`.
+5. Tokens stream back through `predict/streamer.py` into the protocol adapter,
+   which re-serialises them in OpenAI (or Anthropic, or Responses) shape.
+
+## Where do I add…
+
+| Task | Start here |
+|---|---|
+| A new model architecture | `config/models.py` (new config + add to `ModelConfig`), `models/model.py` (`get_model_class` + a model class if the topology is new), `bin/convert/HF_mappings.py` |
+| A new attention variant | `modules/attention/`, then the dispatch in `decoders/transformer.py` |
+| A new quantization format | `modules/quant/` (`QUANT_BACKENDS`) plus a kernel in `csrc/quantization/` or `eole/triton/` |
+| A new MoE execution backend | `modules/moe/expert_execution.py` (`EXPERT_EXECUTORS`) |
+| A new search strategy | `predict/decode_strategy.py` subclass, then the strategy construction in `predict/generator.py` / `translator.py` / `encoder.py` |
+| A new protocol endpoint | `server/<protocol>.py` with a `register_<protocol>(app, server)` function, wired in `server/app.py::create_app` |
+| A new CLI command | a module under `eole/bin/<group>/` with `@register_bin`, `add_args` and `run` |
+| A new text transform | `transforms/<name>.py` with `@register_transform`, then document it in `docs/source/Config/transforms.rst` |
+| A new metric | `scorers/<name>.py` with `@register_scorer` |
+
+## Known deviations from the layering
+
+These are real today. Listing them keeps the rest of this page trustworthy.
+
+- `models/hf_loader.py` imports tensor-mapping tables from
+  `bin/convert/convert_HF.py`, and `bin/convert/convert_COMET.py` imports helpers
+  from `convert_HF.py`. Converter *logic* should live outside `bin/`; only the
+  CLI shim belongs there.
+- `utils/` imports `predict/` (via `distributed_workers.py`, `generate_utils.py`,
+  `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
+  if you add to it.
+- `decoders/ensemble.py` contains `EnsembleModel`, which is a *model*, not a
+  decoder, and is not reachable from `str2dec`.
+- `inference_engine.py` imports `server/continuous.py` lazily, so the layer-5
+  façade depends on a layer-6 host.
+- `eole/models/__init__.py` is empty, so `get_model_class` and the model classes
+  must be imported from `eole.models.model`.
+- `modules/legacy/` is not uniformly legacy: `stacked_rnn.py` backs the default
+  RNN path and `sparse_activations.py` is used by live attention code.
+- `ops/__init__.py` resolves one name across several implementations at import
+  time, and `_CPP_OPS_AVAILABLE` means "extension imported **and** CUDA present".
+- Importing `eole.bin` imports every command module, including torch and the
+  converters, before `--help` prints.
+
+## Further reading
+
+- [`eole/modules/README.md`](../eole/modules/README.md) — block layout and
+  layering rules for `modules/`.
+- [`docs/source/Config/config.md`](source/Config/config.md) — config precedence.
+- [`docs/source/Config/transforms.rst`](source/Config/transforms.rst) —
+  auto-generated field reference for the transform *config* classes. The registry
+  names you write in YAML (`bart`, `switchout`, `onmt_tokenize`, …) are declared
+  with `@register_transform` in `eole/transforms/`.
+- [`CONTRIBUTING.md`](../CONTRIBUTING.md) — docstring conventions and the
+  pre-PR checklist.
+- [`recipes/README.md`](../recipes/README.md) — task-oriented, end-to-end
+  examples.
