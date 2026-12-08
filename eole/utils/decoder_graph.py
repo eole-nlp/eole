@@ -7,6 +7,24 @@ import torch
 from eole.utils.logging import logger
 
 
+def decoder_compile_guards(guards):
+    """Keep tensor guards and optional feature-tap configuration guards.
+
+    Decoder graphs omit changing Python cache bookkeeping guards to avoid
+    recompiling each decode step. Feature taps are different: they change the
+    graph's returned dictionary and must not leak between engine instances.
+
+    ``guard.name`` and ``guard.code_parts`` are Dynamo internals; this relies on
+    their shape in the torch versions setup.py allows (2.14.x and 2.15.x), which
+    is what the decode graphs were validated on.
+    """
+    taps = ("_dflash2_layer_ids", "_dflash2_window", "_dspark_visits")
+    return [
+        guard.guard_type == "TENSOR_MATCH" or any(name in " ".join((guard.name, *guard.code_parts)) for name in taps)
+        for guard in guards
+    ]
+
+
 def initialize_cuda_graph_thread():
     """Initialize Inductor graph-tree state for a Python inference worker.
 
