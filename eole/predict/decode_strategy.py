@@ -332,3 +332,98 @@ class DecodeStrategy(object):
         """
 
         raise NotImplementedError()
+
+
+def sampling_requested(predictor, language_model=False):
+    """Whether the predictor's options ask for sampling instead of beam search.
+
+    One predicate for every predictor: a translation, a language model generation
+    and an encoder extraction all pick the same strategy for the same options.
+
+    Args:
+        predictor: the ``Inference`` subclass about to decode a batch.
+        language_model (bool): also consider self-speculative decoding, which only
+            ``GeneratorLM`` implements. A translator has no speculative path, so
+            the flag must not move it from beam search to sampling.
+    """
+    sampling = (
+        predictor.top_k != 0
+        or predictor.top_p != 0
+        or getattr(predictor, "presence_penalty", 0.0)
+        or getattr(predictor, "frequency_penalty", 0.0)
+    )
+    if language_model:
+        sampling = sampling or getattr(predictor, "self_speculative_decoding", False)
+    return bool(sampling)
+
+
+def decoding_kwargs(predictor, batch_size, max_length, attn_debug):
+    """Return the decoding options every strategy takes, read from the predictor.
+
+    Args:
+        predictor: the ``Inference`` subclass about to decode a batch.
+        batch_size (int): number of sequences in the batch.
+        max_length (int): longest acceptable sequence for this batch.
+        attn_debug (bool): whether attention weights are needed.
+    """
+    return {
+        "pad": predictor._tgt_pad_idx,
+        "bos": predictor._tgt_bos_idx,
+        "eos": predictor._tgt_eos_idx,
+        "unk": predictor._tgt_unk_idx,
+        "start": predictor._tgt_start_with,
+        "n_best": predictor.n_best,
+        "batch_size": batch_size,
+        "global_scorer": predictor.global_scorer,
+        "min_length": predictor.min_length,
+        "max_length": max_length,
+        "block_ngram_repeat": predictor.block_ngram_repeat,
+        "exclusion_tokens": predictor._exclusion_idxs,
+        "return_attention": attn_debug or predictor.replace_unk,
+        "ban_unk_token": predictor.ban_unk_token,
+        "add_estimator": predictor.add_estimator,
+    }
+
+
+def build_decode_strategy(predictor, batch_size, max_length, attn_debug, language_model=False):
+    """Build the strategy the predictor's decoding options ask for.
+
+    Sampling options select a strategy that samples (greedy with top-k, top-p or a
+    penalty); anything else decodes with beam search. The language model variants
+    decode from a decoder-only model.
+
+    Args:
+        predictor: the ``Inference`` subclass about to decode a batch.
+        batch_size (int): number of sequences in the batch.
+        max_length (int): longest acceptable sequence for this batch.
+        attn_debug (bool): whether attention weights are needed.
+        language_model (bool): build the decoder-only variant of the strategy.
+    """
+    # Imported here because each strategy module imports this one for its base class.
+    if language_model:
+        from eole.predict.beam_search import BeamSearchLM
+        from eole.predict.greedy_search import GreedySearchLM
+
+        greedy_cls, beam_cls = GreedySearchLM, BeamSearchLM
+    else:
+        from eole.predict.beam_search import BeamSearch
+        from eole.predict.greedy_search import GreedySearch
+
+        greedy_cls, beam_cls = GreedySearch, BeamSearch
+
+    kwargs = decoding_kwargs(predictor, batch_size, max_length, attn_debug)
+    if sampling_requested(predictor, language_model):
+        kwargs.update(
+            temperature=predictor.temperature,
+            top_k=predictor.top_k,
+            top_p=predictor.top_p,
+            beam_size=predictor.beam_size,
+            presence_penalty=getattr(predictor, "presence_penalty", 0.0),
+            frequency_penalty=getattr(predictor, "frequency_penalty", 0.0),
+        )
+        return greedy_cls(**kwargs)
+
+    if predictor.dump_beam:
+        raise ValueError("dump_beam needs a sampling strategy: beam search does not dump beams")
+    kwargs.update(stepwise_penalty=predictor.stepwise_penalty, ratio=predictor.ratio)
+    return beam_cls(beam_size=predictor.beam_size, **kwargs)

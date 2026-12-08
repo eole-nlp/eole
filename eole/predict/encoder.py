@@ -1,8 +1,7 @@
 import torch
 from eole.predict.inference import Inference
 from eole.constants import ModelType
-from eole.predict.greedy_search import GreedySearch
-from eole.predict.beam_search import BeamSearch
+from eole.predict.decode_strategy import build_decode_strategy
 
 
 class Encoder(Inference):
@@ -18,51 +17,7 @@ class Encoder(Inference):
         else:
             max_length = self.max_length
         with torch.no_grad():
-            if self.top_k != 0 or self.top_p != 0:
-                decode_strategy = GreedySearch(
-                    pad=self._tgt_pad_idx,
-                    bos=self._tgt_bos_idx,
-                    eos=self._tgt_eos_idx,
-                    unk=self._tgt_unk_idx,
-                    start=self._tgt_start_with,
-                    n_best=self.n_best,
-                    batch_size=len(batch["srclen"]),
-                    global_scorer=self.global_scorer,
-                    min_length=self.min_length,
-                    max_length=max_length,
-                    block_ngram_repeat=self.block_ngram_repeat,
-                    exclusion_tokens=self._exclusion_idxs,
-                    return_attention=attn_debug or self.replace_unk,
-                    sampling_temp=self.temperature,
-                    top_k=self.top_k,
-                    top_p=self.top_p,
-                    beam_size=self.beam_size,
-                    ban_unk_token=self.ban_unk_token,
-                    add_estimator=self.add_estimator,
-                )
-            else:
-                # TODO: support these blacklisted features
-                assert not self.dump_beam
-                decode_strategy = BeamSearch(
-                    self.beam_size,
-                    batch_size=len(batch["srclen"]),
-                    pad=self._tgt_pad_idx,
-                    bos=self._tgt_bos_idx,
-                    eos=self._tgt_eos_idx,
-                    unk=self._tgt_unk_idx,
-                    start=self._tgt_start_with,
-                    n_best=self.n_best,
-                    global_scorer=self.global_scorer,
-                    min_length=self.min_length,
-                    max_length=max_length,
-                    return_attention=attn_debug or self.replace_unk,
-                    block_ngram_repeat=self.block_ngram_repeat,
-                    exclusion_tokens=self._exclusion_idxs,
-                    stepwise_penalty=self.stepwise_penalty,
-                    ratio=self.ratio,
-                    ban_unk_token=self.ban_unk_token,
-                    add_estimator=self.add_estimator,
-                )
+            decode_strategy = build_decode_strategy(self, len(batch["srclen"]), max_length, attn_debug)
             return self._predict_batch_with_strategy(batch, decode_strategy)
 
     def _run_encoder(self, batch):
