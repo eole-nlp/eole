@@ -180,6 +180,9 @@ def _parse_openai_response_content(text: str, tools=None):
 class _OpenAIStreamParser(IncrementalScanner):
     """Chat policy: watch the marker that flips the state, forward reasoning."""
 
+    def __init__(self, parse_tools=False, thinking=False):
+        super().__init__(thinking=thinking, parse_tools=parse_tools)
+
     def think_tags(self):
         return (_THINK_CLOSE if self.thinking else _THINK_OPEN,)
 

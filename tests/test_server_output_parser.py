@@ -24,6 +24,21 @@ class ScannerPolicyTests(unittest.TestCase):
         self.assertIsInstance(_OpenAIStreamParser(), IncrementalScanner)
         self.assertIsInstance(OutputParser(), IncrementalScanner)
 
+    def test_chat_constructor_keeps_parse_tools_as_its_first_argument(self):
+        """The scanner takes `thinking` first; the chat parser always took tools first."""
+
+        parser = _OpenAIStreamParser(True)
+        self.assertTrue(parser.parse_tools)
+        self.assertFalse(parser.thinking)
+        self.assertEqual(
+            parser.feed(TOOL_OPEN + '{"name":"add"}' + TOOL_CLOSE, final=True),
+            [("tool", TOOL_OPEN + '{"name":"add"}' + TOOL_CLOSE)],
+        )
+
+        thinking_parser = _OpenAIStreamParser(False, True)
+        self.assertFalse(thinking_parser.parse_tools)
+        self.assertTrue(thinking_parser.thinking)
+
     def test_chat_degrades_an_unterminated_tool_block_to_text(self):
         parser = _OpenAIStreamParser(parse_tools=True)
 
