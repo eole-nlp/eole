@@ -184,8 +184,11 @@ Rules worth preserving, because each one has a concrete cost when broken:
 : The test suite, run with `pytest` from the repository root. It sits beside
   `eole/` rather than inside it: `find_packages()` excludes it and `MANIFEST.in`
   prunes it, so neither the wheel nor the sdist ships test code or fixtures.
-  Module paths are one level shallower than they look — `Path(__file__).parents[1]`
-  is the repository root, `parents[0]` is `tests/`.
+  It keeps an `__init__.py` on purpose — the GPU workflow selects tests as
+  `python -m unittest tests.test_x`, and a namespace package would lose that
+  selector to any installed `tests` package. Module paths are one level
+  shallower than they look — `Path(__file__).parents[1]` is the repository root,
+  `parents[0]` is `tests/`.
 
 Root modules
 : `eole/__init__.py` reads the `EOLE_*` environment switches and sets the Triton
