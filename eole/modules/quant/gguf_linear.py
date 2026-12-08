@@ -103,7 +103,7 @@ class GGUFLinear(nn.Module):
         self.in_features = in_features
         self.out_features = out_features
 
-        # Quantized weight data – filled by load_safe_state_dict.
+        # Quantized weight data – filled by CheckpointLoader.load.
         # Initialised to a 1-byte placeholder; the actual size depends on the
         # quantisation type and will be set when the shard is loaded.
         self.register_buffer("weight", torch.zeros(1, dtype=torch.uint8))
