@@ -6,10 +6,10 @@ import time
 import sys
 import torch
 import traceback
-from dataclasses import dataclass
 from typing import List, Optional, Tuple, Dict, Any
 
 import eole.utils
+from eole.config.training import TrainingConfig
 from eole.utils.distributed import all_gather_list, all_reduce_and_rescale_tensors
 from eole.utils.loss import LossCompute
 from eole.utils.logging import logger
@@ -17,37 +17,6 @@ from eole.utils.misc import clear_gpu_cache, get_autocast
 from eole.utils.scoring_utils import ScoringPreparator
 from eole.scorers import get_scorers_cls, build_scorers, load_scorer_modules
 from eole.models.model_saver import TP_COL_PARALLEL_LAYERS, TP_ROW_PARALLEL_LAYERS
-
-
-@dataclass
-class TrainerConfig:
-    """Configuration for trainer initialization."""
-
-    norm_method: str = "sents"
-    accum_count: List[int] = None
-    accum_steps: List[int] = None
-    n_gpu: int = 1
-    gpu_rank: int = 1
-    parallel_mode: str = "data_parallel"
-    with_align: bool = False
-    average_decay: float = 0
-    average_every: int = 1
-    dropout: List[float] = None
-    attention_dropout: List[float] = None
-    dropout_steps: List[int] = None
-    zero_out_prompt_loss: bool = False
-    empty_cache_steps: int = 0
-    estim_loss_lambda: List[float] = None
-    estim_loss_lambda_steps: List[int] = None
-
-    def __post_init__(self):
-        self.accum_count = self.accum_count or [1]
-        self.accum_steps = self.accum_steps or [0]
-        self.dropout = self.dropout or [0.3]
-        self.attention_dropout = self.attention_dropout or [0.1]
-        self.dropout_steps = self.dropout_steps or [0]
-        self.estim_loss_lambda = self.estim_loss_lambda or [1.0]
-        self.estim_loss_lambda_steps = self.estim_loss_lambda_steps or [0]
 
 
 class ScheduledParameter:
@@ -225,7 +194,10 @@ class Trainer:
         scoring_preparator,
         valid_scorers,
         optim,
-        config: TrainerConfig,
+        config: TrainingConfig,
+        n_gpu: int,
+        gpu_rank: int,
+        with_align: bool = False,
         report_manager=None,
         model_saver=None,
         earlystopper=None,
@@ -238,6 +210,9 @@ class Trainer:
         self.valid_scorers = valid_scorers
         self.optim = optim
         self.config = config
+        self.n_gpu = n_gpu
+        self.gpu_rank = gpu_rank
+        self.with_align = with_align
         self.report_manager = report_manager
         self.model_saver = model_saver
         self.earlystopper = earlystopper
@@ -256,18 +231,16 @@ class Trainer:
             model=model,
             train_loss=train_loss,
             optim=optim,
-            n_gpu=config.n_gpu,
+            n_gpu=n_gpu,
             parallel_mode=config.parallel_mode,
-            with_align=config.with_align,
+            with_align=with_align,
             zero_out_prompt_loss=config.zero_out_prompt_loss,
             estim_loss_lambda=self.estim_lambda_scheduler.current_value,
             accum_count=int(self.accum_count_scheduler.current_value),
             batch_objective=batch_objective,
         )
 
-        self.gradient_synchronizer = GradientSynchronizer(
-            model=model, n_gpu=config.n_gpu, parallel_mode=config.parallel_mode
-        )
+        self.gradient_synchronizer = GradientSynchronizer(model=model, n_gpu=n_gpu, parallel_mode=config.parallel_mode)
 
         self.model.train()
 
@@ -304,7 +277,7 @@ class Trainer:
             self._update_scheduled_params(step)
 
             # Synchronize normalization across GPUs
-            if self.config.n_gpu > 1 and self.config.parallel_mode == "data_parallel":
+            if self.n_gpu > 1 and self.config.parallel_mode == "data_parallel":
                 normalization = sum(all_gather_list(normalization))
 
             # Core training step (overridable by subclasses)
@@ -325,11 +298,11 @@ class Trainer:
             valid_stats = None
             validation_due = step % valid_steps == 0 if isinstance(valid_steps, int) else step in valid_steps
             if valid_iter is not None and validation_due:
-                if self.config.parallel_mode == "tensor_parallel" or self.config.gpu_rank <= 0:
+                if self.config.parallel_mode == "tensor_parallel" or self.gpu_rank <= 0:
                     valid_stats = self.validate(valid_iter, moving_average=self.moving_average)
 
             # Report step
-            if validation_due and self.config.gpu_rank <= 0:
+            if validation_due and self.gpu_rank <= 0:
                 self._report_step(
                     self.optim.learning_rate(),
                     step,
@@ -417,7 +390,7 @@ class Trainer:
                 oom_occurred = True
 
         # In multi-GPU data parallel, synchronize OOM status across ranks
-        if self.config.n_gpu > 1 and self.config.parallel_mode == "data_parallel":
+        if self.n_gpu > 1 and self.config.parallel_mode == "data_parallel":
             import torch.distributed as dist
 
             oom_tensor = torch.tensor([1 if oom_occurred else 0], dtype=torch.int32, device=torch.cuda.current_device())
@@ -458,7 +431,7 @@ class Trainer:
 
             if self.batch_objective is not None:
                 normalization += self.batch_objective.batch_size(batch)
-            elif self.config.norm_method == "tokens":
+            elif self.config.normalization == "tokens":
                 num_tokens = batch["tgt"][:, 1:].ne(self.train_loss.padding_idx).sum()
                 normalization += num_tokens.item()
                 normalization -= len(batch["tgt"])
@@ -510,7 +483,7 @@ class Trainer:
 
                 with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
                     # F-prop through the model.
-                    model_out, attns, estim = valid_model(src, tgt, src_len, with_align=self.config.with_align)
+                    model_out, attns, estim = valid_model(src, tgt, src_len, with_align=self.with_align)
 
                     # Compute loss.
                     if self.config.zero_out_prompt_loss:
@@ -532,7 +505,7 @@ class Trainer:
                 with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
                     preds, texts_ref, texts_src = self.scoring_preparator.translate(
                         model=self.model,
-                        gpu_rank=self.config.gpu_rank,
+                        gpu_rank=self.gpu_rank,
                         step=self.optim.training_step,
                     )
                 logger.info(
@@ -613,7 +586,7 @@ class Trainer:
                 learning_rate,
                 (None if self.earlystopper is None else self.earlystopper.current_tolerance),
                 report_stats,
-                multigpu=(self.config.n_gpu > 1 and self.config.parallel_mode == "data_parallel"),
+                multigpu=(self.n_gpu > 1 and self.config.parallel_mode == "data_parallel"),
             )
         return report_stats  # Return unchanged if no manager
 
@@ -666,25 +639,7 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None, bat
     )
 
     report_manager = eole.utils.build_report_manager(config, gpu_rank)
-
-    trainer_config = TrainerConfig(
-        norm_method=running_config.normalization,
-        accum_count=running_config.accum_count,
-        accum_steps=running_config.accum_steps,
-        n_gpu=n_gpu,
-        gpu_rank=gpu_rank,
-        parallel_mode=running_config.parallel_mode,
-        with_align=(True if getattr(getattr(config.model, "decoder", None), "lambda_align", 0.0) > 0 else False),
-        average_decay=running_config.average_decay,
-        average_every=running_config.average_every,
-        dropout=running_config.dropout,
-        attention_dropout=running_config.attention_dropout,
-        dropout_steps=running_config.dropout_steps,
-        zero_out_prompt_loss=running_config.zero_out_prompt_loss,
-        empty_cache_steps=running_config.empty_cache_steps,
-        estim_loss_lambda=running_config.estim_loss_lambda,
-        estim_loss_lambda_steps=running_config.estim_loss_lambda_steps,
-    )
+    with_align = bool(getattr(getattr(config.model, "decoder", None), "lambda_align", 0.0) > 0)
 
     if running_config.rl_algorithm is not None:
         return _build_rl_trainer(
@@ -693,7 +648,9 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None, bat
             model,
             vocabs,
             optim,
-            trainer_config,
+            n_gpu,
+            gpu_rank,
+            with_align,
             train_loss,
             valid_loss,
             scoring_preparator,
@@ -710,7 +667,10 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None, bat
         scoring_preparator=scoring_preparator,
         valid_scorers=valid_scorers,
         optim=optim,
-        config=trainer_config,
+        config=running_config,
+        n_gpu=n_gpu,
+        gpu_rank=gpu_rank,
+        with_align=with_align,
         report_manager=report_manager,
         model_saver=model_saver,
         earlystopper=earlystopper,
@@ -724,7 +684,9 @@ def _build_rl_trainer(
     model,
     vocabs,
     optim,
-    trainer_config,
+    n_gpu,
+    gpu_rank,
+    with_align,
     train_loss,
     valid_loss,
     scoring_preparator,
@@ -773,7 +735,10 @@ def _build_rl_trainer(
         scoring_preparator=scoring_preparator,
         valid_scorers=valid_scorers,
         optim=optim,
-        config=trainer_config,
+        config=running_config,
+        n_gpu=n_gpu,
+        gpu_rank=gpu_rank,
+        with_align=with_align,
         rl_loss_compute=rl_loss_compute,
         reward_scorers=reward_scorers,
         rl_reward_metric=running_config.rl_reward_metric,
