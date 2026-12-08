@@ -34,12 +34,14 @@ CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0 BENCH_RUNS=4 MAXLEN=500 CTX=8192 \
     python recipes/qwen4/benchmark.py
 ```
 
-`BENCH_RUNS=4` runs one warmup and three measured requests; the script prints
-each rate and the median of the measured ones. On an RTX 5090 this configuration
-measured 158 to 160 tok/s in a quiet session and 138 to 153 when the machine was
-busy with other work. The box shares its GPU with a desktop session, so compare
-configurations by interleaving them rather than by running them one after the
-other, and treat differences below 5 % between runs as noise.
+`BENCH_RUNS=4` runs one warmup and three measured requests. Throughput counts
+the 499 tokens after the first token of each 500-token response. On a single
+loaded RTX 5090 model, five interleaved warm rounds measured median throughput
+of **155.0 tok/s** with the cleanup, 155.4 tok/s with the previous immediate
+feedback path, and 158.1 tok/s with the previous deferred feedback path. The
+comparison swapped the generator and greedy search paths while holding the
+model and kernels fixed. All runs produced identical token IDs. A separate
+session running the recipe measured 148.7 tok/s with the cleanup.
 
 With a fixed CUDA context, Eole selects extended graph replay, grouped NVFP4
 weight-only decode, and the compatible projection fusions on its own. The

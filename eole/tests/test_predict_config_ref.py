@@ -42,6 +42,14 @@ def test_predict_config_score_level_defaults_to_segment():
     assert cfg.score_level == "segment"
 
 
+def test_predict_config_accepts_legacy_token_feedback():
+    kwargs = dict(_base_kwargs(), defer_token_feedback=True)
+    cfg = PredictConfig.model_validate(kwargs)
+
+    assert kwargs["defer_token_feedback"] is True
+    assert "defer_token_feedback" not in cfg.model_dump()
+
+
 def test_predict_config_accepts_system_score_level():
     cfg = PredictConfig(**_base_kwargs(), score_level="system")
 

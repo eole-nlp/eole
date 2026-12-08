@@ -6,6 +6,17 @@ import torch
 from eole.modules.gated_residual import GatedResidual
 
 
+@torch.inference_mode()
+def test_folded_injection_is_excluded_from_checkpoint():
+    layer = GatedResidual(8, SimpleNamespace(streams=3, rank=4), 1e-6, inject=True).eval()
+    x = torch.randn(1, 1, 24)
+    expected = layer._mix_gate(x)
+    layer.fuse_inject()
+    assert "_mix_inject_weight" in dict(layer.named_buffers())
+    assert "_mix_inject_weight" not in layer.state_dict()
+    torch.testing.assert_close(layer._mix_gate(x), expected)
+
+
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.version.cuda is None,
     reason="requires NVIDIA CUDA",

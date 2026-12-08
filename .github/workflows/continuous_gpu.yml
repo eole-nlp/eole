@@ -20,6 +20,9 @@ on:
       - eole/ops.py
       - eole/config/**
       - eole/predict/continuous*.py
+      - eole/predict/generator.py
+      - eole/predict/greedy_search.py
+      - eole/predict/inference.py
       - eole/utils/request_cache.py
       - eole/utils/decoder_graph.py
       - eole/utils/verifier_cache.py
@@ -27,7 +30,6 @@ on:
       - eole/tests/test_dflash2.py
       - eole/tests/test_qsa_and_gdn_fusions.py
       - eole/triton/**
-      - eole/modules/fp8_kv.py
       - eole/tests/test_fused_decode_defaults.py
       - eole/tests/test_fused_gated_residual.py
       - eole/tests/test_nvfp4_expert_gemv.py
