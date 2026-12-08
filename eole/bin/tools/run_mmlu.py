@@ -11,7 +11,7 @@ from eole.utils.logging import init_logger
 from eole.inference_engine import InferenceEnginePY
 from eole.utils.misc import use_gpu, set_random_seed
 
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 from eole.config.cli import add_model
 from eole.config import get_non_default_values
 from eole.config.run import PredictConfig
@@ -191,7 +191,6 @@ def evaluate(args, data_dir):
     logger.info("total run time %.2f" % (end_time - start_time))
 
 
-@register_bin(name="run_mmlu")
 class RunMMLU(BaseBin):
     @classmethod
     def add_args(cls, parser):

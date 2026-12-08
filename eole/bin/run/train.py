@@ -12,8 +12,7 @@ from eole.utils.logging import init_logger, logger
 from argparse import ArgumentParser
 from eole.train_single import main as single_main
 from eole.config.run import TrainConfig
-from eole.bin import register_bin
-from eole.bin.run import RunBin
+from eole.bin.run.base import RunBin
 
 
 class TrainingMode(Enum):
@@ -177,7 +176,6 @@ def _log_training_summary(config: TrainConfig):
     logger.info("=" * 60)
 
 
-@register_bin(name="train")
 class Train(RunBin):
     """Training command-line interface."""
 

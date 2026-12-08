@@ -3,11 +3,10 @@
 
 import uvicorn
 
-from eole.bin import register_bin, BaseBin
+from eole.bin import BaseBin
 from eole.server.app import create_app
 
 
-@register_bin(name="serve")
 class Serve(BaseBin):
     @classmethod
     def add_args(cls, parser):

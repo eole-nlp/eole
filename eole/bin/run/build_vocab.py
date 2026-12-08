@@ -16,8 +16,7 @@ from eole.constants import CorpusName, CorpusTask
 from collections import Counter
 
 from eole.config.run import BuildVocabConfig
-from eole.bin import register_bin
-from eole.bin.run import RunBin
+from eole.bin.run.base import RunBin
 
 
 MAXBUCKETSIZE = 256000
@@ -242,7 +241,6 @@ def build_vocab_main(config):
         save_counter(tgt_counter, config.tgt_vocab)
 
 
-@register_bin(name="build_vocab")
 class BuildVocab(RunBin):
     config_class = BuildVocabConfig
     require_config = True

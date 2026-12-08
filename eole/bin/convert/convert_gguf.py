@@ -33,7 +33,7 @@ from typing import Optional
 import torch
 
 # Eole Imports
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 from eole.config import recursive_model_fields_set
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
@@ -1794,7 +1794,6 @@ def build_eole_config(
 # ---------------------------------------------------------------------------
 
 
-@register_bin(name="GGUF")
 class GGUFConverter(BaseBin):
     """Convert a GGUF model file to EOLE format.
 

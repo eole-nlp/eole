@@ -9,7 +9,7 @@ import yaml
 from huggingface_hub import snapshot_download
 from safetensors.torch import save_file
 
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 from eole.bin.convert.convert_HF import check_sentencepiece_tokenizer, check_special_tokens, save_vocab
 from eole.constants import TORCH_DTYPES
 
@@ -243,7 +243,6 @@ def _read_encoder_config(assets):
     }, True
 
 
-@register_bin(name="COMET")
 class CometConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):

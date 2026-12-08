@@ -166,13 +166,19 @@ Rules worth preserving, because each one has a concrete cost when broken:
   the shared helpers.
 
 `eole/bin/`
-: The CLI. `main.py` builds the argparse tree from `AVAILABLE_BINS`, which
-  `@register_bin(name=...)` populates at import time. `run/` holds the four
-  user-facing verbs (`train`, `predict`, `build_vocab`, `serve`); `convert/` holds
-  the HF/GGUF/COMET/MetricX checkpoint converters; `model/` holds checkpoint
-  utilities; `tools/` holds standalone evaluation scripts. **Note:** despite the
-  name, `bin/convert/` and `bin/tools/` also contain reusable library code — see
-  the deviations.
+: The CLI. Each command family declares its commands in its own manifest,
+  `eole/bin/<group>/__init__.py`: the name typed on the command line, the module
+  and class that implement it, and its one-line help. `eole/bin/__init__.py`
+  concatenates the manifests into `COMMANDS`, `main.py` builds the argparse tree
+  from it, and `eole/tests/test_bin_registry.py` keeps the manifests in sync with
+  the modules on disk. Name and help live in the manifest rather than on the
+  class because importing a command module costs seconds, and `main.py` imports
+  only the selected one — that is what keeps `eole --help` free of torch. `run/`
+  holds the four user-facing verbs (`train`, `predict`, `build_vocab`, `serve`);
+  `convert/` holds the HF/GGUF/COMET/MetricX checkpoint converters; `model/` holds
+  checkpoint utilities; `tools/` holds standalone evaluation scripts. **Note:**
+  despite the name, `bin/convert/` and `bin/tools/` also contain reusable library
+  code — see the deviations.
 
 `eole/tests/`
 : The test suite. It currently lives inside the installed package.
@@ -195,7 +201,7 @@ pattern for anything new.
 | Decoder type | `eole/decoders/__init__.py` | `str2dec` |
 | Vision→text projector | `eole/adapters/__init__.py` | `str2adapter` |
 | Model architecture | `eole/config/models.py` | `ModelConfig` union + `build_model_config` |
-| CLI command | `eole/bin/<group>/<file>.py` | `@register_bin(name=...)` |
+| CLI command | `eole/bin/<group>/__init__.py` | `COMMANDS` |
 | Text transform | `eole/transforms/<file>.py` | `@register_transform("name")` |
 | Metric | `eole/scorers/<file>.py` | `@register_scorer("name")` |
 | Quantized weight format | `eole/modules/quant/__init__.py` | `QUANT_BACKENDS` / `register_quant_backend` |
@@ -249,7 +255,7 @@ all three.
 | A new MoE execution backend | `modules/moe/expert_execution.py` (`EXPERT_EXECUTORS`) |
 | A new search strategy | `predict/decode_strategy.py` subclass, then the strategy construction in `predict/generator.py` / `translator.py` / `encoder.py` |
 | A new protocol endpoint | `server/<protocol>.py` with a `register_<protocol>(app, server)` function, wired in `server/app.py::create_app` |
-| A new CLI command | a module under `eole/bin/<group>/` with `@register_bin`, `add_args` and `run` |
+| A new CLI command | a module under `eole/bin/<group>/` with `add_args` and `run`, plus an entry in that family's `COMMANDS` manifest |
 | A new text transform | `transforms/<name>.py` with `@register_transform`, then document it in `docs/source/Config/transforms.rst` |
 | A new metric | `scorers/<name>.py` with `@register_scorer` |
 
@@ -274,8 +280,6 @@ These are real today. Listing them keeps the rest of this page trustworthy.
   RNN path and `sparse_activations.py` is used by live attention code.
 - `ops/__init__.py` resolves one name across several implementations at import
   time, and `_CPP_OPS_AVAILABLE` means "extension imported **and** CUDA present".
-- Importing `eole.bin` imports every command module, including torch and the
-  converters, before `--help` prints.
 
 ## Further reading
 

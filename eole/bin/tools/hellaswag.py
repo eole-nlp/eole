@@ -10,7 +10,7 @@ from tqdm import tqdm
 from argparse import ArgumentParser
 from eole.inference_engine import InferenceEnginePY
 
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 from eole.config.cli import add_model
 from eole.config import get_non_default_values
 from eole.config.run import PredictConfig
@@ -93,7 +93,6 @@ def evaluate(config):
         print(f"{total} acc: {correct / total:.4f} " f"acc_norm: {correct_norm}/{total}={correct_norm / total:.4f}")
 
 
-@register_bin(name="eval_hellaswag")
 class EvalHellaswag(BaseBin):
     @classmethod
     def add_args(cls, parser):
