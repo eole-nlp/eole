@@ -46,6 +46,10 @@ SQUARE = {
     "qwen3vl": False,
 }
 
+# Inkling pads to whole patches instead of resizing, so cap the grid: a large
+# photo would otherwise allocate an unbounded vision-tower activation and add
+# more prompt tokens than the KV budget can hold.
+INKLING2_MAX_PATCHES = 4096
 # Pixel budget for Qwen VL smart resize (from preprocessor_config.json size dict).
 # "shortest_edge" = min total pixels; "longest_edge" = max total pixels.
 _QWEN_VL_MIN_PIXELS = 65536  # 256 * 256
@@ -304,10 +308,17 @@ def process_image(
     PILimage = _convert_to_rgb(PILimage)
 
     if adapter == "inkling2":
-        # Pad in pixel space using the reference fill value on its 0–255 scale.
+        # Pad in pixel space using the reference fill value on its 0–255 scale:
+        # -1 normalises to -1.0078 rather than -1, and
+        # test_vision_preprocessing_pads_rectangular_images pins that value.
         width, height = PILimage.size
         w = math.ceil(width / image_patch_size)
         h = math.ceil(height / image_patch_size)
+        if w * h > INKLING2_MAX_PATCHES:
+            raise ValueError(
+                f"inkling2 needs {w * h} patches for a {width}x{height} image at patch size "
+                f"{image_patch_size}, above the {INKLING2_MAX_PATCHES}-patch budget; downscale the image"
+            )
         pixels = np.full((h * image_patch_size, w * image_patch_size, 3), -1, dtype=np.float32)
         pixels[:height, :width] = np.asarray(PILimage)
         return {"image": (pixels / 127.5 - 1).transpose(2, 0, 1), "tokens": "<|unused_200054|>" * (w * h)}

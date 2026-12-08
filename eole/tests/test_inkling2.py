@@ -224,6 +224,36 @@ class TestLoopedDecoder(unittest.TestCase):
         torch.testing.assert_close(pixels[:, 20, 40], torch.tensor([1.0, -1.0, -1.0]))
         torch.testing.assert_close(pixels[:, 21, 40], torch.full((3,), -1.0 - 1 / 127.5))
 
+    def test_vision_preprocessing_rejects_oversized_images(self):
+        from PIL import Image
+
+        from eole.inputters.image_utils import INKLING2_MAX_PATCHES, process_image
+
+        side = int(INKLING2_MAX_PATCHES**0.5)
+        image = Image.new("RGB", (side * 4, side * 4), (0, 0, 0))
+        process_image(image, adapter="inkling2", image_patch_size=4)
+        with self.assertRaisesRegex(ValueError, "above the 4096-patch budget"):
+            process_image(image, adapter="inkling2", image_patch_size=2)
+
+    def test_spatial_merge_projector_grid_shapes(self):
+        from eole.adapters.adapters import SpatialMergeProjector
+
+        config = SimpleNamespace(
+            encoder=SimpleNamespace(patch_size=2, hidden_size=8, projector_hidden_size=6),
+            decoder=SimpleNamespace(hidden_size=5),
+            spatial_merge_size=2,
+        )
+        projector = SpatialMergeProjector(config)
+
+        # (32, 32) and (16, 48) pixels are 16x16 and 8x24 patches: both divide by 2.
+        tokens = torch.randn(1, 16 * 16 + 8 * 24 + 2, 8)
+        output = projector(tokens, [(32, 32), (16, 48)])
+        self.assertEqual(tuple(output.shape), (1, (16 * 16 + 8 * 24) // 4, 5))
+
+        ragged = torch.randn(1, 6 * 5 + 1, 8)
+        with self.assertRaisesRegex(ValueError, "divisible by spatial_merge_size=2"):
+            projector(ragged, [(12, 10)])
+
 
 @unittest.skipUnless(
     torch.version.cuda is not None and torch.cuda.is_available() and torch.cuda.get_device_capability() >= (8, 9),

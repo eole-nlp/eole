@@ -404,8 +404,13 @@ class SpatialMergeProjector(BaseVisionAdapter):
 
     def forward(self, x, image_sizes):
         grids = compute_patch_grid(image_sizes, self.patch_size)
-        patches = x.squeeze(0).split([h * w + 1 for h, w in grids])
         merge = self.merge
+        for h, w in grids:
+            if h % merge or w % merge:
+                raise ValueError(
+                    f"SpatialMergeProjector needs a patch grid divisible by spatial_merge_size=" f"{merge}, got {h}x{w}"
+                )
+        patches = x.squeeze(0).split([h * w + 1 for h, w in grids])
         merged = [
             tokens[1:]
             .reshape(h // merge, merge, w // merge, merge, -1)

@@ -355,8 +355,10 @@ class GeneratorLM(Inference):
                 batch_size != 1
                 or parallel_paths != 1
                 or decode_strategy.return_attention
-                or bool(src.eq(self._tgt_pad_idx).any())
+                or bool((src_len != src.size(1)).any())
             ):
+                # A single sequence is never padded, and the pad id can be a real
+                # token (Inkling pads with <|endoftext|>), so compare lengths.
                 raise ValueError(
                     "Looped decoding requires one unpadded sequence without beam search or attention output"
                 )
@@ -389,7 +391,9 @@ class GeneratorLM(Inference):
             and (block_drafter is not None or len(getattr(self.model, "mtp_heads", [])) > 0)
         )
         if dspark is not None and not use_spec_decoding:
-            raise ValueError("DSpark requires one unpadded sequence and unconstrained greedy decoding")
+            raise ValueError(
+                "DSpark requires one unpadded sequence, greedy decoding, and no presence or frequency penalty"
+            )
         if getattr(self, "dflash2", None) is not None:
             if not (self.top_k == 1 or self.temperature == 0):
                 raise ValueError("DFlash2 supports greedy decoding only (top_k=1 or temperature=0)")

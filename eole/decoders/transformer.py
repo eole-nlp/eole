@@ -1902,7 +1902,6 @@ class TransformerDecoder(DecoderBase):
             self._fixed_visits = False
             self.cache_seqlens = torch.zeros((b,), device=device, dtype=torch.int64)
             return
-        self.flash = self._can_use_flash_cache(dtype, device)
         self.flash = not self.has_indexed_attention and self._can_use_flash_cache(dtype, device)
 
         if self.dynamic_shapes:
