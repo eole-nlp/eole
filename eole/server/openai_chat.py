@@ -5,14 +5,14 @@ import time
 import uuid
 from typing import Any, List, Union, Optional, Literal
 
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
 from eole.utils.logging import logger
 from eole.server.streaming import inference_stream
 from eole.server.tool_parsing import _coerce_tool_inputs_from_schema, _parse_anthropic_response_content
 from eole.server.utils import _log_json_payload, estimate_tokens
-from eole.constants import DefaultTokens
+from eole.server.output_parser import _THINK_CLOSE, _THINK_OPEN, IncrementalScanner
 
 
 class OpenAIFunctionCall(BaseModel):
@@ -177,76 +177,11 @@ def _parse_openai_response_content(text: str, tools=None):
     return content, tool_calls, "tool_calls" if tool_calls else "stop"
 
 
-class _OpenAIStreamParser:
-    """Split model text, reasoning, and complete tool blocks incrementally."""
+class _OpenAIStreamParser(IncrementalScanner):
+    """Chat policy: watch the marker that flips the state, forward reasoning."""
 
-    def __init__(self, parse_tools=False, thinking=False):
-        self.pending = ""
-        self.thinking = thinking
-        self.parse_tools = parse_tools
-        self.tool = ""
-        self.tool_end = None
-        self.tool_was_thinking = False
-
-    def feed(self, chunk: str, final=False):
-        self.pending += chunk
-        result = []
-
-        while self.pending:
-            if self.tool_end:
-                end = self.pending.find(self.tool_end)
-                if end < 0:
-                    if final:
-                        kind = "reasoning" if self.tool_was_thinking else "text"
-                        result.append((kind, (self.tool + self.pending).replace(DefaultTokens.SEP, "\n")))
-                        self.pending = ""
-                        self.tool = ""
-                        self.tool_end = None
-                        break
-                    keep = len(self.tool_end) - 1
-                    self.tool += self.pending[:-keep] if keep else self.pending
-                    self.pending = self.pending[-keep:] if keep else ""
-                    break
-                end += len(self.tool_end)
-                result.append(("tool", (self.tool + self.pending[:end]).replace(DefaultTokens.SEP, "\n")))
-                self.pending = self.pending[end:]
-                self.tool = ""
-                self.tool_end = None
-                continue
-
-            tags = ["</think>" if self.thinking else "<think>", DefaultTokens.SEP]
-            if self.parse_tools:
-                tags.extend(("<tool_call>", "<tool_use"))
-            found = [(self.pending.find(tag), tag) for tag in tags if tag in self.pending]
-            if found:
-                position, tag = min(found)
-                if position:
-                    result.append(("reasoning" if self.thinking else "text", self.pending[:position]))
-                self.pending = self.pending[position + len(tag) :]
-                if tag == "<think>":
-                    self.thinking = True
-                elif tag == "</think>":
-                    self.thinking = False
-                elif tag in ("<tool_call>", "<tool_use"):
-                    self.tool = tag
-                    self.tool_end = "</tool_call>" if tag == "<tool_call>" else "</tool_use>"
-                    self.tool_was_thinking = self.thinking
-                else:
-                    result.append(("reasoning" if self.thinking else "text", "\n"))
-                continue
-
-            keep = 0
-            if not final:
-                max_tag_length = max(map(len, tags))
-                for size in range(1, min(len(self.pending), max_tag_length) + 1):
-                    if any(tag.startswith(self.pending[-size:]) for tag in tags):
-                        keep = size
-            text = self.pending[:-keep] if keep else self.pending
-            self.pending = self.pending[-keep:] if keep else ""
-            if text:
-                result.append(("reasoning" if self.thinking else "text", text))
-            break
-        return result
+    def think_tags(self):
+        return (_THINK_CLOSE if self.thinking else _THINK_OPEN,)
 
 
 def _parse_openai_complete_response(text: str, tools=None, thinking=False):
@@ -427,7 +362,6 @@ def register_openai_chat(app, server):
 
             # Check if n > 1 (multiple completions not supported in simple implementation)
             if request.n > 1:
-                from fastapi.responses import JSONResponse
 
                 return JSONResponse(
                     status_code=400,
@@ -449,7 +383,6 @@ def register_openai_chat(app, server):
             # Ensure model is loaded
             model_id = request.model
             if model_id not in server.models:
-                from fastapi.responses import JSONResponse
 
                 return JSONResponse(
                     status_code=404,
@@ -472,7 +405,6 @@ def register_openai_chat(app, server):
             try:
                 messages, template_tools = _prepare_openai_tool_request(messages, template_tools, template_tool_choice)
             except ValueError as exc:
-                from fastapi.responses import JSONResponse
 
                 return JSONResponse(
                     status_code=400,
@@ -670,7 +602,6 @@ def register_openai_chat(app, server):
 
         except Exception as e:
             logger.error(f"Error in OpenAI chat endpoint: {e}")
-            from fastapi.responses import JSONResponse
 
             return JSONResponse(
                 status_code=500,

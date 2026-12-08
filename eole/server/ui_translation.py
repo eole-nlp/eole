@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from eole.predict.generator import GeneratorLM
+from eole.server.model import require_model
 from eole.server.ui_runtime import event
 
 # Hy-MT2's documented language names; other models can configure their own list.
@@ -213,15 +214,13 @@ def translation_prompt(request, text):
 def register_translation(app, server, workspace):
     @app.post("/ui/translate")
     async def translate(request: TranslationRequest):
-        if request.model not in server.models:
-            raise HTTPException(404, "Unknown model")
+        model = require_model(server, request.model)
         if request.source == request.target:
             raise HTTPException(422, "Choose different source and target languages")
         try:
             document = Document(request.text, request.format)
         except (ValueError, json.JSONDecodeError) as exc:
             raise HTTPException(422, str(exc)) from exc
-        model = server.models[request.model]
 
         async def events():
             started = perf_counter()

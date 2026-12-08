@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from threading import Event
 
 import torch
+from fastapi import HTTPException
 import yaml
 from jinja2.exceptions import TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
@@ -19,6 +20,14 @@ from eole.config.run import PredictConfig
 from eole.utils.logging import logger
 from eole.server.utils import _normalize_developer_role, estimate_tokens
 from eole.server.ui_speculation import capabilities
+
+
+def require_model(server, model_id):
+    """Return the loaded model for *model_id*, or the 404 every route answers with."""
+    model = server.models.get(model_id)
+    if model is None:
+        raise HTTPException(404, "Unknown model")
+    return model
 
 
 class Server(object):

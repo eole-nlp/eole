@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 import eole
+from eole.server.model import require_model
 from eole.server.ui_images import ChatImage, chat_prompt, image_capabilities
 from eole.server.ui_runtime import Workspace, event
 from eole.server.ui_speculation import capabilities, selection
@@ -192,9 +193,7 @@ def register_ui(app, server):
 
     @app.post("/ui/chat")
     async def chat(request: UIChat):
-        if request.model not in server.models:
-            raise HTTPException(404, "Unknown model")
-        model = server.models[request.model]
+        model = require_model(server, request.model)
 
         async def events():
             started = perf_counter()
