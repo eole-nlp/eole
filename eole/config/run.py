@@ -142,6 +142,18 @@ class PredictConfig(
         description="engine to run inference: eole or ct2",
     )
 
+    @field_validator("share_vocab", mode="before")
+    @classmethod
+    def _null_share_vocab_is_false(cls, value):
+        """Keep accepting the ``share_vocab: null`` that existing config files carry.
+
+        This field used to be declared ``bool | None`` here, so a YAML file written
+        against it can hold an explicit null. Such a value never reached the code as
+        a third state (it was falsy, and a checkpoint config overrides it anyway), so
+        it is read as ``False`` rather than rejected.
+        """
+        return False if value is None else value
+
     @model_validator(mode="after")
     def _validate_predict_config(self):
         # Not sure we want to call this at every validation
