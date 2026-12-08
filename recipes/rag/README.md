@@ -130,7 +130,7 @@ identify retrieved evidence, but do not independently verify the generated claim
 Tests without downloads run with:
 
 ```bash
-python -m unittest eole.tests.test_ui_knowledge
+python -m unittest tests.test_ui_knowledge
 ```
 
 PDF extraction tests run when the optional RAG packages and PyMuPDF are installed.
@@ -139,7 +139,7 @@ For an opt-in real embedding/Chroma test (loads or downloads model weights):
 
 ```bash
 OMP_NUM_THREADS=8 EOLE_TEST_RAG_MODEL=google/embeddinggemma-2 \
-  python -m unittest eole.tests.test_knowledge_embedding
+  python -m unittest tests.test_knowledge_embedding
 ```
 
 Set `EOLE_TEST_RAG_CUDA=1` alongside `EOLE_TEST_RAG_MODEL` to verify GPU query

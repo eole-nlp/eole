@@ -41,45 +41,45 @@ def build_test_inputs():
     return [
         {
             "text": "<start_of_turn>user\nList the top 5 countries in Europe with the highest GDP from this image\n{image1}<end_of_turn><start_of_turn>model\n",
-            "images": {"image1": "eole/tests/data/images/gdp.png"},
+            "images": {"image1": "tests/data/images/gdp.png"},
         },
         {
             "text": "<start_of_turn>user\nWhen did things start to go wrong for dark dragon?\n{image1}<end_of_turn><start_of_turn>model\n",
-            "images": {"image1": "eole/tests/data/images/loss_curve.jpg"},
+            "images": {"image1": "tests/data/images/loss_curve.jpg"},
         },
         # {
         #     "text": "<start_of_turn>user\nIs this person really big, or is this building just super small?\n{image1}<end_of_turn><start_of_turn>model\n",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/pisa_2.jpg"
+        #         "image1": "../../tests/data/images/pisa_2.jpg"
         #     }
         # },
         # {
         #     "text": "<start_of_turn>user\nCombine information in both the tables into a single markdown table\n{image1}\n{image2}<end_of_turn><start_of_turn>model\n",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/table1.png",
-        #         "image2": "../../eole/tests/data/images/table2.png",
+        #         "image1": "../../tests/data/images/table1.png",
+        #         "image2": "../../tests/data/images/table2.png",
         #     }
         # },
         # {
         #     "text": "<start_of_turn>user\nCombine information in both the tables into a single markdown table\n{image1}<end_of_turn><start_of_turn>model\n",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/multi-images.png"
+        #         "image1": "../../tests/data/images/multi-images.png"
         #     }
         # },
         # {
         #     "text": "<start_of_turn>user\nDescribe the images.\n{image1}\n{image2}\n{image3}\n{image4}<end_of_turn><start_of_turn>model\n",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/image1.png",
-        #         "image2": "../../eole/tests/data/images/image2.png",
-        #         "image3": "../../eole/tests/data/images/image3.png",
-        #         "image4": "../../eole/tests/data/images/image4.png",
+        #         "image1": "../../tests/data/images/image1.png",
+        #         "image2": "../../tests/data/images/image2.png",
+        #         "image3": "../../tests/data/images/image3.png",
+        #         "image4": "../../tests/data/images/image4.png",
         #     }
         # },
         # {
         #     "text": "<start_of_turn>user\nCombine information in both the tables into a single markdown table\n{image1}{image2}<end_of_turn><start_of_turn>model\n",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/table1.png",
-        #         "image2": "../../eole/tests/data/images/table2.png"
+        #         "image1": "../../tests/data/images/table1.png",
+        #         "image2": "../../tests/data/images/table2.png"
         #     }
         # },
     ]

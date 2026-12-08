@@ -47,7 +47,7 @@ def build_test_inputs():
                 "should be represented using LaTeX format, and the parsing should be "
                 "organized according to the reading order.<｜hy_User｜>"
             ),
-            "images": {"image": "eole/tests/data/images/deepseekpapertable.png"},
+            "images": {"image": "tests/data/images/deepseekpapertable.png"},
         },
         {
             "text": (
@@ -56,7 +56,7 @@ def build_test_inputs():
                 "其 中 页眉、页脚部分忽略，表格用html 格式表达，文档中公式用LATEX格式表示，"
                 "按照阅读顺序组织进行解析。<｜hy_User｜>"
             ),
-            "images": {"image": "eole/tests/data/images/deepseekpapertable.png"},
+            "images": {"image": "tests/data/images/deepseekpapertable.png"},
         },
         {
             "text": (
@@ -64,14 +64,14 @@ def build_test_inputs():
                 "Detect and recognize text in the image, and output the text "
                 "coordinates in a formatted manner.<｜hy_User｜>"
             ),
-            "images": {"image": "eole/tests/data/images/deepseekpaper.png"},
+            "images": {"image": "tests/data/images/deepseekpaper.png"},
         },
         {
             "text": (
                 "<｜hy_begin▁of▁sentence｜><｜hy_place▁holder▁no▁3｜>{image}"
                 "检测并识别图片中的文字，将文本坐标格式化输出。<｜hy_User｜>"
             ),
-            "images": {"image": "eole/tests/data/images/deepseekpaper.png"},
+            "images": {"image": "tests/data/images/deepseekpaper.png"},
         },
     ]
 

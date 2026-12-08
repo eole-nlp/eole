@@ -9,7 +9,7 @@ endpoint belongs.
 
 Before sending a PR, please do this checklist first:
 
-- Please run `eole/tests/pull_request_check.sh` and fix any errors. When adding new functionality, also add tests to this script. Included checks:
+- Please run `tests/pull_request_check.sh` and fix any errors. When adding new functionality, also add tests to this script. Included checks:
     1. black and flake8 check for coding style;
     2. unittest;
     3. continuous integration tests listed in `.github/workflows/push.yml`.

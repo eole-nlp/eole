@@ -43,7 +43,7 @@ python recipes/deepseekocr/test_inference.py
 ```
 
 The script prints OCR and grounded Markdown outputs for two bundled images in
-`eole/tests/data/images`.
+`tests/data/images`.
 
 ## Convert a PDF to Markdown
 

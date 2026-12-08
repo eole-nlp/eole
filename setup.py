@@ -93,7 +93,7 @@ setup(
     long_description=long_description,
     long_description_content_type="text/markdown",
     version="0.6.8",
-    packages=find_packages(),
+    packages=find_packages(exclude=["tests", "tests.*"]),
     license_files=["LICENSE.md", "licenses/dflash-MIT.txt", "licenses/vllm-Apache-2.0.txt"],
     package_data={"eole.server": ["web/*"]},
     ext_modules=ext_modules,

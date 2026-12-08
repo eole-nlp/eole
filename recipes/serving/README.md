@@ -475,7 +475,7 @@ torch.compile programs and CUDA graphs.
 
 ## Automated GPU correctness tests
 
-`eole.tests.test_continuous_gpu` uses small, explicitly initialized Eole decoders
+`tests.test_continuous_gpu` uses small, explicitly initialized Eole decoders
 with real FlashAttention and FLA kernels, not a fake runner or downloaded weights.
 Both attention-only and GDN models compare mixed-position batched logits and
 KV/recurrent/convolution state against independent ordinary decoding with BF16
@@ -491,9 +491,9 @@ inference; this does not assert universal bit-identity on arbitrary checkpoints.
 ```bash
 CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=1 EOLE_COMPILE_MODE=0 \
 EOLE_REQUIRE_GPU_TESTS=1 python -m unittest -v \
-  eole.tests.test_continuous_gpu \
-  eole.tests.test_continuous_mtp_gpu \
-  eole.tests.test_request_cache.RequestRotaryCudaTests
+  tests.test_continuous_gpu \
+  tests.test_continuous_mtp_gpu \
+  tests.test_request_cache.RequestRotaryCudaTests
 ```
 
 This requires matching Eole CUDA ops, FlashAttention and FLA in the environment.

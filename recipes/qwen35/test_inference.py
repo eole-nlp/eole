@@ -36,11 +36,11 @@ def build_test_inputs():
     return [
         {
             "text": "<|im_start|>user\nList the top 5 countries in Europe with the highest GDP from this image.\n{image1}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
-            "images": {"image1": "eole/tests/data/images/gdp.png"},
+            "images": {"image1": "tests/data/images/gdp.png"},
         },
         {
             "text": "<|im_start|>user\nWhen did things start to go wrong for dark dragon?\n{image1}<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
-            "images": {"image1": "eole/tests/data/images/loss_curve.jpg"},
+            "images": {"image1": "tests/data/images/loss_curve.jpg"},
         },
     ]
 
