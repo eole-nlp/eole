@@ -170,7 +170,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
   `eole/bin/<group>/__init__.py`: the name typed on the command line, the module
   and class that implement it, and its one-line help. `eole/bin/__init__.py`
   concatenates the manifests into `COMMANDS`, `main.py` builds the argparse tree
-  from it, and `eole/tests/test_bin_registry.py` keeps the manifests in sync with
+  from it, and `tests/test_bin_registry.py` keeps the manifests in sync with
   the modules on disk. Name and help live in the manifest rather than on the
   class because importing a command module costs seconds, and `main.py` imports
   only the selected one — that is what keeps `eole --help` free of torch. `run/`
@@ -180,8 +180,12 @@ Rules worth preserving, because each one has a concrete cost when broken:
   despite the name, `bin/convert/` and `bin/tools/` also contain reusable library
   code — see the deviations.
 
-`eole/tests/`
-: The test suite. It currently lives inside the installed package.
+`tests/`
+: The test suite, run with `pytest` from the repository root. It sits beside
+  `eole/` rather than inside it: `find_packages()` excludes it and `MANIFEST.in`
+  prunes it, so neither the wheel nor the sdist ships test code or fixtures.
+  Module paths are one level shallower than they look — `Path(__file__).parents[1]`
+  is the repository root, `parents[0]` is `tests/`.
 
 Root modules
 : `eole/__init__.py` reads the `EOLE_*` environment switches and sets the Triton

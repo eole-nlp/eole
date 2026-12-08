@@ -23,7 +23,7 @@ python recipes/qwen35/test_inference2.py  # text generation
 python recipes/qwen35/test_stream.py      # live text streaming
 ```
 
-The first script prints one response per image in `eole/tests/data/images`.
+The first script prints one response per image in `tests/data/images`.
 The second prints a generated passage. Adjust GPU ranks, generation length, and
 model paths in the scripts to fit your hardware.
 

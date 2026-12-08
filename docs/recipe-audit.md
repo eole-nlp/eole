@@ -31,7 +31,7 @@ Validation completed: 39 configuration schema checks, including six fragments
 merged with required parent fields; four server model configurations; three
 image runner configurations and fixture paths; helper fixture checks; modified
 shell/Python syntax and formatting; local Markdown links and whitespace.
-The CI entry point `python eole/tests/test_recipes.py recipes` also passes.
+The CI entry point `python tests/test_recipes.py recipes` also passes.
 The Qwen3.8 validation-runner YAML uses its own shared schema, rather than being
 interpreted as a prediction config.
 

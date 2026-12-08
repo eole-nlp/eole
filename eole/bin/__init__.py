@@ -18,7 +18,7 @@ Names and help text are declared here rather than read from the command classes
 because importing a command module costs seconds (torch, huggingface_hub, ...):
 the manifests are what let ``eole --help`` describe every command without
 importing any. Group packages must import their command modules lazily for the
-same reason; ``eole/tests/test_bin_registry.py`` enforces both properties.
+same reason; ``tests/test_bin_registry.py`` enforces both properties.
 """
 
 import os

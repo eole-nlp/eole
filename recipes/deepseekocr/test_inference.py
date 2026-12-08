@@ -38,19 +38,19 @@ def build_test_inputs():
     return [
         {
             "text": "{image}\nFree OCR.",
-            "images": {"image": "eole/tests/data/images/deepseekpaper.png"},
+            "images": {"image": "tests/data/images/deepseekpaper.png"},
         },
         {
             "text": "{image}\n<|grounding|>Convert the document to markdown.",
-            "images": {"image": "eole/tests/data/images/deepseekpaper.png"},
+            "images": {"image": "tests/data/images/deepseekpaper.png"},
         },
         {
             "text": "{image}\nFree OCR.",
-            "images": {"image": "eole/tests/data/images/deepseekpapertable.png"},
+            "images": {"image": "tests/data/images/deepseekpapertable.png"},
         },
         {
             "text": "{image}\n<|grounding|>Convert the document to markdown.",
-            "images": {"image": "eole/tests/data/images/deepseekpapertable.png"},
+            "images": {"image": "tests/data/images/deepseekpapertable.png"},
         },
     ]
 

@@ -1,1 +1,3 @@
 recursive-include csrc *.cu *.cpp *.cuh *.h *.hpp
+# test fixtures stay in the repository, not in the sdist
+prune tests

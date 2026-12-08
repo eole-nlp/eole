@@ -26,24 +26,24 @@ on:
       - eole/utils/request_cache.py
       - eole/utils/decoder_graph.py
       - eole/utils/verifier_cache.py
-      - eole/tests/test_continuous*gpu.py
-      - eole/tests/test_dflash2.py
-      - eole/tests/test_inkling2.py
-      - eole/tests/test_dspark.py
+      - tests/test_continuous*gpu.py
+      - tests/test_dflash2.py
+      - tests/test_inkling2.py
+      - tests/test_dspark.py
       - eole/triton/nvfp4_moe.py
-      - eole/tests/test_native_fp4_moe.py
+      - tests/test_native_fp4_moe.py
       - eole/triton/looped_decode.py
       - eole/triton/looped_decoder.py
       - eole/triton/relative_attention.py
       - eole/triton/block_float_moe.py
-      - eole/tests/test_qsa_and_gdn_fusions.py
+      - tests/test_qsa_and_gdn_fusions.py
       - eole/triton/**
-      - eole/tests/test_fused_decode_defaults.py
-      - eole/tests/test_fused_gated_residual.py
-      - eole/tests/test_nvfp4_expert_gemv.py
-      - eole/tests/test_router_fusions.py
-      - eole/tests/test_fp8_kv.py
-      - eole/tests/test_request_cache.py
+      - tests/test_fused_decode_defaults.py
+      - tests/test_fused_gated_residual.py
+      - tests/test_nvfp4_expert_gemv.py
+      - tests/test_router_fusions.py
+      - tests/test_fp8_kv.py
+      - tests/test_request_cache.py
       - csrc/**
       - .github/workflows/continuous_gpu.yml
 
@@ -86,21 +86,21 @@ jobs:
       - name: Compare real decoder states, logits and scheduler output
         run: |
           "$TEST_PYTHON" -m unittest -v \
-            eole.tests.test_continuous_gpu \
-            eole.tests.test_continuous_mtp_gpu \
-            eole.tests.test_continuous_dflash2_gpu \
-            eole.tests.test_fp8_kv \
-            eole.tests.test_inkling2 \
-            eole.tests.test_dspark \
-            eole.tests.test_native_fp4_moe \
-            eole.tests.test_qsa_and_gdn_fusions \
-            eole.tests.test_dflash2.TestDFlash2.test_batched_rope_matches_independent_rows \
-            eole.tests.test_dflash2.TestDFlash2.test_arbitrary_block_ring_writes_preserve_uncommitted_slots \
-            eole.tests.test_request_cache.RequestRotaryCudaTests \
-            eole.tests.test_router_fusions
+            tests.test_continuous_gpu \
+            tests.test_continuous_mtp_gpu \
+            tests.test_continuous_dflash2_gpu \
+            tests.test_fp8_kv \
+            tests.test_inkling2 \
+            tests.test_dspark \
+            tests.test_native_fp4_moe \
+            tests.test_qsa_and_gdn_fusions \
+            tests.test_dflash2.TestDFlash2.test_batched_rope_matches_independent_rows \
+            tests.test_dflash2.TestDFlash2.test_arbitrary_block_ring_writes_preserve_uncommitted_slots \
+            tests.test_request_cache.RequestRotaryCudaTests \
+            tests.test_router_fusions
       - name: Compare the decode kernels with the aten expressions they replace
         run: |
           "$TEST_PYTHON" -m pytest -q \
-            eole/tests/test_nvfp4_expert_gemv.py \
-            eole/tests/test_fused_gated_residual.py \
-            eole/tests/test_fused_decode_defaults.py
+            tests/test_nvfp4_expert_gemv.py \
+            tests/test_fused_gated_residual.py \
+            tests/test_fused_decode_defaults.py
