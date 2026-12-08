@@ -254,28 +254,32 @@ def _map_anthropic_to_eole_settings(request: AnthropicMessagesRequest) -> dict:
     return settings
 
 
-def register_anthropic(app, server):
-    def _anthropic_model_info(model_id: str, model_obj) -> dict:
-        """Return a single Anthropic-format model descriptor."""
-        max_tokens, max_input_tokens = model_obj.get_model_limits()
-        if not model_obj.loaded:
-            settings = getattr(model_obj, "pre_config", {})
-            max_tokens = int(settings.get("max_length", max_tokens) or 0)
-            context = int(settings.get("context_length", 0) or 0)
-            if context:
-                max_input_tokens = max(0, context - max_tokens)
-        return {
-            "id": model_id,
-            "type": "model",
-            "display_name": model_id,
-            "created_at": "1970-01-01T00:00:00Z",
-            "max_input_tokens": max_input_tokens,
-            "max_tokens": max_tokens,
-        }
+def _anthropic_model_info(model_id: str, model_obj) -> dict:
+    """Return a single Anthropic-format model descriptor."""
+    max_tokens, max_input_tokens = model_obj.get_model_limits()
+    if not model_obj.loaded:
+        settings = getattr(model_obj, "pre_config", {})
+        max_tokens = int(settings.get("max_length", max_tokens) or 0)
+        context = int(settings.get("context_length", 0) or 0)
+        if context:
+            max_input_tokens = max(0, context - max_tokens)
+    return {
+        "id": model_id,
+        "type": "model",
+        "display_name": model_id,
+        "created_at": "1970-01-01T00:00:00Z",
+        "max_input_tokens": max_input_tokens,
+        "max_tokens": max_tokens,
+    }
 
-    @app.get("/v1/models")
-    @app.get("/anthropic/v1/models")
-    async def anthropic_list_models():
+
+class AnthropicRoutes:
+    """Anthropic-compatible model discovery, token counting and Messages API."""
+
+    def __init__(self, server):
+        self.server = server
+
+    async def anthropic_list_models(self):
         """
         Anthropic-compatible model listing endpoint.
 
@@ -284,14 +288,12 @@ def register_anthropic(app, server):
         generation budget (``max_tokens``).
         """
         data = []
-        for model_id, model_obj in server.models.items():
-            if model_obj.loaded or getattr(server, "model_policy", None) in ("single", "keep_loaded"):
+        for model_id, model_obj in self.server.models.items():
+            if model_obj.loaded or getattr(self.server, "model_policy", None) in ("single", "keep_loaded"):
                 data.append(_anthropic_model_info(model_id, model_obj))
         return {"data": data}
 
-    @app.get("/v1/models/{model_id:path}")
-    @app.get("/anthropic/v1/models/{model_id:path}")
-    async def anthropic_get_model(model_id: str):
+    async def anthropic_get_model(self, model_id: str):
         """
         Anthropic-compatible single-model info endpoint.
 
@@ -303,10 +305,10 @@ def register_anthropic(app, server):
         and ``max_tokens`` derived from the model's inference configuration.
         """
 
-        if model_id in server.models:
+        if model_id in self.server.models:
             resolved_id = model_id
-        elif server.models:
-            resolved_id = next(iter(server.models))
+        elif self.server.models:
+            resolved_id = next(iter(self.server.models))
         else:
             return JSONResponse(
                 status_code=404,
@@ -318,14 +320,12 @@ def register_anthropic(app, server):
                     },
                 },
             )
-        model_obj = server.models[resolved_id]
-        if not model_obj.loaded and getattr(server, "model_policy", None) is None:
-            await server.maybe_load_model(resolved_id)
+        model_obj = self.server.models[resolved_id]
+        if not model_obj.loaded and getattr(self.server, "model_policy", None) is None:
+            await self.server.maybe_load_model(resolved_id)
         return _anthropic_model_info(resolved_id, model_obj)
 
-    @app.post("/v1/messages/count_tokens")
-    @app.post("/anthropic/v1/messages/count_tokens")
-    async def anthropic_count_tokens(request: AnthropicMessagesRequest):
+    async def anthropic_count_tokens(self, request: AnthropicMessagesRequest):
         """
         Anthropic-compatible token-counting endpoint.
 
@@ -339,9 +339,9 @@ def register_anthropic(app, server):
         """
 
         model_id = request.model
-        if model_id not in server.models:
-            if server.models:
-                resolved_id = next(iter(server.models))
+        if model_id not in self.server.models:
+            if self.server.models:
+                resolved_id = next(iter(self.server.models))
             else:
                 return JSONResponse(
                     status_code=404,
@@ -356,8 +356,8 @@ def register_anthropic(app, server):
         else:
             resolved_id = model_id
 
-        await server.maybe_load_model(resolved_id)
-        model_obj = server.models[resolved_id]
+        await self.server.maybe_load_model(resolved_id)
+        model_obj = self.server.models[resolved_id]
         if not model_obj.loaded:
             model_obj.load()
 
@@ -375,9 +375,7 @@ def register_anthropic(app, server):
         input_tokens = model_obj.count_tokens(chat_input)
         return {"input_tokens": input_tokens}
 
-    @app.post("/v1/messages", response_model=AnthropicMessagesResponse)
-    @app.post("/anthropic/v1/messages", response_model=AnthropicMessagesResponse)
-    async def anthropic_messages(request: AnthropicMessagesRequest):
+    async def anthropic_messages(self, request: AnthropicMessagesRequest):
         """
         Anthropic Messages API compatible endpoint.
 
@@ -399,12 +397,12 @@ def register_anthropic(app, server):
             # Resolve model
             # ----------------------------------------------------------------
             model_id = request.model
-            if model_id not in server.models:
-                if server.models:
+            if model_id not in self.server.models:
+                if self.server.models:
                     # Accept any Claude / Anthropic alias and resolve to the
                     # first configured server model, echoing the alias back in
                     # the response (mirrors llama.cpp behaviour).
-                    resolved_id = next(iter(server.models))
+                    resolved_id = next(iter(self.server.models))
                 else:
                     return JSONResponse(
                         status_code=404,
@@ -451,8 +449,8 @@ def register_anthropic(app, server):
             # ----------------------------------------------------------------
             settings = _map_anthropic_to_eole_settings(request)
 
-            await server.maybe_load_model(resolved_id)
-            model_obj = server.models[resolved_id]
+            await self.server.maybe_load_model(resolved_id)
+            model_obj = self.server.models[resolved_id]
             if not model_obj.loaded:
                 model_obj.load()
 
@@ -662,3 +660,16 @@ def register_anthropic(app, server):
                     "error": {"type": "api_error", "message": str(e)},
                 },
             )
+
+
+def register_anthropic(app, server):
+    """Wire the Anthropic-compatible routes onto *app*."""
+    routes = AnthropicRoutes(server)
+    app.get("/anthropic/v1/models")(routes.anthropic_list_models)
+    app.get("/v1/models")(routes.anthropic_list_models)
+    app.get("/anthropic/v1/models/{model_id:path}")(routes.anthropic_get_model)
+    app.get("/v1/models/{model_id:path}")(routes.anthropic_get_model)
+    app.post("/anthropic/v1/messages/count_tokens")(routes.anthropic_count_tokens)
+    app.post("/v1/messages/count_tokens")(routes.anthropic_count_tokens)
+    app.post("/anthropic/v1/messages", response_model=AnthropicMessagesResponse)(routes.anthropic_messages)
+    app.post("/v1/messages", response_model=AnthropicMessagesResponse)(routes.anthropic_messages)
