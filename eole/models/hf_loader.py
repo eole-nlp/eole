@@ -36,6 +36,7 @@ from eole.bin.convert.HF_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
 from eole.inputters.inputter import vocabs_to_dict, dict_to_vocabs
+from eole.models.checkpoint_io import CheckpointLoader
 from eole.utils.logging import logger
 
 
@@ -43,7 +44,7 @@ class _InMemoryTensorStore:
     """Mimics the ``safetensors.safe_open`` interface but keeps tensors in RAM.
 
     An instance of this class is passed to
-    :meth:`~eole.models.model.BaseModel._load_parameters_by_module` in place of
+    :meth:`~eole.models.checkpoint_io.CheckpointLoader.load_shards` in place of
     a real safetensors file handle so that the existing weight-loading machinery
     can be reused without modification.
     """
@@ -224,9 +225,9 @@ class HFLoader:
         train_config, vocabs_dict, f, keys_shard = HFLoader.load(model_id, token=token)
 
     The returned ``f`` and ``keys_shard`` have the same interface as those
-    produced by :meth:`~eole.models.model.BaseModel._load_safetensors_shards`
-    and can be passed directly to
-    :meth:`~eole.models.model.BaseModel._load_parameters_by_module`.
+    produced by :func:`~eole.models.checkpoint_io.load_safetensors_shards` and
+    can be passed directly to
+    :meth:`~eole.models.checkpoint_io.CheckpointLoader.load_shards`.
     """
 
     def __init__(self, model_id: str, token: str | None = None):
@@ -456,7 +457,7 @@ def load_hf_model(running_config, device_id: int = 0):
         tuple: ``(model, vocabs, model_config)`` — same shape as the tuple
         returned by :meth:`~eole.models.model.BaseModel.for_inference`.
     """
-    from eole.models.model import get_model_class
+    from eole.models.registry import get_model_class
     from eole.config.data import NestedAllTransformsConfig
 
     model_id = running_config.model_path[0]
@@ -520,18 +521,9 @@ def load_hf_model(running_config, device_id: int = 0):
 
     # ---- Load weights from in-memory store -----------------------------------
     logger.info("Loading weights from HuggingFace model into EOLE model")
-    dtype = getattr(running_config, "storage_dtype", torch.float32)
-    if device == torch.device("cpu"):
-        tp_offset = 0
-    buf_list = [name for name, _ in model.named_buffers()]
-
-    model._validate_packed_quantization_selection(keys_shard)
-    keyfound = model._load_parameters_by_module(
-        f, keys_shard, {}, buf_list, device, dtype, tp_offset, True, running_config
+    CheckpointLoader(model, running_config=running_config, vocabs=vocabs).load_shards(
+        f, keys_shard, device=device, tp_offset=tp_offset, strict=True
     )
-    model._report_extra_keys(keys_shard, keyfound, buf_list)
-    model._reset_lora_to_fp32()
-    model._reset_invfreq_to_fp32(buf_list)
 
     # ---- Inference-specific finalization ------------------------------------
     model._prepare_for_inference(running_config)

@@ -7,7 +7,8 @@ from unittest.mock import patch
 import torch
 
 from eole.config.models import TransformerEncoderDecoderScorerModelConfig
-from eole.models.model import EncoderDecoderScoringModel, get_model_class
+from eole.models.model import EncoderDecoderScoringModel
+from eole.models.registry import get_model_class
 from eole.predict import get_infer_class
 from eole.predict.encoder_decoder_scorer import EncoderDecoderScorer
 from eole.utils.metricx_scorer import metricx_input_templates

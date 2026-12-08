@@ -1,5 +1,5 @@
 import torch
-from eole.models.model import get_model_class
+from eole.models.registry import get_model_class
 from eole.models.model_saver import get_metadata
 from eole.inputters.inputter import dict_to_vocabs
 

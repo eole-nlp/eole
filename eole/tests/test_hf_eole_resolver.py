@@ -7,7 +7,7 @@ from unittest.mock import MagicMock, patch
 
 from eole.config.run import PredictConfig
 from eole.models.hf_resolver import is_hf_model_directory, resolve_preconverted_eole_hf_repo
-from eole.models.model import get_model_class
+from eole.models.registry import get_model_class
 from eole.predict import build_predictor, get_infer_class
 from eole.scorers.eole_comet import _resolve_model_dir as resolve_comet_model_dir
 from eole.scorers.eole_metricx import _resolve_model_dir as resolve_metricx_model_dir

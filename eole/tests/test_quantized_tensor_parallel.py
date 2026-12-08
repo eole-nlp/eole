@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import torch
 from torch import nn
 
+from eole.models.checkpoint_io import CheckpointLoader
 from eole.models.model import BaseModel, MTPDraftingMixin
 from eole.modules.quant.marlin_linear import MarlinQuantLinear
 from eole.modules.quant.quantization_loading import slice_gptq_checkpoint
@@ -43,8 +44,9 @@ class TestPackedTensorParallel(unittest.TestCase):
     def load(self, module, tensors, rank, base_name):
         model = BaseModel.__new__(BaseModel)
         nn.Module.__init__(model)
+        loader = CheckpointLoader(model)
         for name, tensor in tensors.items():
-            BaseModel._load_param(model, base_name, module, name, getattr(module, name), [], tensor, rank)
+            loader._load_param(base_name, module, name, getattr(module, name), [], tensor, rank)
 
     def test_both_ranks_preserve_column_and_row_projections(self):
         for bits in (4, 8):
@@ -82,8 +84,8 @@ class TestPackedTensorParallel(unittest.TestCase):
         tensors["bias"] = torch.arange(128).half()
         model = BaseModel.__new__(BaseModel)
         nn.Module.__init__(model)
-        BaseModel._load_param(
-            model, "linear_query", module, "bias", module.bias, ["linear_query.bias"], tensors["bias"], 1
+        CheckpointLoader(model)._load_param(
+            "linear_query", module, "bias", module.bias, ["linear_query.bias"], tensors["bias"], 1
         )
         torch.testing.assert_close(module.bias, tensors["bias"][64:])
         self.load(module, {k: v for k, v in tensors.items() if k != "bias"}, 1, "linear_query")
