@@ -79,11 +79,11 @@ class Dataset(Config):
     )
     path_src: str | None = Field(
         default=None,
-        description="Path to the source file, or to a whitespace-separated list of source files.",
+        description="Path to the source file: a single file, or a ``hf://`` dataset field.",
     )
     path_tgt: str | None = Field(
         default=None,
-        description="Path to the target file, or to a whitespace-separated list of target files.",
+        description="Path to the target file: a single file, or a ``hf://`` dataset field.",
     )
     path_sco: str | None = Field(
         default=None,

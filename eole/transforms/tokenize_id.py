@@ -71,6 +71,10 @@ class HuggingfaceTokenizer(IntTokenizerTransform):
             logger.info(f"Initialized tokenizers from HF model: {self.huggingface_model}")
         else:
             raise RuntimeError(f"Either model_name or path must be configured for {self.name} transform")
+        if self.max_length is not None:
+            # without this the option is accepted and silently ignored
+            self.tokenizer.enable_truncation(max_length=self.max_length)
+            logger.info(f"Truncating tokenized examples to {self.max_length} tokens")
         """
         Previous version from FH
         # https://github.com/huggingface/transformers/issues/22794#issuecomment-2092623992
