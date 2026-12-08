@@ -1,5 +1,5 @@
 import ast
-from typing import Dict, Union, Literal, Any, Annotated, List
+from typing import Dict, Union, Literal, Any, Annotated, List, ClassVar
 from pydantic import (
     Field,
     field_validator,
@@ -814,22 +814,39 @@ class BaseModelConfig(Config):
             return w
         return v
 
-    # @field_validator("decoder", mode="before")
-    # @classmethod
-    # def str_to_dict(cls, v) -> Dict:
-    #     if isinstance(v, str):
-    #         return eval(v)
-    #     return v
-
     architecture: str | None = None
+
+    # Each architecture sets the two attributes below and inherits the validators
+    # that consume them, so the encoder/decoder types are forced in one place.
+    # None leaves the corresponding section untouched.
+    _architecture_name: ClassVar[str] = "custom"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = (None, None)
 
     @model_validator(mode="before")
     @classmethod
     def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
+        """Tag the config with its architecture when the input does not say."""
+        if isinstance(data, dict) and "architecture" not in data:
+            data["architecture"] = cls._architecture_name
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def encoder_decoder_type(cls, data: Any) -> Any:
+        """Force the encoder and decoder types of this architecture.
+
+        A section passed inline (``{"encoder": {...}}``) is completed rather than
+        replaced, so the input may still tune it.
+        """
+        if not isinstance(data, dict):
             return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "custom"
+        for section, section_type in zip(("encoder", "decoder"), cls._encoder_decoder_types):
+            if section_type is None:
+                continue
+            if section in data:
+                data[section][section + "_type"] = section_type
+            else:
+                data[section] = {section + "_type": section_type}
         return data
 
     def update_model_opts(self):
@@ -947,60 +964,15 @@ class CustomModelConfig(TransformerConfig, BaseModelConfig):
 class RnnModelConfig(RnnConfig, BaseModelConfig):
     architecture: Literal["rnn"] = Field(default="rnn")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "rnn"
-        else:
-            data["encoder"] = {"encoder_type": "rnn"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "rnn"
-        else:
-            data["decoder"] = {"decoder_type": "rnn"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "rnn"
-        return data
+    _architecture_name: ClassVar[str] = "rnn"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("rnn", "rnn")
 
 
 class CnnModelConfig(CnnConfig, BaseModelConfig):
     architecture: Literal["cnn"] = Field(default="cnn")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # we shall probably factorize this in BaseModelConfig
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "cnn"
-        else:
-            data["encoder"] = {"encoder_type": "cnn"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "cnn"
-        else:
-            data["decoder"] = {"decoder_type": "cnn"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "cnn"
-        return data
+    _architecture_name: ClassVar[str] = "cnn"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("cnn", "cnn")
 
 
 class TransformerModelConfig(TransformerConfig, BaseModelConfig):
@@ -1010,30 +982,8 @@ class TransformerModelConfig(TransformerConfig, BaseModelConfig):
 
     architecture: Literal["transformer"] = Field(default="transformer")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "transformer"
-        else:
-            data["encoder"] = {"encoder_type": "transformer"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer"
-        return data
+    _architecture_name: ClassVar[str] = "transformer"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", "transformer")
 
     @model_validator(mode="after")
     def _validate_transformer(self):
@@ -1050,26 +1000,8 @@ class TransformerLMModelConfig(TransformerConfig, BaseModelConfig):
     # force encoder to None in TransformerLM case
     encoder: None = Field(default=None, description="Major parameters of an encoder.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer_lm"
-        return data
+    _architecture_name: ClassVar[str] = "transformer_lm"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = (None, "transformer")
 
     @model_validator(mode="after")
     def _validate_transformer(self):
@@ -1082,30 +1014,8 @@ class VisionTransformerLMModelConfig(TransformerConfig, BaseModelConfig):
 
     adapter: str | None = Field(default="llava", description="Adapter type to use in the model.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "vision"
-        else:
-            data["encoder"] = {"encoder_type": "vision"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "vision_transformer_lm"
-        return data
+    _architecture_name: ClassVar[str] = "vision_transformer_lm"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("vision", "transformer")
 
     @model_validator(mode="after")
     def _validate_vision_transformer(self):
@@ -1147,29 +1057,8 @@ class WhisperModelConfig(TransformerConfig, BaseModelConfig):
         description="Median filter width for word-level timestamp smoothing.",
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "audio"
-        else:
-            data["encoder"] = {"encoder_type": "audio"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "whisper"
-        return data
+    _architecture_name: ClassVar[str] = "whisper"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("audio", "transformer")
 
 
 class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
@@ -1182,26 +1071,8 @@ class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
     # force decoder to None in TransformerEncoder case
     decoder: None = Field(default=None, description="Major parameters of a decoder.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "transformer"
-        else:
-            data["encoder"] = {"encoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer_encoder"
-        return data
+    _architecture_name: ClassVar[str] = "transformer_encoder"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", None)
 
     @model_validator(mode="after")
     def _validate_transformer(self):
@@ -1254,25 +1125,8 @@ class TransformerEncoderScorerModelConfig(BaseModelConfig):
         default="XLMRobertaForMaskedLM"
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "transformer"
-        else:
-            data["encoder"] = {"encoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer_encoder_scorer"
-        return data
+    _architecture_name: ClassVar[str] = "transformer_encoder_scorer"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", None)
 
     @model_validator(mode="after")
     def sync_family_fields(self):
@@ -1316,14 +1170,7 @@ class TransformerEncoderDecoderScorerModelConfig(TransformerModelConfig):
     max_length: int = Field(default=1536)
     output_scale: bool = Field(default=True)
 
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer_encoder_decoder_scorer"
-        return data
+    _architecture_name: ClassVar[str] = "transformer_encoder_decoder_scorer"
 
     @model_validator(mode="after")
     def validate_decoder_scoring(self):
