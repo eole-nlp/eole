@@ -354,6 +354,10 @@ async def unlocked():
     yield
 
 
+class _BadRequest(Exception):
+    """A request the endpoint refuses with a 400 before the stream starts."""
+
+
 class ResponsesRoutes:
     """OpenAI Responses API endpoint, addressable by name."""
 
@@ -364,13 +368,31 @@ class ResponsesRoutes:
 
     async def responses(self, request: ResponsesRequest):
         try:
+            model, prepared = await self._prepare(request)
+            settings = self._settings(model, request, prepared["budget"])
+        except _BadRequest as exc:
+            return JSONResponse(
+                status_code=400, content={"error": {"type": "invalid_request_error", "message": str(exc)}}
+            )
+        continuous = getattr(model.engine, "continuous", None)
+        lock = self.locks.setdefault(request.model, asyncio.Lock()) if continuous is None else unlocked()
+        events = self._events(model, request, prepared, settings, lock)
+        if request.stream:
+            return StreamingResponse(
+                _sse(events),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        return await _final_response(events)
+
+    async def _prepare(self, request: ResponsesRequest):
+        """Resolve the model and the prompt, or refuse the request with a 400."""
+        try:
             messages = responses_messages(request)
             tools, schemas, custom, choice = responses_tools(request)
         except (ValueError, KeyError, TypeError) as exc:
             logger.warning("Responses request rejected: %s", exc)
-            return JSONResponse(
-                status_code=400, content={"error": {"type": "invalid_request_error", "message": str(exc)}}
-            )
+            raise _BadRequest(str(exc)) from exc
         if request.model not in self.server.models:
             raise HTTPException(status_code=404, detail=f"Model '{request.model}' not found")
         await self.server.maybe_load_model(request.model)
@@ -379,22 +401,11 @@ class ResponsesRoutes:
             prompt = model.apply_chat_template(messages, tools=tools or None, tool_choice=choice)
         except TemplateError as exc:
             logger.warning("Responses chat-template error: %s", exc)
-            return JSONResponse(
-                status_code=400,
-                content={"error": {"type": "invalid_request_error", "message": str(exc)}},
-            )
+            raise _BadRequest(str(exc)) from exc
         max_output, max_input = model.get_model_limits()
         budget = request.max_output_tokens or max_output
         if budget > max_output:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": f"max_output_tokens exceeds server maximum ({max_output})",
-                    }
-                },
-            )
+            raise _BadRequest(f"max_output_tokens exceeds server maximum ({max_output})")
         input_tokens = model.count_tokens(prompt)
         logger.info(
             "Responses request: model=%s input_tokens=%d max_output_tokens=%d tools=%d stream=%s",
@@ -405,15 +416,19 @@ class ResponsesRoutes:
             request.stream,
         )
         if max_input > 0 and input_tokens > max_input:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": f"Input exceeds context window ({max_input} input tokens)",
-                    }
-                },
-            )
+            raise _BadRequest(f"Input exceeds context window ({max_input} input tokens)")
+        prepared = dict(
+            prompt=prompt,
+            schemas=schemas,
+            custom=custom,
+            budget=budget,
+            input_tokens=input_tokens,
+        )
+        return model, prepared
+
+    @staticmethod
+    def _settings(model, request: ResponsesRequest, budget):
+        """Map the request onto decoding settings the engine accepts."""
         settings = {"max_length": budget}
         if request.temperature is not None:
             settings["temperature"] = request.temperature
@@ -427,55 +442,59 @@ class ResponsesRoutes:
             try:
                 continuous.validate(settings)
             except ValueError as exc:
-                return JSONResponse(
-                    status_code=400, content={"error": {"type": "invalid_request_error", "message": str(exc)}}
-                )
-        lock = self.locks.setdefault(request.model, asyncio.Lock()) if continuous is None else unlocked()
+                raise _BadRequest(str(exc)) from exc
+        return settings
 
-        async def events():
-            state, parser = ResponseEvents(request, schemas, custom), OutputParser()
-            for event in state.start():
-                yield event
-            # Serialize this endpoint's requests; a disconnected client must not
-            # release the engine while its worker is still generating.
-            async with lock:
-                generation_stats = {}
-                async with inference_stream(
-                    model.engine, prompt, settings, generation_stats=generation_stats
-                ) as chunks:
-                    raw = []
-                    try:
-                        async for chunk in chunks:
-                            raw.append(chunk)
-                            for kind, value in parser.feed(chunk):
-                                for event in state.accept(kind, value):
-                                    yield event
-                        for kind, value in parser.feed("", final=True):
+    async def _events(self, model, request: ResponsesRequest, prepared, settings, lock):
+        """Stream the response events, serialized per model."""
+        state, parser = ResponseEvents(request, prepared["schemas"], prepared["custom"]), OutputParser()
+        for event in state.start():
+            yield event
+        # Serialize this endpoint's requests; a disconnected client must not
+        # release the engine while its worker is still generating.
+        async with lock:
+            generation_stats = {}
+            async with inference_stream(
+                model.engine, prepared["prompt"], settings, generation_stats=generation_stats
+            ) as chunks:
+                raw = []
+                try:
+                    async for chunk in chunks:
+                        raw.append(chunk)
+                        for kind, value in parser.feed(chunk):
                             for event in state.accept(kind, value):
                                 yield event
-                        output_tokens = generation_stats.get("output_tokens", model.count_tokens("".join(raw)))
-                        incomplete = not generation_stats.get("stopped_on_eos", False) and output_tokens >= budget
-                        for event in state.finish(
-                            input_tokens, output_tokens, incomplete=incomplete, generation_stats=generation_stats
-                        ):
+                    for kind, value in parser.feed("", final=True):
+                        for event in state.accept(kind, value):
                             yield event
-                    except Exception as exc:
-                        yield state.fail(exc)
+                    output_tokens = generation_stats.get("output_tokens", model.count_tokens("".join(raw)))
+                    incomplete = (
+                        not generation_stats.get("stopped_on_eos", False) and output_tokens >= prepared["budget"]
+                    )
+                    for event in state.finish(
+                        prepared["input_tokens"],
+                        output_tokens,
+                        incomplete=incomplete,
+                        generation_stats=generation_stats,
+                    ):
+                        yield event
+                except Exception as exc:
+                    yield state.fail(exc)
 
-        if request.stream:
 
-            async def sse():
-                async for event in events():
-                    yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+async def _sse(events):
+    """Encode response events as server-sent events."""
+    async for event in events:
+        yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
-            return StreamingResponse(
-                sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-            )
-        final = None
-        async for event in events():
-            if event["type"] in ("response.completed", "response.incomplete", "response.failed"):
-                final = event["response"]
-        return JSONResponse(content=final, status_code=500 if final["status"] == "failed" else 200)
+
+async def _final_response(events):
+    """Drain the events and return the closing response as JSON."""
+    final = None
+    async for event in events:
+        if event["type"] in ("response.completed", "response.incomplete", "response.failed"):
+            final = event["response"]
+    return JSONResponse(content=final, status_code=500 if final["status"] == "failed" else 200)
 
 
 def register_responses(app, server):

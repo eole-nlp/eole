@@ -351,6 +351,72 @@ def map_openai_to_eole_settings(openai_request: OpenAIChatRequest) -> dict:
     return settings
 
 
+def _openai_error(status_code, message, error_type="invalid_request_error", code=None):
+    """Build the OpenAI-shaped error body the chat endpoint returns."""
+    error = {"message": message, "type": error_type}
+    if code is not None:
+        error["code"] = code
+    return JSONResponse(status_code=status_code, content={"error": error})
+
+
+def _content_as_str(content):
+    """Normalise a message content to plain text: it can be None or multipart."""
+    if content is None:
+        return ""
+    if isinstance(content, list):
+        return " ".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in content)
+    return str(content)
+
+
+class _ChatStreamEncoder:
+    """Turn parser output into OpenAI stream chunks, numbering the tool calls."""
+
+    def __init__(self, completion_id, created_ts, model_id, tools):
+        self.completion_id = completion_id
+        self.created_ts = created_ts
+        self.model_id = model_id
+        self.tools = tools
+        self.tool_index = 0
+        self.emitted_tool_call = False
+
+    def _data(self, delta):
+        chunk = OpenAIStreamChunk(
+            id=self.completion_id,
+            created=self.created_ts,
+            model=self.model_id,
+            choices=[OpenAIStreamChoice(index=0, delta=delta)],
+        )
+        return f"data: {chunk.model_dump_json()}\n\n"
+
+    def feed(self, parts):
+        """Yield the SSE payloads of the parts a parser produced."""
+        for kind, value in parts:
+            if kind == "reasoning":
+                yield self._data(OpenAIStreamDelta(reasoning_content=value))
+            elif kind == "text":
+                yield self._data(OpenAIStreamDelta(content=value))
+            else:
+                yield from self._tool_call_data(value)
+
+    def _tool_call_data(self, value):
+        """Yield the content then the tool-call payloads of a parsed tool block."""
+        content, tool_calls, _ = _parse_openai_response_content(value, self.tools)
+        if content:
+            yield self._data(OpenAIStreamDelta(content=content))
+        if not tool_calls:
+            return
+        yield self._data(
+            OpenAIStreamDelta(
+                tool_calls=[
+                    {"index": self.tool_index + index, **tool_call.model_dump()}
+                    for index, tool_call in enumerate(tool_calls)
+                ]
+            )
+        )
+        self.tool_index += len(tool_calls)
+        self.emitted_tool_call = True
+
+
 class OpenAIChatRoutes:
     """OpenAI-compatible chat completions, one method per endpoint family."""
 
@@ -364,255 +430,147 @@ class OpenAIChatRoutes:
         for OpenAI or other LLM APIs.
         """
         try:
-            # _log_json_payload("INCOMING REQUEST [openai]", request.model_dump())
-
-            # Check if n > 1 (multiple completions not supported in simple implementation)
             if request.n > 1:
-
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": {
-                            "message": "Multiple completions (n > 1) not yet supported",
-                            "type": "invalid_request_error",
-                            "code": "multiple_completions_not_supported",
-                        }
-                    },
+                return _openai_error(
+                    400,
+                    "Multiple completions (n > 1) not yet supported",
+                    code="multiple_completions_not_supported",
                 )
-
-            # Convert OpenAI messages to the format expected by your engine
             messages = _openai_messages_for_template(request.messages)
-
-            # Map OpenAI parameters to Eole settings
             settings = map_openai_to_eole_settings(request)
-
-            # Ensure model is loaded
             model_id = request.model
             if model_id not in self.server.models:
-
-                return JSONResponse(
-                    status_code=404,
-                    content={
-                        "error": {
-                            "message": f"Model '{model_id}' not found",
-                            "type": "invalid_request_error",
-                            "code": "model_not_found",
-                        }
-                    },
-                )
-
+                return _openai_error(404, f"Model '{model_id}' not found", code="model_not_found")
             await self.server.maybe_load_model(model_id)
-
-            # Forward tools/tool_choice to the chat template if provided.
-            template_tools = request.tools or None
-            template_tool_choice = request.tool_choice or None
-            enable_thinking = _openai_thinking_enabled(request)
-            reasoning_effort = _openai_reasoning_effort(request)
+            tools = request.tools or None
+            tool_choice = request.tool_choice or None
             try:
-                messages, template_tools = _prepare_openai_tool_request(messages, template_tools, template_tool_choice)
+                messages, tools = _prepare_openai_tool_request(messages, tools, tool_choice)
             except ValueError as exc:
-
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "error": {
-                            "message": str(exc),
-                            "type": "invalid_request_error",
-                            "code": "invalid_tool_choice",
-                        }
-                    },
-                )
-
-            # ----------------------------------------------------------------
-            # Streaming path
-            # ----------------------------------------------------------------
-            if request.stream:
-                model_obj = self.server.models[model_id]
-                if not model_obj.loaded:
-                    model_obj.load()
-
-                chat_input = model_obj.apply_chat_template(
-                    messages,
-                    tools=template_tools,
-                    tool_choice=template_tool_choice,
-                    enable_thinking=enable_thinking,
-                    reasoning_effort=reasoning_effort,
-                )
-                prompt_opens_thinking = _chat_prompt_opens_thinking(chat_input)
-                completion_id = f"chatcmpl-{uuid.uuid4().hex[:8]}"
-                created_ts = int(time.time())
-
-                async def _stream_sse():
-                    """Async generator that yields SSE-formatted data lines."""
-                    async with inference_stream(model_obj.engine, chat_input, settings) as chunks:
-                        # First chunk: role announcement
-                        first_chunk = OpenAIStreamChunk(
-                            id=completion_id,
-                            created=created_ts,
-                            model=model_id,
-                            choices=[
-                                OpenAIStreamChoice(
-                                    index=0,
-                                    delta=OpenAIStreamDelta(role="assistant"),
-                                )
-                            ],
-                        )
-                        yield f"data: {first_chunk.model_dump_json()}\n\n"
-
-                        parser = _OpenAIStreamParser(parse_tools=bool(template_tools), thinking=prompt_opens_thinking)
-                        raw_chunks: list = []
-                        tool_index = 0
-                        emitted_tool_call = False
-
-                        def _stream_parts(parts):
-                            nonlocal tool_index, emitted_tool_call
-                            for kind, value in parts:
-                                if kind == "reasoning":
-                                    delta = OpenAIStreamDelta(reasoning_content=value)
-                                elif kind == "text":
-                                    delta = OpenAIStreamDelta(content=value)
-                                else:
-                                    tool_content, tool_calls, _ = _parse_openai_response_content(value, template_tools)
-                                    if tool_content:
-                                        content_chunk = OpenAIStreamChunk(
-                                            id=completion_id,
-                                            created=created_ts,
-                                            model=model_id,
-                                            choices=[
-                                                OpenAIStreamChoice(
-                                                    index=0,
-                                                    delta=OpenAIStreamDelta(content=tool_content),
-                                                )
-                                            ],
-                                        )
-                                        yield f"data: {content_chunk.model_dump_json()}\n\n"
-                                    if not tool_calls:
-                                        continue
-                                    delta = OpenAIStreamDelta(
-                                        tool_calls=[
-                                            {"index": tool_index + index, **tool_call.model_dump()}
-                                            for index, tool_call in enumerate(tool_calls)
-                                        ]
-                                    )
-                                    tool_index += len(tool_calls)
-                                    emitted_tool_call = True
-                                chunk = OpenAIStreamChunk(
-                                    id=completion_id,
-                                    created=created_ts,
-                                    model=model_id,
-                                    choices=[OpenAIStreamChoice(index=0, delta=delta)],
-                                )
-                                yield f"data: {chunk.model_dump_json()}\n\n"
-
-                        async for item in chunks:
-                            raw_chunks.append(item)
-                            for event in _stream_parts(parser.feed(item)):
-                                yield event
-                        for event in _stream_parts(parser.feed("", final=True)):
-                            yield event
-
-                        _log_json_payload("MODEL RESPONSE [openai stream]", "".join(raw_chunks))
-
-                        # Final chunk with finish_reason
-                        final_chunk = OpenAIStreamChunk(
-                            id=completion_id,
-                            created=created_ts,
-                            model=model_id,
-                            choices=[
-                                OpenAIStreamChoice(
-                                    index=0,
-                                    delta=OpenAIStreamDelta(),
-                                    finish_reason="tool_calls" if emitted_tool_call else "stop",
-                                )
-                            ],
-                        )
-                        final_data = f"data: {final_chunk.model_dump_json()}\n\n"
-                        # _log_json_payload("SERVER RESPONSE [openai stream final chunk]", final_chunk.model_dump())
-                        yield final_data
-                        yield "data: [DONE]\n\n"
-
-                return StreamingResponse(
-                    _stream_sse(),
-                    media_type="text/event-stream",
-                    headers={
-                        "Cache-Control": "no-cache",
-                        "X-Accel-Buffering": "no",
-                    },
-                )
-
-            # ----------------------------------------------------------------
-            # Non-streaming path
-            # ----------------------------------------------------------------
+                return _openai_error(400, str(exc), code="invalid_tool_choice")
             model_obj = self.server.models[model_id]
-            chat_input = model_obj.apply_chat_template(
-                messages,
-                tools=template_tools,
-                tool_choice=template_tool_choice,
-                enable_thinking=enable_thinking,
-                reasoning_effort=reasoning_effort,
-            )
-            prompt_opens_thinking = _chat_prompt_opens_thinking(chat_input)
-            scores, preds = await model_obj.infer_async(
-                inputs=chat_input,
-                settings=settings,
-                is_chat=False,
-            )
-
-            # Calculate token usage (rough estimation)
-            # content can be None (tool-call-only message) or a list (multipart);
-            # normalise to plain text for token counting.
-            def _content_as_str(c):
-                if c is None:
-                    return ""
-                if isinstance(c, list):
-                    return " ".join(p.get("text", "") if isinstance(p, dict) else str(p) for p in c)
-                return str(c)
-
-            prompt_text = " ".join([_content_as_str(msg.content) for msg in request.messages])
-            prompt_tokens = estimate_tokens(prompt_text)
-            completion_text = preds[0][0] if preds and preds[0] else ""
-            completion_tokens = estimate_tokens(completion_text)
-            response_content, reasoning_content, response_tool_calls, finish_reason = _parse_openai_complete_response(
-                completion_text, template_tools, thinking=prompt_opens_thinking
-            )
-
-            _log_json_payload("MODEL RESPONSE [openai]", completion_text)
-
-            # Build OpenAI-compatible response
-            response = OpenAIChatResponse(
-                id=f"chatcmpl-{uuid.uuid4().hex[:8]}",
-                object="chat.completion",
-                created=int(time.time()),
-                model=model_id,
-                choices=[
-                    OpenAIChoice(
-                        index=0,
-                        message=OpenAIMessage(
-                            role="assistant",
-                            content=response_content,
-                            reasoning_content=reasoning_content,
-                            tool_calls=response_tool_calls or None,
-                        ),
-                        finish_reason=finish_reason,
-                    )
-                ],
-                usage=OpenAIUsage(
-                    prompt_tokens=prompt_tokens,
-                    completion_tokens=completion_tokens,
-                    total_tokens=prompt_tokens + completion_tokens,
-                ),
-            )
-
-            # _log_json_payload("SERVER RESPONSE [openai]", response.model_dump())
-            return response
-
+            if request.stream:
+                return self._stream_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
+            return await self._completion_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
         except Exception as e:
             logger.error(f"Error in OpenAI chat endpoint: {e}")
+            return _openai_error(500, str(e), error_type="internal_error", code="internal_error")
 
-            return JSONResponse(
-                status_code=500,
-                content={"error": {"message": str(e), "type": "internal_error", "code": "internal_error"}},
+    @staticmethod
+    def _chat_input(model_obj, request, messages, tools, tool_choice):
+        """Render the conversation with the controls the request asked the template for."""
+        return model_obj.apply_chat_template(
+            messages,
+            tools=tools,
+            tool_choice=tool_choice,
+            enable_thinking=_openai_thinking_enabled(request),
+            reasoning_effort=_openai_reasoning_effort(request),
+        )
+
+    def _stream_response(self, model_obj, model_id, request, messages, settings, tools, tool_choice):
+        """Answer the request with an SSE stream of chat chunks."""
+        if not model_obj.loaded:
+            model_obj.load()
+        chat_input = self._chat_input(model_obj, request, messages, tools, tool_choice)
+        return StreamingResponse(
+            self._stream_events(model_obj, model_id, chat_input, settings, tools),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    async def _stream_events(self, model_obj, model_id, chat_input, settings, tools):
+        """Async generator that yields SSE-formatted data lines."""
+        completion_id = f"chatcmpl-{uuid.uuid4().hex[:8]}"
+        created_ts = int(time.time())
+        prompt_opens_thinking = _chat_prompt_opens_thinking(chat_input)
+        async with inference_stream(model_obj.engine, chat_input, settings) as chunks:
+            # First chunk: role announcement
+            first_chunk = OpenAIStreamChunk(
+                id=completion_id,
+                created=created_ts,
+                model=model_id,
+                choices=[
+                    OpenAIStreamChoice(
+                        index=0,
+                        delta=OpenAIStreamDelta(role="assistant"),
+                    )
+                ],
             )
+            yield f"data: {first_chunk.model_dump_json()}\n\n"
+
+            parser = _OpenAIStreamParser(parse_tools=bool(tools), thinking=prompt_opens_thinking)
+            stream = _ChatStreamEncoder(completion_id, created_ts, model_id, tools)
+            raw_chunks: list = []
+            async for item in chunks:
+                raw_chunks.append(item)
+                for event in stream.feed(parser.feed(item)):
+                    yield event
+            for event in stream.feed(parser.feed("", final=True)):
+                yield event
+
+            _log_json_payload("MODEL RESPONSE [openai stream]", "".join(raw_chunks))
+
+            # Final chunk with finish_reason
+            final_chunk = OpenAIStreamChunk(
+                id=completion_id,
+                created=created_ts,
+                model=model_id,
+                choices=[
+                    OpenAIStreamChoice(
+                        index=0,
+                        delta=OpenAIStreamDelta(),
+                        finish_reason="tool_calls" if stream.emitted_tool_call else "stop",
+                    )
+                ],
+            )
+            final_data = f"data: {final_chunk.model_dump_json()}\n\n"
+            yield final_data
+            yield "data: [DONE]\n\n"
+
+    async def _completion_response(self, model_obj, model_id, request, messages, settings, tools, tool_choice):
+        """Answer the request with a single chat completion."""
+        chat_input = self._chat_input(model_obj, request, messages, tools, tool_choice)
+        prompt_opens_thinking = _chat_prompt_opens_thinking(chat_input)
+        scores, preds = await model_obj.infer_async(
+            inputs=chat_input,
+            settings=settings,
+            is_chat=False,
+        )
+        prompt_tokens = estimate_tokens(" ".join(_content_as_str(msg.content) for msg in request.messages))
+        completion_text = preds[0][0] if preds and preds[0] else ""
+        completion_tokens = estimate_tokens(completion_text)
+        content, reasoning_content, response_tool_calls, finish_reason = _parse_openai_complete_response(
+            completion_text, tools, thinking=prompt_opens_thinking
+        )
+
+        _log_json_payload("MODEL RESPONSE [openai]", completion_text)
+
+        return OpenAIChatResponse(
+            id=f"chatcmpl-{uuid.uuid4().hex[:8]}",
+            object="chat.completion",
+            created=int(time.time()),
+            model=model_id,
+            choices=[
+                OpenAIChoice(
+                    index=0,
+                    message=OpenAIMessage(
+                        role="assistant",
+                        content=content,
+                        reasoning_content=reasoning_content,
+                        tool_calls=response_tool_calls or None,
+                    ),
+                    finish_reason=finish_reason,
+                )
+            ],
+            usage=OpenAIUsage(
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_tokens=prompt_tokens + completion_tokens,
+            ),
+        )
 
 
 def register_openai_chat(app, server):
