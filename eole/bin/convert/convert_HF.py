@@ -1345,6 +1345,307 @@ def check_conversion_equality(hf, conversion_details, target_dtype):
     return mismatches
 
 
+@dataclass(frozen=True)
+class _LayerPosition:
+    """Where an eole layer sits in the output, and where its source tensors start."""
+
+    section: str
+    index: int
+    layer_offset: int
+    source_layer_offset: int
+    hf_prefix: str
+    eole_prefix: str
+
+
+@dataclass
+class _LayerTensor:
+    """One eole tensor read from a source layer, ready to be written to a shard."""
+
+    eole_key: str
+    tensor: torch.Tensor
+    source_key: str
+    source_map: Optional[str]
+    context: dict
+    preserve_dtype: bool
+    source_keys: set
+
+
+class _ShardWriter:
+    """Write the tensors of one output shard and record how each one was produced."""
+
+    def __init__(self, model_config, output_path, params, target_dtype, preserve_dtype_weights, consumed, details):
+        self.model_config = model_config
+        self.output_path = output_path
+        self.params = params
+        self.target_dtype = target_dtype
+        self.preserve_dtype_weights = preserve_dtype_weights
+        self.consumed = consumed
+        self.details = details
+        self.store = _StreamingTensorStore(output_path + ".part")
+
+    def has(self, eole_key):
+        """Tell whether this shard already holds ``eole_key``."""
+        return eole_key in self.store.keys()
+
+    def add(self, eole_key, tensor, source_key, source_map, context, special=None, preserve_dtype=None):
+        """Write one tensor, keeping the first source that produced a given key."""
+        if self.has(eole_key):
+            return False
+        self.store[eole_key] = tensor
+        detail = {
+            "shard_path": self.output_path,
+            "eole_key": eole_key,
+            "srckey": source_key,
+            "srcmap": source_map,
+            "context": context,
+            "special": special,
+        }
+        if preserve_dtype is not None:
+            detail["preserve_dtype"] = preserve_dtype
+        self.details.append(detail)
+        return True
+
+    def cast(self, tensor, preserve_dtype):
+        """Cast a floating tensor to the requested dtype unless it must stay as-is."""
+        if self.target_dtype is not None and tensor.is_floating_point() and not preserve_dtype:
+            return tensor.to(self.target_dtype)
+        return tensor
+
+    def save(self, shard):
+        print("Saving output model shard: %d" % shard)
+        self.store.save(self.output_path)
+
+
+def _checkpoint_keys(checkpoint):
+    """List the tensor names held by one source checkpoint file."""
+    if isinstance(checkpoint, dict):
+        return set(checkpoint.keys())
+    with safetensors.safe_open(checkpoint, framework="pt", device="cpu") as handle:
+        return set(handle.keys())
+
+
+def _shard_key_maps(model_config, mappings):
+    """Build the decoder key map and the set of tensors whose dtype must be preserved."""
+    decoder_mapping = {}
+    preserve_dtype_weights = set(mappings.get("decoder_preserve_dtype", ()))
+    for target, source in mappings.get("decoder", {}).items():
+        if target.startswith(".mlp.experts."):
+            expert = target.split(".")[3]
+            if expert.isdigit() and int(expert) >= model_config.get("num_experts", 0):
+                continue
+        decoder_mapping[target] = source
+    for target, (source, config_name) in mappings.get("decoder_sharded_weights", {}).items():
+        count = model_config["decoder"][config_name]["shards"]
+        for index in range(count):
+            target_key = f"{target}{index}."
+            decoder_mapping[target_key] = f"{source}{index}."
+            preserve_dtype_weights.add(target_key)
+    return decoder_mapping, preserve_dtype_weights
+
+
+def _mtp_first_layer(hf, model_config):
+    """Source index of the first MTP head, which follows the decoder and encoder layers."""
+    mtp_start = KEY_MAPS[hf.arch].get("mtp_layer_start", None)
+    if mtp_start is not None:
+        return mtp_start
+    if "encoder" in model_config:
+        return max(model_config["layers"], model_config.get("encoder", {}).get("layers", 0))
+    return model_config["layers"]
+
+
+def _layer_prefix_mapping(hf, mtp_first_layer):
+    """Sources and destinations of the four sections a checkpoint can stack."""
+    return (
+        ("encoder", hf.encoder_layer_prefix, "encoder.transformer_layers.", 0, 0),
+        ("encoder.sam", hf.encoder_sam_layer_prefix, "encoder.sam.blocks.", 0, 0),
+        ("decoder", hf.decoder_layer_prefix, "decoder.transformer_layers.", 0, 0),
+        (
+            "mtp",
+            hf.mtp_layer_prefix,
+            "mtp_heads.",
+            mtp_first_layer,
+            mtp_first_layer if hf.mtp_layer_prefix == "mtp.layers." else 0,
+        ),
+    )
+
+
+def _section_takes_layer(model_config, section, layer_index, layer_offset):
+    """Tell whether a source layer index belongs to the section being mapped."""
+    if section == "mtp":
+        num_mtp = model_config.get("decoder", {}).get("num_mtp_heads", model_config.get("num_mtp_heads", 0)) or 0
+        return layer_offset <= layer_index < layer_offset + num_mtp
+    if section == "decoder":
+        return layer_index < model_config["layers"]
+    return True
+
+
+def _source_context(model_config, section):
+    """Values a source transformation may reference by name."""
+    hidden_size = (
+        model_config["hidden_size"]
+        if section.startswith("decoder") or section == "mtp"
+        else model_config["encoder"]["hidden_size"]
+    )
+    return {
+        "hidden_size": hidden_size,
+        "transformer_ff": model_config["transformer_ff"],
+        "moe_transformer_ff": model_config.get("decoder", {}).get(
+            "moe_transformer_ff",
+            model_config.get("moe_transformer_ff", 0),
+        ),
+    }
+
+
+def _read_layer_tensor(writer, position, target, source, param, checkpoint, ckpt_keys, cache):
+    """Read and rename one eole tensor of one source layer, or None when it is absent."""
+    srckey, srcmap = source if isinstance(source, tuple) else (source, None)
+    if srckey.endswith("."):
+        srckey = srckey + param
+    full_srckey = position.hf_prefix + str(position.index - position.source_layer_offset) + srckey
+
+    # Cache raw tensors read from this checkpoint+layer to avoid re-reading the
+    # same stacked tensor (e.g. mlp.experts.gate_up_proj) hundreds of times when
+    # splitting MoE expert weights.
+    if full_srckey not in cache:
+        if full_srckey not in ckpt_keys:
+            cache[full_srckey] = None
+        elif srcmap is not None:
+            cache[full_srckey] = get_weight(checkpoint, full_srckey)
+    if full_srckey in cache:
+        w = cache[full_srckey]
+    else:
+        w = get_weight(checkpoint, full_srckey)
+    if w is None:
+        return None
+
+    source_keys = checkpoint.source_keys(full_srckey) if isinstance(checkpoint, CompressedCheckpoint) else {full_srckey}
+    if srcmap is not None:
+        context = _source_context(writer.model_config, position.section)
+        w = eval("w" + srcmap, {"w": w, **context}).contiguous()
+    else:
+        context = {}
+    compressed_float = isinstance(checkpoint, FloatCheckpoint) and param in (
+        "qweight",
+        "scales",
+        "weight_global_scale",
+        "input_global_scale",
+    )
+    preserve_dtype = compressed_float or target in writer.preserve_dtype_weights
+    w = writer.cast(w, preserve_dtype)
+    target_key = target + param if target.endswith(".") else target
+    return _LayerTensor(
+        eole_key=position.eole_prefix + str(position.index - position.layer_offset) + target_key,
+        tensor=w,
+        source_key=full_srckey,
+        source_map=srcmap,
+        context=context,
+        preserve_dtype=preserve_dtype,
+        source_keys=source_keys,
+    )
+
+
+def _layer_tensors(writer, position, key_map, checkpoint, ckpt_keys, cache):
+    """Read every eole tensor of one source layer, in mapping order."""
+    tensors = []
+    for target, source in key_map.items():
+        # Some mapping entries only describe a module prefix, not a convertible tensor.
+        if not isinstance(source, (str, tuple)):
+            continue
+        for param in writer.params:
+            tensor = _read_layer_tensor(writer, position, target, source, param, checkpoint, ckpt_keys, cache)
+            if tensor is not None:
+                tensors.append(tensor)
+    return tensors
+
+
+def _write_gemma4_value_from_key(writer, hf, position, tensor):
+    """Tie linear_values to linear_keys where Gemma4 stores no v_proj (k_equal_v)."""
+    if ".self_attn.linear_keys." not in tensor.eole_key:
+        return
+    if position.section != "decoder" or hf.arch not in ("Gemma4ForCausalLM", "Gemma4ForConditionalGeneration"):
+        return
+    if not hf.config.get("text_config", hf.config).get("attention_k_eq_v", False):
+        return
+    layer_types = writer.model_config.get("decoder", {}).get("layer_types", [])
+    if position.index >= len(layer_types) or layer_types[position.index] != "full_attention":
+        return
+    writer.add(
+        tensor.eole_key.replace(".self_attn.linear_keys.", ".self_attn.linear_values."),
+        tensor.tensor,
+        tensor.source_key,
+        tensor.source_map,
+        tensor.context,
+        special="gemma4_kv_eq",
+    )
+
+
+def _write_layer_tensors(writer, hf, position, key_map, checkpoint, ckpt_keys, cache):
+    """Write every eole tensor of one source layer for one section."""
+    for tensor in _layer_tensors(writer, position, key_map, checkpoint, ckpt_keys, cache):
+        writer.consumed.update(tensor.source_keys)
+        if not writer.add(
+            tensor.eole_key,
+            tensor.tensor,
+            tensor.source_key,
+            tensor.source_map,
+            tensor.context,
+            preserve_dtype=tensor.preserve_dtype,
+        ):
+            continue
+        _write_gemma4_value_from_key(writer, hf, position, tensor)
+
+
+def _write_packed_generator(writer, hf, srckey, srcmap):
+    """Write the parts of a compressed vocabulary head, and tell whether one was written."""
+    for param, source_key, value, source_keys in compressed_vocabulary_tensors(hf, srckey, srcmap, writer.params):
+        writer.consumed.update(source_keys)
+        writer.add("generator." + param, value, source_key, None, {})
+    return writer.has("generator.qweight")
+
+
+def _write_model_level_tensor(writer, hf, target, srckey, srcmap):
+    """Write one tensor that lives outside the transformer layers."""
+    checkpoint = hf.checkpoint_for_tensor(srckey)
+    if checkpoint is None:
+        return
+    w = get_weight(checkpoint, srckey)
+    if w is None:
+        return
+    writer.consumed.add(srckey)
+    context = {
+        "hidden_size": writer.model_config["hidden_size"],
+        "transformer_ff": writer.model_config["transformer_ff"],
+    }
+    if srcmap is not None:
+        w = eval("w" + srcmap, {"w": w, **context}).contiguous()
+    w = writer.cast(w, preserve_dtype=False)
+    special = None
+    if target == "encoder.class_embedding.weight":
+        w = w.unsqueeze(0)
+        special = "unsqueeze(0)"
+    writer.add(target, w, srckey, srcmap, context, special=special)
+
+
+def _write_model_level_tensors(writer, hf):
+    """Write the embeddings, the output projection and the model-level norms on shard 0.
+
+    Gemma4MultimodalEmbedder uses Gemma4RMSNorm(with_scale=False), which has no
+    learnable weight, so there is no adapter.norm.weight to inject here: Eole's
+    Gemma4MultiModalProjector uses RMSNormNoScale. A zeros tensor used to be
+    written and then reported as an extra key when loading the checkpoint.
+    """
+    for target in KEY_MAPS[hf.arch].keys():
+        if writer.model_config["share_decoder_embeddings"] and target == "generator.weight":
+            continue
+        source = KEY_MAPS[hf.arch][target]
+        srckey, srcmap = source if isinstance(source, tuple) else (source, None)
+        if not isinstance(srckey, str):
+            continue
+        if target == "generator.weight" and _write_packed_generator(writer, hf, srckey, srcmap):
+            continue
+        _write_model_level_tensor(writer, hf, target, srckey, srcmap)
+
+
 def build_shards(model_config, hf, args, params):
     """
     Build sharded model files from HuggingFace checkpoint.
@@ -1370,249 +1671,49 @@ def build_shards(model_config, hf, args, params):
     consumed_src_keys = set()
     conversion_details = []
     mappings = KEY_MAPS[hf.arch]
-    decoder_mapping = {}
-    preserve_dtype_weights = set(mappings.get("decoder_preserve_dtype", ()))
-    for target, source in mappings.get("decoder", {}).items():
-        if target.startswith(".mlp.experts."):
-            expert = target.split(".")[3]
-            if expert.isdigit() and int(expert) >= model_config.get("num_experts", 0):
-                continue
-        decoder_mapping[target] = source
-    for target, (source, config_name) in mappings.get("decoder_sharded_weights", {}).items():
-        count = model_config["decoder"][config_name]["shards"]
-        for index in range(count):
-            target_key = f"{target}{index}."
-            decoder_mapping[target_key] = f"{source}{index}."
-            preserve_dtype_weights.add(target_key)
+    decoder_mapping, preserve_dtype_weights = _shard_key_maps(model_config, mappings)
+    prefix_mapping = _layer_prefix_mapping(hf, _mtp_first_layer(hf, model_config))
 
     for shard in range(args.nshards):
-
         print("starting output shard: %d/%d" % (shard + 1, args.nshards))
         output_path = os.path.join(args.output, "model.{:02d}.safetensors".format(shard))
-        eole_safetensor = _StreamingTensorStore(output_path + ".part")
-
-        def build_first_shard(hf, eole_safetensor):
-            for target in KEY_MAPS[hf.arch].keys():
-                if model_config["share_decoder_embeddings"] and target == "generator.weight":
-                    continue
-                source = KEY_MAPS[hf.arch][target]
-                srckey, srcmap = source if isinstance(source, tuple) else (source, None)
-                if not isinstance(srckey, str):
-                    continue
-                if target == "generator.weight":
-                    for param, source_key, value, source_keys in compressed_vocabulary_tensors(
-                        hf, srckey, srcmap, params
-                    ):
-                        target_key = "generator." + param
-                        eole_safetensor[target_key] = value
-                        consumed_src_keys.update(source_keys)
-                        conversion_details.append(
-                            dict(
-                                shard_path=output_path,
-                                eole_key=target_key,
-                                srckey=source_key,
-                                srcmap=None,
-                                context={},
-                                special=None,
-                            )
-                        )
-                    if "generator.qweight" in eole_safetensor.keys():
-                        continue
-                checkpoint = hf.checkpoint_for_tensor(srckey)
-                if checkpoint is None:
-                    continue
-                w = get_weight(checkpoint, srckey)
-                if w is not None:
-                    consumed_src_keys.add(srckey)
-                    context = {
-                        "hidden_size": model_config["hidden_size"],
-                        "transformer_ff": model_config["transformer_ff"],
-                    }
-                    if srcmap is not None:
-                        w = eval(
-                            "w" + srcmap,
-                            {"w": w, **context},
-                        ).contiguous()
-                    if target_dtype is not None and w.is_floating_point():
-                        w = w.to(target_dtype)
-                    special = None
-                    if target == "encoder.class_embedding.weight":
-                        eole_safetensor[target] = w.unsqueeze(0)
-                        special = "unsqueeze(0)"
-                    else:
-                        eole_safetensor[target] = w
-                    conversion_details.append(
-                        {
-                            "shard_path": output_path,
-                            "eole_key": target,
-                            "srckey": srckey,
-                            "srcmap": srcmap,
-                            "context": context,
-                            "special": special,
-                        }
-                    )
-            return eole_safetensor
+        writer = _ShardWriter(
+            model_config,
+            output_path,
+            params,
+            target_dtype,
+            preserve_dtype_weights,
+            consumed_src_keys,
+            conversion_details,
+        )
 
         if shard == 0:
-            eole_safetensor = build_first_shard(hf, eole_safetensor)
-
-            # Gemma4MultimodalEmbedder uses Gemma4RMSNorm(with_scale=False): no learnable
-            # weight.  EOLE's Gemma4MultiModalProjector uses RMSNormNoScale (no parameters),
-            # so there is no adapter.norm.weight to inject.  Previously we created a zeros
-            # tensor which was then reported as "Extra key in checkpoint" at load time.
+            _write_model_level_tensors(writer, hf)
 
         # TODO: could we reverse the mapping and loop on params instead? (would reduce conditions)
         for ckpt in shard_checkpoints[shard]:
             print("Loading %s" % ckpt)
             checkpoint = hf.checkpoint(ckpt)
-            # Pre-compute the set of keys available in this checkpoint once,
-            # so we can skip lookups for missing keys without repeatedly opening the file.
-            if isinstance(checkpoint, dict):
-                ckpt_keys = set(checkpoint.keys())
-            else:
-                with safetensors.safe_open(checkpoint, framework="pt", device="cpu") as f:
-                    ckpt_keys = set(f.keys())
-            for i in shard_layer_ranges[shard]:
-                # Cache raw tensors read from this checkpoint+layer to avoid
-                # re-reading the same stacked tensor (e.g. mlp.experts.gate_up_proj)
-                # hundreds of times when splitting MoE expert weights.
-                _layer_tensor_cache = {}
-                _mtp_start_raw = KEY_MAPS[hf.arch].get("mtp_layer_start", None)
-                if _mtp_start_raw is None:
-                    _mtp_decoder_layers = (
-                        max(model_config["layers"], model_config.get("encoder", {}).get("layers", 0))
-                        if "encoder" in model_config
-                        else model_config["layers"]
-                    )
-                    _mtp_layer_start = _mtp_decoder_layers
-                else:
-                    _mtp_layer_start = _mtp_start_raw
-                prefix_mapping = (
-                    ("encoder", hf.encoder_layer_prefix, "encoder.transformer_layers.", 0, 0),
-                    ("encoder.sam", hf.encoder_sam_layer_prefix, "encoder.sam.blocks.", 0, 0),
-                    ("decoder", hf.decoder_layer_prefix, "decoder.transformer_layers.", 0, 0),
-                    (
-                        "mtp",
-                        hf.mtp_layer_prefix,
-                        "mtp_heads.",
-                        _mtp_layer_start,
-                        _mtp_layer_start if hf.mtp_layer_prefix == "mtp.layers." else 0,
-                    ),
-                )
+            ckpt_keys = _checkpoint_keys(checkpoint)
+            for layer_index in shard_layer_ranges[shard]:
+                cache = {}
                 for section, hf_prefix, eole_prefix, layer_offset, source_layer_offset in prefix_mapping:
                     if hf_prefix is None:
                         continue
-                    if section == "mtp":
-                        num_mtp = (
-                            model_config.get("decoder", {}).get("num_mtp_heads", model_config.get("num_mtp_heads", 0))
-                            or 0
-                        )
-                        if not layer_offset <= i < layer_offset + num_mtp:
-                            continue
-                    if section == "decoder" and i >= model_config["layers"]:
+                    if not _section_takes_layer(model_config, section, layer_index, layer_offset):
                         continue
                     key_map = decoder_mapping if section == "decoder" else mappings.get(section, {})
-                    for target, source in key_map.items():
-                        for param in params:
-                            # TODO: this should be cleaned up when rationalizing encoder/decoder mappings
-                            if not (isinstance(source, str) or isinstance(source, tuple)):
-                                continue
-                            srckey, srcmap = source if isinstance(source, tuple) else (source, None)
+                    position = _LayerPosition(
+                        section,
+                        layer_index,
+                        layer_offset,
+                        source_layer_offset,
+                        hf_prefix,
+                        eole_prefix,
+                    )
+                    _write_layer_tensors(writer, hf, position, key_map, checkpoint, ckpt_keys, cache)
 
-                            if srckey.endswith("."):
-                                srckey = srckey + param
-                            full_srckey = hf_prefix + str(i - source_layer_offset) + srckey
-                            if full_srckey not in _layer_tensor_cache:
-                                if full_srckey not in ckpt_keys:
-                                    _layer_tensor_cache[full_srckey] = None
-                                elif srcmap is not None:
-                                    _layer_tensor_cache[full_srckey] = get_weight(checkpoint, full_srckey)
-                            if full_srckey in _layer_tensor_cache:
-                                w = _layer_tensor_cache[full_srckey]
-                            else:
-                                w = get_weight(checkpoint, full_srckey)
-
-                            if w is not None:
-                                consumed_src_keys.update(
-                                    checkpoint.source_keys(full_srckey)
-                                    if isinstance(checkpoint, CompressedCheckpoint)
-                                    else {full_srckey}
-                                )
-                                if srcmap is not None:
-                                    hidden_size = (
-                                        model_config["hidden_size"]
-                                        if section.startswith("decoder") or section == "mtp"
-                                        else model_config["encoder"]["hidden_size"]
-                                    )
-                                    context = {
-                                        "hidden_size": hidden_size,
-                                        "transformer_ff": model_config["transformer_ff"],
-                                        "moe_transformer_ff": model_config.get("decoder", {}).get(
-                                            "moe_transformer_ff",
-                                            model_config.get("moe_transformer_ff", 0),
-                                        ),
-                                    }
-                                    w = eval(
-                                        "w" + srcmap,
-                                        {"w": w, **context},
-                                    ).contiguous()
-                                else:
-                                    context = {}
-                                compressed_float = isinstance(checkpoint, FloatCheckpoint) and param in (
-                                    "qweight",
-                                    "scales",
-                                    "weight_global_scale",
-                                    "input_global_scale",
-                                )
-                                preserve_dtype = compressed_float or target in preserve_dtype_weights
-                                if target_dtype is not None and w.is_floating_point() and not preserve_dtype:
-                                    w = w.to(target_dtype)
-                                target1 = target
-                                if target.endswith("."):
-                                    target1 = target + param
-                                eole_key = eole_prefix + str(i - layer_offset) + target1
-                                if eole_key not in eole_safetensor.keys():
-                                    eole_safetensor[eole_key] = w
-                                    conversion_details.append(
-                                        {
-                                            "shard_path": output_path,
-                                            "eole_key": eole_key,
-                                            "srckey": full_srckey,
-                                            "srcmap": srcmap,
-                                            "context": context,
-                                            "special": None,
-                                            "preserve_dtype": preserve_dtype,
-                                        }
-                                    )
-                                    # For Gemma4 full_attention layers with attention_k_eq_v=True,
-                                    # v_proj is None in HF (value reuses key): tie linear_values to linear_keys.
-                                    if (
-                                        ".self_attn.linear_keys." in eole_key
-                                        and section == "decoder"
-                                        and hf.arch in ("Gemma4ForCausalLM", "Gemma4ForConditionalGeneration")
-                                        and hf.config.get("text_config", hf.config).get("attention_k_eq_v", False)
-                                    ):
-                                        layer_types = model_config.get("decoder", {}).get("layer_types", [])
-                                        if i < len(layer_types) and layer_types[i] == "full_attention":
-                                            v_key = eole_key.replace(
-                                                ".self_attn.linear_keys.", ".self_attn.linear_values."
-                                            )
-                                            if v_key not in eole_safetensor.keys():
-                                                eole_safetensor[v_key] = w
-                                                conversion_details.append(
-                                                    {
-                                                        "shard_path": output_path,
-                                                        "eole_key": v_key,
-                                                        "srckey": full_srckey,
-                                                        "srcmap": srcmap,
-                                                        "context": context,
-                                                        "special": "gemma4_kv_eq",
-                                                    }
-                                                )
-                _layer_tensor_cache.clear()
-
-        print("Saving output model shard: %d" % shard)
-        eole_safetensor.save(output_path)
+        writer.save(shard)
 
     return all_src_keys, consumed_src_keys, conversion_details
 
