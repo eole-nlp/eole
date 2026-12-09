@@ -741,24 +741,18 @@ def build_model_config(meta: GGUFMetadata, linear_blocks: frozenset = frozenset(
             are added to the returned config.
     """
     arch = meta.arch.lower()
-    hidden_size = meta.embedding_length
-    layers = meta.decoder_block_count
-    heads = meta.head_count
-    heads_kv = meta.head_count_kv
-    head_dim = meta.head_dim
-    ff_length = meta.feed_forward_length
-    rope_base = meta.rope_freq_base
-    rope_dim = meta.rope_dim_count
-    rope_dim_sections = meta.rope_dim_sections
-    rope_scaling_type = meta.rope_scaling_type
-    rope_scaling_factor = meta.rope_scaling_factor
-    rope_scaling_orig_ctx = meta.rope_scaling_original_ctx_len
-    num_experts = meta.expert_count
-    num_experts_per_tok = meta.expert_used_count
-    expert_ff = meta.expert_feed_forward_length
+    model_config = _base_model_config(meta, arch)
+    _apply_rope_metadata(model_config, meta, arch)
+    _apply_expert_metadata(model_config, meta)
+    _apply_architecture_overrides(model_config, meta, arch)
+    _apply_decoder_overrides(model_config, meta, arch, linear_blocks)
+    return model_config
 
+
+def _base_model_config(meta: GGUFMetadata, arch: str) -> dict:
+    """Build the config skeleton shared by every GGUF architecture."""
+    hidden_size = meta.embedding_length
     use_rms = arch in _RMS_NORM_ARCHS
-    norm_eps = meta.norm_rms_eps if use_rms else meta.norm_eps
     # Gemma2/3 and Qwen3.5 use a scaled variant (weight + 1) of RMS norm.
     if arch in _GEMMA_RMS_ARCHS:
         layer_norm = "gemma-rms"
@@ -766,16 +760,14 @@ def build_model_config(meta: GGUFMetadata, linear_blocks: frozenset = frozenset(
         layer_norm = "rms"
     else:
         layer_norm = "standard"
-    mlp_activation_fn = "gated-silu" if arch in _SWIGLU_ARCHS else "gelu"
-
-    model_config: dict = {
-        "layers": layers,
+    return {
+        "layers": meta.decoder_block_count,
         "hidden_size": hidden_size,
-        "heads": heads,
-        "transformer_ff": ff_length,
-        "mlp_activation_fn": mlp_activation_fn,
+        "heads": meta.head_count,
+        "transformer_ff": meta.feed_forward_length,
+        "mlp_activation_fn": "gated-silu" if arch in _SWIGLU_ARCHS else "gelu",
         "layer_norm": layer_norm,
-        "norm_eps": norm_eps,
+        "norm_eps": meta.norm_rms_eps if use_rms else meta.norm_eps,
         "add_qkvbias": False,
         "add_final_linear_bias": False,
         "add_ffnbias": False,
@@ -783,7 +775,7 @@ def build_model_config(meta: GGUFMetadata, linear_blocks: frozenset = frozenset(
         "generator_bias": False,
         "rope_config": {
             "rotary_interleave": False,
-            "rotary_theta": rope_base,
+            "rotary_theta": meta.rope_freq_base,
         },
         "max_position_embeddings": meta.context_length,
         "embeddings": {
@@ -798,43 +790,44 @@ def build_model_config(meta: GGUFMetadata, linear_blocks: frozenset = frozenset(
         },
     }
 
-    if heads_kv is not None:
-        model_config["heads_kv"] = heads_kv
 
-    if head_dim is not None:
-        model_config["head_dim"] = head_dim
-
+def _apply_rope_metadata(model_config: dict, meta: GGUFMetadata, arch: str) -> None:
+    """Add the attention widths and the rope geometry the metadata carries."""
+    rope_config = model_config["rope_config"]
+    if meta.head_count_kv is not None:
+        model_config["heads_kv"] = meta.head_count_kv
+    if meta.head_dim is not None:
+        model_config["head_dim"] = meta.head_dim
     # Rotary dimension
-    effective_head_dim = head_dim if head_dim is not None else hidden_size // heads
-    if rope_dim is not None:
-        model_config["rope_config"]["rotary_dim"] = rope_dim
-    else:
-        model_config["rope_config"]["rotary_dim"] = effective_head_dim
-
+    effective_head_dim = meta.head_dim if meta.head_dim is not None else meta.embedding_length // meta.head_count
+    rope_config["rotary_dim"] = meta.rope_dim_count if meta.rope_dim_count is not None else effective_head_dim
     # MRoPE section sizes (xdrope_section in EOLE): present in multimodal models
     # like Qwen3.5-VL that partition the head dimension into independent RoPE sections.
-    if rope_dim_sections is not None:
-        model_config["rope_config"]["xdrope_section"] = rope_dim_sections
-
+    if meta.rope_dim_sections is not None:
+        rope_config["xdrope_section"] = meta.rope_dim_sections
     if arch in _MROPE_INTERLEAVE_ARCHS:
-        model_config["rope_config"]["rotary_interleave"] = True
-
+        rope_config["rotary_interleave"] = True
     # Rope scaling (e.g. yarn, linear) from GGUF rope.scaling.* metadata.
-    if rope_scaling_type is not None:
-        model_config["rope_config"]["scaling_type"] = rope_scaling_type
-        if rope_scaling_factor is not None:
-            model_config["rope_config"]["scaling_factor"] = rope_scaling_factor
-        if rope_scaling_orig_ctx is not None:
-            model_config["rope_config"]["original_max_position_embeddings"] = rope_scaling_orig_ctx
+    if meta.rope_scaling_type is not None:
+        rope_config["scaling_type"] = meta.rope_scaling_type
+        if meta.rope_scaling_factor is not None:
+            rope_config["scaling_factor"] = meta.rope_scaling_factor
+        if meta.rope_scaling_original_ctx_len is not None:
+            rope_config["original_max_position_embeddings"] = meta.rope_scaling_original_ctx_len
 
-    if num_experts > 0:
-        model_config["num_experts"] = num_experts
-        model_config["num_experts_per_tok"] = num_experts_per_tok or 2
-        if expert_ff:
-            model_config["moe_transformer_ff"] = expert_ff
 
-    # Architecture-specific overrides
-    if arch in ("phi2",):
+def _apply_expert_metadata(model_config: dict, meta: GGUFMetadata) -> None:
+    """Declare the expert counts of a sparse model."""
+    if meta.expert_count > 0:
+        model_config["num_experts"] = meta.expert_count
+        model_config["num_experts_per_tok"] = meta.expert_used_count or 2
+        if meta.expert_feed_forward_length:
+            model_config["moe_transformer_ff"] = meta.expert_feed_forward_length
+
+
+def _apply_architecture_overrides(model_config: dict, meta: GGUFMetadata, arch: str) -> None:
+    """Apply the per-architecture flags that live at the model level."""
+    if arch == "phi2":
         model_config.update(
             parallel_residual=True,
             shared_layer_norm=True,
@@ -845,41 +838,32 @@ def build_model_config(meta: GGUFMetadata, linear_blocks: frozenset = frozenset(
     # Qwen2 has Q/K/V projection biases in the decoder; Qwen3 and Qwen3.5 VL
     # do not.  The vision encoder's add_qkvbias is set separately in
     # build_vision_encoder_config and is always True (the encoder has biases).
-    if arch in ("qwen2",):
+    if arch == "qwen2":
         model_config.update(add_qkvbias=True, add_final_linear_bias=False)
     if meta.use_parallel_residual:
         model_config["parallel_residual"] = True
-
     if arch in ("gemma2", "gemma3"):
         model_config["ffn_layernorm"] = True
 
-    # Architectures that apply per-head RMS norms to Q and K projections.
-    # These must go in the decoder sub-dict (TransformerConfig fields are
-    # shared between encoder and decoder; putting them at model level would
-    # incorrectly propagate to the vision encoder in VLM models).
+
+def _apply_decoder_overrides(model_config: dict, meta: GGUFMetadata, arch: str, linear_blocks: frozenset) -> None:
+    """Apply the flags that belong to the decoder sub-config only.
+
+    These fields exist on both the encoder and the decoder config, so setting
+    them at model level would also reach the vision encoder of a VLM.
+    """
     if arch in _QK_NORM_ARCHS:
         model_config.setdefault("decoder", {}).update(
             query_norm=True,
             key_norm=True,
         )
-
-    # Architectures with gated query attention (Qwen3.5 style).
-    # linear_query has 2× output size; first half is query, second half is
-    # sigmoid gate.  Must go in the decoder sub-dict (same reason as QK norms).
     if arch in _Q_GATING_ARCHS:
         model_config.setdefault("decoder", {}).update(q_gating=True)
-
     # Hybrid models: add layer_types and GatedDeltaNet hyper-parameters.
-    # These are decoder-specific fields (TransformerDecoderConfig), so they must
-    # go under the "decoder" sub-dict rather than the top-level model config.
     if linear_blocks:
-        lin_cfg = _infer_linear_attn_config(meta, linear_blocks)
-        model_config.setdefault("decoder", {}).update(lin_cfg)
-
+        model_config.setdefault("decoder", {}).update(_infer_linear_attn_config(meta, linear_blocks))
     if meta.nextn_predict_layers:
         model_config.setdefault("decoder", {}).update(num_mtp_heads=meta.nextn_predict_layers, mtp_emb_norm=True)
-
-    return model_config
 
 
 # ---------------------------------------------------------------------------
