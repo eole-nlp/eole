@@ -27,6 +27,7 @@ Usage example::
 import json
 import os
 import re
+from dataclasses import dataclass, field as dataclass_field
 from typing import Optional
 
 # Third-Party Library Imports
@@ -1100,6 +1101,244 @@ def _tensor_to_torch(tensor, target_dtype: torch.dtype) -> torch.Tensor:
 # ---------------------------------------------------------------------------
 
 
+@dataclass(frozen=True)
+class _VReorderParams:
+    """Geometry needed to undo llama.cpp's tiled V-head order."""
+
+    num_k_heads: int
+    num_v_heads: int
+    head_v_dim: int
+    head_k_dim: int
+    needs_reorder: bool
+    num_v_per_k: int
+
+
+@dataclass
+class _ConversionStats:
+    """Per-tensor accounting for the conversion summary."""
+
+    n_input: int = 0
+    n_filtered: int = 0
+    n_quant_weight: int = 0
+    n_dequant_weight: int = 0
+    n_float_tensor: int = 0
+    quant_bytes: int = 0
+    dequant_overhead_bytes: int = 0
+    float_bytes: int = 0
+    skipped: list = dataclass_field(default_factory=list)
+
+    def report(self, meta, written, vision_entries, shard_path):
+        """Print what the conversion kept, quantized, dequantized and skipped."""
+        n_mapped = self.n_input - len(self.skipped)  # tensors that produced an eole key
+        shard_size_mb = os.path.getsize(shard_path) / 1024 / 1024
+        # Identity check: n_mapped == n_quant_weight + n_dequant_weight + n_float_tensor
+        # Safetensors entries from decoder == n_mapped + n_quant_weight (the gguf_qtype scalars)
+        expected_decoder_entries = n_mapped + self.n_quant_weight
+
+        print(f"Decoder GGUF  ({len(meta.tensors)} input tensors):")
+        print(f"  {self.n_filtered} filtered (rope_freqs, etc.) \u2192 not written")
+        print(f"  {len(self.skipped)} unmapped (no EOLE key) \u2192 not written")
+        if self.skipped:
+            print(f"    {self.skipped[:5]}{'...' if len(self.skipped) > 5 else ''}")
+        print(f"  {self.n_quant_weight} quantized weights \u2192 stored as uint8 ({self.quant_bytes / 1024**2:.0f} MB)")
+        if self.n_dequant_weight:
+            print(
+                f"  {self.n_dequant_weight} quantized embeddings \u2192 dequantized to float16 "
+                f"(+{self.dequant_overhead_bytes / 1024**2:.0f} MB overhead vs packed)"
+            )
+        float_mb = self.float_bytes / 1024**2
+        print(f"  {self.n_float_tensor} native float tensors (norms, biases, \u2026) ({float_mb:.0f} MB)")
+        print(
+            f"  = {n_mapped} tensor EOLE keys + {self.n_quant_weight} gguf_qtype scalars "
+            f"= {expected_decoder_entries} decoder safetensors entries"
+        )
+        if vision_entries:
+            print(f"  + {vision_entries} vision encoder entries (from mmproj)")
+        print(f"Shard: {shard_path}")
+        print(f"  {len(written)} total entries  ({shard_size_mb:.0f} MB)")
+
+
+def _v_reorder_params(meta, linear_blocks):
+    """Read the head geometry llama.cpp reorders when writing a GGUF."""
+    cfg = _infer_linear_attn_config(meta, linear_blocks) if linear_blocks else {}
+    num_k_heads = cfg.get("linear_num_key_heads", 0)
+    num_v_heads = cfg.get("linear_num_value_heads", 0)
+    return _VReorderParams(
+        num_k_heads=num_k_heads,
+        num_v_heads=num_v_heads,
+        head_v_dim=cfg.get("linear_value_head_dim", 0),
+        head_k_dim=cfg.get("linear_key_head_dim", 0),
+        needs_reorder=bool(linear_blocks and num_k_heads > 0 and num_v_heads > 0 and num_k_heads != num_v_heads),
+        num_v_per_k=(num_v_heads // num_k_heads) if num_k_heads > 0 else 1,
+    )
+
+
+# Tensors every MTP head carries; a head missing any of them cannot be drafted with.
+_MTP_HEAD_TENSORS = (
+    "nextn.eh_proj.weight",
+    "nextn.enorm.weight",
+    "nextn.hnorm.weight",
+    "nextn.shared_head_norm.weight",
+    "attn_norm.weight",
+    "post_attention_norm.weight",
+    "attn_q.weight",
+    "attn_k.weight",
+    "attn_v.weight",
+    "attn_output.weight",
+    "attn_q_norm.weight",
+    "attn_k_norm.weight",
+    "ffn_gate.weight",
+    "ffn_up.weight",
+    "ffn_down.weight",
+)
+
+
+def _check_mtp_head_tensors(meta):
+    """Reject an MTP head that is missing part of its tensors."""
+    if not meta.nextn_predict_layers:
+        return
+    names = {tensor.name for tensor in meta.tensors}
+    for head in range(meta.nextn_predict_layers):
+        prefix = f"blk.{meta.decoder_block_count + head}."
+        missing = sorted(prefix + suffix for suffix in _MTP_HEAD_TENSORS if prefix + suffix not in names)
+        if missing:
+            raise ValueError("Incomplete GGUF MTP head: " + ", ".join(missing))
+
+
+def _dequantize_to_float(tensor, target_dtype, gguf_name, eole_name):
+    """Dequantize one tensor for a module that cannot hold packed uint8 data."""
+    try:
+        import numpy as np
+        from gguf.quants import dequantize as gguf_dequantize
+
+        dq = gguf_dequantize(tensor.data, tensor.tensor_type)
+        return torch.from_numpy(np.array(dq, copy=True)).to(target_dtype)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Tensor {gguf_name!r} (\u2192 {eole_name!r}) is quantized "
+            f"({tensor.tensor_type.name}) and could not be dequantized: {exc}"
+        ) from exc
+
+
+def _linear_block_suffix(gguf_name, linear_blocks):
+    """Return the block-local tensor name when it belongs to a linear-attention block."""
+    match = re.fullmatch(r"blk\.(\d+)\.(.*)", gguf_name)
+    if match is None or int(match.group(1)) not in linear_blocks:
+        return None
+    return match.group(2)
+
+
+def _reorder_rows(t, suffix, params):
+    """Reorder a tensor whose rows are V-head major, or return None."""
+    if suffix in ("ssm_a", "ssm_a.weight", "ssm_dt.bias"):
+        # A_log and dt_bias: 1D float tensors (num_v_heads,)
+        if t.dim() != 1:
+            return None
+        return _inverse_v_head_reorder_1d(t, params.num_k_heads, params.num_v_per_k)
+    # in_proj_a / in_proj_b carry one scalar per V head, in_proj_z a full head.
+    head_dims = {"ssm_alpha.weight": 1, "ssm_beta.weight": 1, "attn_gate.weight": params.head_v_dim}
+    head_dim = head_dims.get(suffix)
+    if head_dim is None or t.dim() != 2:
+        return None
+    return _inverse_v_head_reorder_rows(t, params.num_k_heads, params.num_v_per_k, head_dim)
+
+
+def _reorder_split_rows(t, suffix, params, qk_rows):
+    """Reorder only the V rows of a fused QKV or conv1d tensor, or return None."""
+    if suffix not in ("attn_qkv.weight", "ssm_conv1d.weight"):
+        return None
+    # in_proj_qkv and conv1d keep their Q+K rows grouped and only tile the V part.
+    if t.dim() != 2 or t.shape[0] <= qk_rows:
+        return None
+    reordered = _inverse_v_head_reorder_rows(
+        t[qk_rows:],
+        params.num_k_heads,
+        params.num_v_per_k,
+        params.head_v_dim,
+    )
+    return torch.cat([t[:qk_rows], reordered], dim=0)
+
+
+def _inverse_v_head_reorder(t, qtype_t, suffix, tensor, params):
+    """Undo llama.cpp's grouped-to-tiled V-head swap on one linear-attention tensor.
+
+    Works on float tensors and on uint8 quantized ones: rows are reindexed
+    directly, columns need the column count to be divisible by the V-head count.
+    """
+    if suffix == "ssm_out.weight":
+        if qtype_t is not None and t.dim() == 2:
+            return _requantize_reordered_out_proj(t, tensor, params)
+        if t.dim() == 2:
+            t = _inverse_v_head_reorder_cols(t, params.num_k_heads, params.num_v_per_k)
+        return t, qtype_t
+
+    qk_rows = params.num_k_heads * params.head_k_dim * 2
+    reordered = _reorder_rows(t, suffix, params)
+    if reordered is None:
+        reordered = _reorder_split_rows(t, suffix, params, qk_rows)
+    if reordered is None:
+        return t, qtype_t
+    return reordered, qtype_t
+
+
+def _requantize_reordered_out_proj(t, tensor, params):
+    """Reorder the columns of a packed out_proj, which needs dequantize/requantize."""
+    import numpy as np
+    from gguf import GGMLQuantizationType
+    from gguf.quants import dequantize as gguf_dequantize, quantize as gguf_quantize
+
+    # Dequantize the original blocks to float32 and undo the column reorder there.
+    dq = gguf_dequantize(tensor.data, tensor.tensor_type)
+    t_f32 = torch.from_numpy(np.array(dq, copy=True)).float().reshape(t.shape[0], -1)  # (out, in)
+    t_f32 = _inverse_v_head_reorder_cols(t_f32, params.num_k_heads, params.num_v_per_k)
+    # Re-quantize to Q8_0, which is implemented and higher quality than the source.
+    requantized = gguf_quantize(t_f32.numpy(), GGMLQuantizationType.Q8_0)
+    return (
+        torch.from_numpy(np.array(requantized, copy=True)),
+        torch.tensor([GGMLQuantizationType.Q8_0.value], dtype=torch.int32),
+    )
+
+
+def _apply_weight_conventions(t, qtype_t, eole_name, arch):
+    """Restore the weight conventions eole expects but llama.cpp wrote away."""
+    # llama.cpp converts the HF A_log (log-scale) to -exp(A_log); eole's
+    # GatedDeltaNet computes A = -exp(self.A_log) itself, so restore the log.
+    if eole_name.endswith(".A_log") and t.dim() == 1:
+        t = torch.log(-t)
+    # llama.cpp adds +1 to every norm weight of the Gemma-RMS architectures so
+    # ggml's RMSNorm matches HF's layernorm1p. Eole's GemmaRMSNorm also uses
+    # (1 + weight), so undo the shift. linear_attn.norm.weight is a plain
+    # RMSNormGated that llama.cpp left alone.
+    if (
+        arch in _GEMMA_RMS_ARCHS
+        and qtype_t is None  # float tensors only; norm weights are never quantized
+        and eole_name.endswith("norm.weight")
+        and not eole_name.endswith("linear_attn.norm.weight")
+    ):
+        t = t - 1.0
+    # nn.Conv1d wants (out_channels, in_channels/groups, kernel_size) while the
+    # reader hands back (conv_dim, kernel_size): add the groups dimension.
+    if eole_name.endswith("conv1d.weight") and t.dim() == 2:
+        t = t.unsqueeze(1).contiguous()
+    return t
+
+
+def _store_converted_tensor(bucket, eole_name, t, qtype_t, tensor, stats):
+    """Store one converted tensor, plus the qtype scalar of a packed weight."""
+    bucket[eole_name] = t
+    if qtype_t is not None:
+        # Derive the companion gguf_qtype key: replace ".weight" -> ".gguf_qtype"
+        bucket[eole_name.rsplit(".weight", 1)[0] + ".gguf_qtype"] = qtype_t
+        stats.quant_bytes += t.nbytes
+        stats.n_quant_weight += 1
+        return
+    stats.float_bytes += t.nbytes
+    # n_dequant_weight already counted tensors that were packed in the GGUF and
+    # forced to float; only native float types count here.
+    if _is_float_type(tensor.tensor_type.name):
+        stats.n_float_tensor += 1
+
+
 def build_safetensors(
     meta: GGUFMetadata,
     output_dir: str,
@@ -1144,58 +1383,16 @@ def build_safetensors(
     # model), which does include self.generator, so it can stay quantized.
     must_deq = _MUST_DEQUANTIZE_NAMES_WITH_GENERATOR if has_vision_encoder else _MUST_DEQUANTIZE_NAMES_BASE
 
-    # Compute V-head reordering parameters for linear-attention blocks.
-    # llama.cpp's _LinearAttentionVReorderBase reorders V heads from grouped
-    # (HF) to tiled order when writing GGUF files (only when num_k_heads !=
-    # num_v_heads, e.g. Qwen3.5-14B has num_k_heads=32, num_v_heads=64).
-    # We must apply the inverse transformation here.
-    _lin_cfg = _infer_linear_attn_config(meta, linear_blocks) if linear_blocks else {}
-    _num_k_heads = _lin_cfg.get("linear_num_key_heads", 0)
-    _num_v_heads = _lin_cfg.get("linear_num_value_heads", 0)
-    _head_v_dim = _lin_cfg.get("linear_value_head_dim", 0)
-    _head_k_dim = _lin_cfg.get("linear_key_head_dim", 0)
-    _needs_v_reorder = bool(linear_blocks and _num_k_heads > 0 and _num_v_heads > 0 and _num_k_heads != _num_v_heads)
-    _num_v_per_k = (_num_v_heads // _num_k_heads) if _num_k_heads > 0 else 1
+    # llama.cpp's _LinearAttentionVReorderBase swaps V heads from grouped (HF)
+    # order to tiled order when writing a GGUF, whenever num_k_heads !=
+    # num_v_heads (e.g. Qwen3.5-14B has 32 and 64). Apply the inverse here.
+    v_reorder = _v_reorder_params(meta, linear_blocks)
 
     written: dict[str, torch.Tensor] = {}
+    stats = _ConversionStats()
 
-    # Per-input-tensor accounting for the verbose summary.
-    n_input = 0  # total GGUF tensors read (excluding explicitly-None mapped ones)
-    n_filtered = 0  # eole_name is None  (rope_freqs, etc.)
-    skipped: list[str] = []  # eole_name == "" (unmapped)
-    n_quant_weight = 0  # stored as uint8 (GGUFLinear)
-    n_dequant_weight = 0  # quantized in GGUF but dequantized to float (embeddings)
-    n_float_tensor = 0  # already-float (norms, biases, …)
-
-    quant_layers, dominant_qtype = _detect_quant_layers(meta.tensors)
-    if meta.nextn_predict_layers:
-        required = {
-            "nextn.eh_proj.weight",
-            "nextn.enorm.weight",
-            "nextn.hnorm.weight",
-            "nextn.shared_head_norm.weight",
-            "attn_norm.weight",
-            "post_attention_norm.weight",
-            "attn_q.weight",
-            "attn_k.weight",
-            "attn_v.weight",
-            "attn_output.weight",
-            "attn_q_norm.weight",
-            "attn_k_norm.weight",
-            "ffn_gate.weight",
-            "ffn_up.weight",
-            "ffn_down.weight",
-        }
-        names = {tensor.name for tensor in meta.tensors}
-        for head in range(meta.nextn_predict_layers):
-            prefix = f"blk.{meta.decoder_block_count + head}."
-            missing = sorted(prefix + suffix for suffix in required if prefix + suffix not in names)
-            if missing:
-                raise ValueError("Incomplete GGUF MTP head: " + ", ".join(missing))
-
-    quant_bytes = 0
-    dequant_overhead_bytes = 0
-    float_bytes = 0
+    quant_layers, _dominant_qtype = _detect_quant_layers(meta.tensors)
+    _check_mtp_head_tensors(meta)
 
     for tensor in meta.tensors:
         gguf_name = tensor.name
@@ -1203,202 +1400,39 @@ def build_safetensors(
 
         if eole_name is None:
             # Explicitly skipped (e.g. rope_freqs)
-            n_filtered += 1
+            stats.n_filtered += 1
             continue
-        n_input += 1
+        stats.n_input += 1
         if eole_name == "":
-            skipped.append(gguf_name)
+            stats.skipped.append(gguf_name)
             continue
 
         t, qtype_t = _tensor_to_torch(tensor, target_dtype)
 
-        # Some EOLE modules cannot hold uint8 quantized data (nn.Embedding,
-        # generator/lm-head nn.Linear when not covered by replace_gguf_linear).
-        # Dequantize these to target_dtype so they can be loaded normally.
+        # Some EOLE modules cannot hold uint8 quantized data (nn.Embedding, and
+        # the generator of a VLM where replace_gguf_linear stops at the decoder).
         if qtype_t is not None and eole_name in must_deq:
-            orig_bytes = tensor.data.nbytes
-            try:
-                import numpy as _np
-                from gguf.quants import dequantize as _gguf_dequantize
+            dequantized = _dequantize_to_float(tensor, target_dtype, gguf_name, eole_name)
+            stats.dequant_overhead_bytes += dequantized.nbytes - tensor.data.nbytes
+            stats.n_dequant_weight += 1
+            t, qtype_t = dequantized, None  # no companion gguf_qtype: it is plain float now
 
-                dq = _gguf_dequantize(tensor.data, tensor.tensor_type)
-                t = torch.from_numpy(_np.array(dq, copy=True)).to(target_dtype)
-                qtype_t = None  # no companion gguf_qtype – it's plain float now
-                dequant_overhead_bytes += t.nbytes - orig_bytes
-                n_dequant_weight += 1
-            except Exception as exc:
-                raise RuntimeError(
-                    f"Tensor {gguf_name!r} (→ {eole_name!r}) is quantized "
-                    f"({tensor.tensor_type.name}) and could not be dequantized: {exc}"
-                ) from exc
+        if v_reorder.needs_reorder:
+            suffix = _linear_block_suffix(gguf_name, linear_blocks)
+            if suffix is not None:
+                t, qtype_t = _inverse_v_head_reorder(t, qtype_t, suffix, tensor, v_reorder)
 
-        # -------------------------------------------------------------------
-        # Inverse V-head reordering for linear-attention blocks.
-        #
-        # llama.cpp's _LinearAttentionVReorderBase swaps V-head order from
-        # grouped (HF) to tiled when writing GGUF (only when num_k_heads !=
-        # num_v_heads).  We must undo that here.
-        #
-        # This works on both float tensors and uint8 quantized tensors:
-        # – Row reordering: simply reindex rows (or uint8 bytes-per-row).
-        # – Column reordering (out_proj): reindex column groups; requires the
-        #   columns to be divisible by num_v_heads (holds when head_v_dim%32==0,
-        #   which is always the case for standard Qwen3.5 heads).
-        # -------------------------------------------------------------------
-        if _needs_v_reorder:
-            m_blk = re.fullmatch(r"blk\.(\d+)\.(.*)", gguf_name)
-            if m_blk and int(m_blk.group(1)) in linear_blocks:
-                _blk_suffix = m_blk.group(2)
-                _qk_rows = _num_k_heads * _head_k_dim * 2
-
-                if _blk_suffix in ("ssm_a", "ssm_a.weight"):
-                    # A_log: 1D float tensor (num_v_heads,)
-                    if t.dim() == 1:
-                        t = _inverse_v_head_reorder_1d(t, _num_k_heads, _num_v_per_k)
-
-                elif _blk_suffix == "ssm_dt.bias":
-                    # dt_bias: 1D float tensor (num_v_heads,)
-                    if t.dim() == 1:
-                        t = _inverse_v_head_reorder_1d(t, _num_k_heads, _num_v_per_k)
-
-                elif _blk_suffix in ("ssm_alpha.weight", "ssm_beta.weight"):
-                    # in_proj_a / in_proj_b: (num_v_heads, hidden), head_dim=1
-                    if t.dim() == 2:
-                        t = _inverse_v_head_reorder_rows(t, _num_k_heads, _num_v_per_k, 1)
-
-                elif _blk_suffix == "attn_gate.weight":
-                    # in_proj_z: (num_v_heads * head_v_dim, hidden)
-                    if t.dim() == 2:
-                        t = _inverse_v_head_reorder_rows(t, _num_k_heads, _num_v_per_k, _head_v_dim)
-
-                elif _blk_suffix == "attn_qkv.weight":
-                    # in_proj_qkv: rows = Q+K (grouped, no reorder) + V (tiled)
-                    # Only the V-part rows need to be reordered.
-                    if t.dim() == 2 and t.shape[0] > _qk_rows:
-                        qk_part = t[:_qk_rows]
-                        v_part = t[_qk_rows:]
-                        v_part = _inverse_v_head_reorder_rows(v_part, _num_k_heads, _num_v_per_k, _head_v_dim)
-                        t = torch.cat([qk_part, v_part], dim=0)
-
-                elif _blk_suffix == "ssm_out.weight":
-                    if qtype_t is not None and t.dim() == 2:
-                        import numpy as _np2
-                        from gguf.quants import dequantize as _gguf_dq2, quantize as _gguf_q2
-                        from gguf import GGMLQuantizationType
-
-                        # Dequantize original Q5_K → float32
-                        dq = _gguf_dq2(tensor.data, tensor.tensor_type)
-                        t_f32 = torch.from_numpy(_np2.array(dq, copy=True)).float()
-                        t_f32 = t_f32.reshape(t.shape[0], -1)  # (out, in)
-
-                        # Undo column reorder on float
-                        t_f32 = _inverse_v_head_reorder_cols(t_f32, _num_k_heads, _num_v_per_k)
-
-                        # Re-quantize to Q8_0 (quantize_blocks is implemented, higher quality)
-                        reqs = _gguf_q2(t_f32.numpy(), GGMLQuantizationType.Q8_0)
-                        t = torch.from_numpy(_np2.array(reqs, copy=True))
-
-                        # Update qtype_t to Q8_0 so GGUFLinear gets the right gguf_qtype scalar
-                        qtype_t = torch.tensor([GGMLQuantizationType.Q8_0.value], dtype=torch.int32)
-                    elif t.dim() == 2:
-                        t = _inverse_v_head_reorder_cols(t, _num_k_heads, _num_v_per_k)
-
-                elif _blk_suffix == "ssm_conv1d.weight":
-                    # conv1d: (conv_dim, kernel_size) – only V channels need reorder.
-                    # Note: the unsqueeze(1) happens AFTER this block.
-                    if t.dim() == 2 and t.shape[0] > _qk_rows:
-                        qk_ch = t[:_qk_rows]
-                        v_ch = t[_qk_rows:]
-                        v_ch = _inverse_v_head_reorder_rows(v_ch, _num_k_heads, _num_v_per_k, _head_v_dim)
-                        t = torch.cat([qk_ch, v_ch], dim=0)
-
-        # A_log inverse transform: llama.cpp's Qwen3NextModel.modify_tensors converts
-        # the HF A_log (log-scale) to -exp(A_log) before writing ssm_a to GGUF.
-        # EOLE's GatedDeltaNet.forward() computes A = -exp(self.A_log), so it expects
-        # A_log in log-scale.  Restore: A_log = log(-ssm_a).
-        if eole_name.endswith(".A_log") and t.dim() == 1:
-            t = torch.log(-t)
-
-        # GemmaRMSNorm layernorm1p correction: for architectures in _GEMMA_RMS_ARCHS
-        # (gemma2, gemma3, qwen35, qwen35moe), llama.cpp adds +1 to all norm weights
-        # during HF→GGUF conversion so ggml's standard RMSNorm produces the same
-        # result as HF's layernorm1p (which stores weight as deviation from 1 and
-        # computes (1+weight)*x/rms(x)).  EOLE's GemmaRMSNorm also uses (1+weight),
-        # so the +1 would be applied twice.  Subtract 1 here to restore the
-        # "deviation-from-1" convention expected by GemmaRMSNorm.
-        # Exception: linear_attn.norm.weight is a plain RMSNormGated (not GemmaRMSNorm)
-        # and was explicitly excluded from the +1 by llama.cpp's Qwen3NextModel.
-        if (
-            meta.arch in _GEMMA_RMS_ARCHS
-            and qtype_t is None  # float tensors only; norm weights are never quantized
-            and eole_name.endswith("norm.weight")
-            and not eole_name.endswith("linear_attn.norm.weight")
-        ):
-            t = t - 1.0
-
-        # Conv1d weights: the gguf reader reverses GGUF ne, so data arrives as
-        # (conv_dim, kernel_size) – i.e. shape[0]=kernel_size, shape[1]=conv_dim
-        # in tensor.shape, but data.shape=(conv_dim, kernel_size) in NumPy order.
-        # PyTorch nn.Conv1d expects (out_channels, in_channels/groups, kernel_size)
-        # = (conv_dim, 1, kernel_size).  Insert the groups dim without transposing.
-        if eole_name.endswith("conv1d.weight") and t.dim() == 2:
-            t = t.unsqueeze(1).contiguous()
-
-        written[eole_name] = t
-
-        # For quantised linear weights, also store the per-tensor qtype so
-        # GGUFLinear.forward() knows how to dequantize.
-        if qtype_t is not None:
-            # Derive the companion gguf_qtype key: replace ".weight" → ".gguf_qtype"
-            qtype_key = eole_name.rsplit(".weight", 1)[0] + ".gguf_qtype"
-            written[qtype_key] = qtype_t
-            quant_bytes += t.nbytes
-            n_quant_weight += 1
-        else:
-            float_bytes += t.nbytes
-            # n_dequant_weight was already incremented above for tensors that were
-            # quantized in the GGUF but forced to float.  Only count here tensors
-            # that were native float types (F32/F16/BF16) in the GGUF.
-            if _is_float_type(tensor.tensor_type.name):
-                n_float_tensor += 1
-            # (else: quantized → dequantized → already counted in n_dequant_weight)
-
-    n_mapped = n_input - len(skipped)  # tensors that produced an eole key
+        t = _apply_weight_conventions(t, qtype_t, eole_name, meta.arch)
+        _store_converted_tensor(written, eole_name, t, qtype_t, tensor, stats)
 
     # Merge in any extra tensors from the vision encoder (mmproj)
-    n_vision = len(extra_tensors) if extra_tensors else 0
+    vision_entries = len(extra_tensors) if extra_tensors else 0
     if extra_tensors:
         written.update(extra_tensors)
 
     shard_path = os.path.join(output_dir, "model.00.safetensors")
     safetensors_save_file(written, shard_path)
-
-    shard_size_mb = os.path.getsize(shard_path) / 1024 / 1024
-    # Identity check: n_mapped == n_quant_weight + n_dequant_weight + n_float_tensor
-    # Safetensors entries from decoder == n_mapped + n_quant_weight (the gguf_qtype scalars)
-    n_written_total = len(written)
-    expected_decoder_entries = n_mapped + n_quant_weight
-
-    print(f"Decoder GGUF  ({len(meta.tensors)} input tensors):")
-    print(f"  {n_filtered} filtered (rope_freqs, etc.) → not written")
-    print(f"  {len(skipped)} unmapped (no EOLE key) → not written")
-    if skipped:
-        print(f"    {skipped[:5]}{'...' if len(skipped) > 5 else ''}")
-    print(f"  {n_quant_weight} quantized weights → stored as uint8 ({quant_bytes / 1024**2:.0f} MB)")
-    if n_dequant_weight:
-        print(
-            f"  {n_dequant_weight} quantized embeddings → dequantized to float16 "
-            f"(+{dequant_overhead_bytes / 1024**2:.0f} MB overhead vs packed)"
-        )
-    print(f"  {n_float_tensor} native float tensors (norms, biases, …) ({float_bytes / 1024**2:.0f} MB)")
-    print(
-        f"  = {n_mapped} tensor EOLE keys + {n_quant_weight} gguf_qtype scalars "
-        f"= {expected_decoder_entries} decoder safetensors entries"
-    )
-    if n_vision:
-        print(f"  + {n_vision} vision encoder entries (from mmproj)")
-    print(f"Shard: {shard_path}")
-    print(f"  {n_written_total} total entries  ({shard_size_mb:.0f} MB)")
+    stats.report(meta, written, vision_entries, shard_path)
 
     return written, quant_layers
 
@@ -1461,6 +1495,101 @@ class GGUFClipMetadata(GGUFMetadata):
         return self._str("clip.projector_type", "qwen3vl_merger")
 
 
+# Merger, patch and norm tensors of a clip mmproj, which live outside the blocks.
+_MMPROJ_GLOBAL_TENSORS = {
+    "v.patch_embd.bias": "encoder.patch_conv.bias",
+    "v.position_embd.weight": "encoder.pos_embed.weight",
+    "v.position_embed.weight": "encoder.pos_embed.weight",
+    # v.post_ln is the norm inside the Qwen3VL merger (adapter.norm)
+    "v.post_ln.weight": "adapter.norm.weight",
+    "v.post_ln.bias": "adapter.norm.bias",
+    # mm.0 -> linear_fc1, mm.2 -> linear_fc2
+    "mm.0.weight": "adapter.linear_fc1.weight",
+    "mm.0.bias": "adapter.linear_fc1.bias",
+    "mm.2.weight": "adapter.linear_fc2.weight",
+    "mm.2.bias": "adapter.linear_fc2.bias",
+}
+
+# Per-block tensors, as a suffix of ``v.blk.<i>.``.
+# ffn_up is the only MLP projection of the vision block, so it fills gate_up_proj.
+_MMPROJ_BLOCK_TENSORS = {
+    "attn_out.weight": "self_attn.final_linear.weight",
+    "attn_out.bias": "self_attn.final_linear.bias",
+    "ffn_up.weight": "mlp.gate_up_proj.weight",
+    "ffn_up.bias": "mlp.gate_up_proj.bias",
+    "ffn_down.weight": "mlp.down_proj.weight",
+    "ffn_down.bias": "mlp.down_proj.bias",
+    "ln1.weight": "input_layernorm.weight",
+    "ln1.bias": "input_layernorm.bias",
+    "ln.weight": "input_layernorm.weight",
+    "ln.bias": "input_layernorm.bias",
+    "ln2.weight": "post_attention_layernorm.weight",
+    "ln2.bias": "post_attention_layernorm.bias",
+}
+
+# Temporal patch convolution slices, stacked after the loop.
+_MMPROJ_PATCH_SLICES = ("v.patch_embd.weight", "v.patch_embd.weight.1")
+
+
+def _vision_float_tensor(tensor, t, target_dtype):
+    """Make one vision tensor floating-point, since the encoder uses plain nn.Linear.
+
+    gguf-python returns BF16 as raw uint8 bytes (block_size=1, type_size=2, no
+    native numpy bfloat16), so ``is_floating_point()`` is False even though the
+    type is a float one: reinterpret the storage before casting. Truly
+    quantized vision tensors go through ``gguf.quants.dequantize``.
+    """
+    if t.is_floating_point():
+        return t
+    if tensor.tensor_type.name in _FLOAT_TYPE_NAMES:
+        return t.contiguous().view(torch.bfloat16).to(target_dtype)
+    try:
+        import numpy as np
+        from gguf.quants import dequantize as gguf_dequantize
+
+        dq = gguf_dequantize(tensor.data, tensor.tensor_type)
+        return torch.from_numpy(np.array(dq, copy=True)).to(target_dtype)
+    except Exception as exc:
+        raise RuntimeError(
+            f"Vision encoder tensor {tensor.name!r} is quantized "
+            f"({tensor.tensor_type.name}) and could not be dequantized: {exc}. "
+            "Use a BF16/F16 mmproj GGUF file instead."
+        ) from exc
+
+
+def _store_vision_block_tensors(bucket, block, suffix, t):
+    """Store the eole names of one vision block tensor, and tell whether it was known."""
+    prefix = f"encoder.transformer_layers.{block}."
+    if suffix in ("attn_qkv.weight", "attn_qkv.bias"):
+        # Fused QKV: split along dim 0. The per-component size follows head_dim *
+        # num_heads, which can differ from hidden_size, so derive it from the tensor.
+        qkv_size = t.shape[0] // 3
+        param = ".weight" if suffix.endswith(".weight") else ".bias"
+        bucket[prefix + "self_attn.linear_query" + param] = t[:qkv_size].contiguous()
+        bucket[prefix + "self_attn.linear_keys" + param] = t[qkv_size : 2 * qkv_size].contiguous()
+        bucket[prefix + "self_attn.linear_values" + param] = t[2 * qkv_size :].contiguous()
+        return True
+    target = _MMPROJ_BLOCK_TENSORS.get(suffix)
+    if target is None:
+        return False
+    bucket[prefix + target] = t
+    return True
+
+
+def _store_patch_conv(bucket, patch_slices):
+    """Assemble the patch convolution weight from the temporal slices the file carries."""
+    first = patch_slices.get("v.patch_embd.weight")
+    if first is None:
+        return
+    second = patch_slices.get("v.patch_embd.weight.1")
+    if second is None:
+        # Standard Conv2d: a single (out_ch, in_ch, kH, kW) tensor.
+        bucket["encoder.patch_conv.weight"] = first
+        return
+    # Qwen3.5 VL Conv3d: both temporal slices, each (out_ch, in_ch, kH, kW).
+    bucket["encoder.patch_conv.weight"] = torch.stack([first, second], dim=2)
+
+
 def _mmproj_to_eole_tensors(
     clip_meta: "GGUFClipMetadata",
     target_dtype: torch.dtype,
@@ -1488,153 +1617,32 @@ def _mmproj_to_eole_tensors(
     * ``mm.0.weight/bias``           – merger linear_fc1
     * ``mm.2.weight/bias``           – merger linear_fc2
     """
-
     written: dict[str, torch.Tensor] = {}
     skipped: list[str] = []
-
-    # Temporal patch conv: Qwen3.5 VL stores the Conv3d weight split across
-    # two tensors (one per temporal step).  Collect them here; they are
-    # combined after the main loop.
-    _patch_t0: Optional[torch.Tensor] = None
-    _patch_t1: Optional[torch.Tensor] = None
+    patch_slices: dict[str, torch.Tensor] = {}
 
     for tensor in clip_meta.tensors:
         name = tensor.name
-        t, qtype_t = _tensor_to_torch(tensor, target_dtype)
+        t, _ = _tensor_to_torch(tensor, target_dtype)
+        t = _vision_float_tensor(tensor, t, target_dtype)
 
-        # Vision encoder uses plain nn.Linear (not GGUFLinear), so every tensor
-        # must be floating-point.  gguf-python handles F16/F32/F64 natively but
-        # returns BF16 as raw uint8 bytes (BF16 is not in its explicit float list,
-        # block_size=1 / type_size=2 → falls to the generic uint8 path).  The
-        # result: t.is_floating_point() is False even though it is a "float" type
-        # in _FLOAT_TYPE_NAMES, so qtype_t is None and the old check missed it.
-        # We therefore gate on t.is_floating_point() and handle two sub-cases:
-        #   1. BF16 (or any other raw-bytes float type in _FLOAT_TYPE_NAMES):
-        #      reinterpret the uint8 storage as bfloat16, then cast.
-        #   2. Truly quantized (Q8_0, Q4_K, …): use gguf.quants.dequantize.
-        if not t.is_floating_point():
-            if tensor.tensor_type.name in _FLOAT_TYPE_NAMES:
-                # Raw bytes for a float type (currently BF16 only): view as bf16.
-                t = t.contiguous().view(torch.bfloat16).to(target_dtype)
-            else:
-                try:
-                    from gguf.quants import dequantize as _gguf_dequantize
-                    import numpy as _np
-
-                    dq = _gguf_dequantize(tensor.data, tensor.tensor_type)
-                    t = torch.from_numpy(_np.array(dq, copy=True)).to(target_dtype)
-                except Exception as exc:
-                    raise RuntimeError(
-                        f"Vision encoder tensor {name!r} is quantized "
-                        f"({tensor.tensor_type.name}) and could not be dequantized: {exc}. "
-                        "Use a BF16/F16 mmproj GGUF file instead."
-                    ) from exc
-
-        # --- Global vision-encoder tensors -----------------------------------
-        if name == "v.patch_embd.weight":
-            # First temporal slice (or the only slice for Conv2d models).
-            # Shape after GGUF ne-reversal: (out_ch, in_ch, kH, kW).
-            _patch_t0 = t
+        if name in _MMPROJ_PATCH_SLICES:
+            patch_slices[name] = t
             continue
 
-        if name == "v.patch_embd.weight.1":
-            # Second temporal slice for Qwen3.5 VL Conv3d.
-            _patch_t1 = t
+        target = _MMPROJ_GLOBAL_TENSORS.get(name)
+        if target is not None:
+            written[target] = t
             continue
 
-        if name == "v.patch_embd.bias":
-            written["encoder.patch_conv.bias"] = t
-            continue
-
-        if name in ("v.position_embd.weight", "v.position_embed.weight"):
-            written["encoder.pos_embed.weight"] = t
-            continue
-
-        # v.post_ln is the norm inside the Qwen3VL merger (adapter.norm)
-        if name == "v.post_ln.weight":
-            written["adapter.norm.weight"] = t
-            continue
-        if name == "v.post_ln.bias":
-            written["adapter.norm.bias"] = t
-            continue
-
-        # --- Merger (adapter) linear layers ----------------------------------
-        # mm.0 → linear_fc1,  mm.2 → linear_fc2
-        if name == "mm.0.weight":
-            written["adapter.linear_fc1.weight"] = t
-            continue
-        if name == "mm.0.bias":
-            written["adapter.linear_fc1.bias"] = t
-            continue
-        if name == "mm.2.weight":
-            written["adapter.linear_fc2.weight"] = t
-            continue
-        if name == "mm.2.bias":
-            written["adapter.linear_fc2.bias"] = t
-            continue
-
-        # --- Per-block vision encoder tensors --------------------------------
-        m = re.fullmatch(r"v\.blk\.(\d+)\.(.*)", name)
-        if not m:
+        block = re.fullmatch(r"v\.blk\.(\d+)\.(.*)", name)
+        if block is None:
             skipped.append(name)
             continue
-
-        blk = int(m.group(1))
-        suffix = m.group(2)
-        pfx = f"encoder.transformer_layers.{blk}"
-
-        if suffix in ("attn_qkv.weight", "attn_qkv.bias"):
-            # Fused QKV tensor: split into separate Q / K / V along dim-0.
-            # The Q/K/V projection size may differ from hidden_size (e.g. when
-            # head_dim * num_heads != hidden_size), so compute the per-component
-            # size dynamically from the tensor rather than assuming hidden_size.
-            qkv_size = t.shape[0] // 3
-            q = t[:qkv_size]
-            k = t[qkv_size : 2 * qkv_size]
-            v = t[2 * qkv_size :]
-            param = ".weight" if suffix.endswith(".weight") else ".bias"
-            written[f"{pfx}.self_attn.linear_query{param}"] = q.contiguous()
-            written[f"{pfx}.self_attn.linear_keys{param}"] = k.contiguous()
-            written[f"{pfx}.self_attn.linear_values{param}"] = v.contiguous()
-
-        elif suffix == "attn_out.weight":
-            written[f"{pfx}.self_attn.final_linear.weight"] = t
-        elif suffix == "attn_out.bias":
-            written[f"{pfx}.self_attn.final_linear.bias"] = t
-
-        elif suffix == "ffn_up.weight":
-            # Non-gated MLP → gate_up_proj (single up-projection)
-            written[f"{pfx}.mlp.gate_up_proj.weight"] = t
-        elif suffix == "ffn_up.bias":
-            written[f"{pfx}.mlp.gate_up_proj.bias"] = t
-        elif suffix == "ffn_down.weight":
-            written[f"{pfx}.mlp.down_proj.weight"] = t
-        elif suffix == "ffn_down.bias":
-            written[f"{pfx}.mlp.down_proj.bias"] = t
-
-        elif suffix in ("ln1.weight", "ln.weight"):
-            written[f"{pfx}.input_layernorm.weight"] = t
-        elif suffix in ("ln1.bias", "ln.bias"):
-            written[f"{pfx}.input_layernorm.bias"] = t
-        elif suffix == "ln2.weight":
-            written[f"{pfx}.post_attention_layernorm.weight"] = t
-        elif suffix == "ln2.bias":
-            written[f"{pfx}.post_attention_layernorm.bias"] = t
-
-        else:
+        if not _store_vision_block_tensors(written, int(block.group(1)), block.group(2), t):
             skipped.append(name)
 
-    # --- Post-loop: assemble temporal patch conv weight ----------------------
-    if _patch_t0 is not None:
-        if _patch_t1 is not None:
-            # Qwen3.5 VL Conv3d: both temporal slices present.
-            # Each slice has shape (out_ch, in_ch, kH, kW).
-            # Stack along dim=2 → (out_ch, in_ch, 2, kH, kW) for Conv3d.
-            written["encoder.patch_conv.weight"] = torch.stack([_patch_t0, _patch_t1], dim=2)
-        else:
-            # Standard Conv2d: single (out_ch, in_ch, kH, kW) tensor.
-            written["encoder.patch_conv.weight"] = _patch_t0
-
+    _store_patch_conv(written, patch_slices)
     return written, skipped
 
 
