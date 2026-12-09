@@ -211,10 +211,15 @@ def translation_prompt(request, text):
     return "\n\n".join(parts)
 
 
-def register_translation(app, server, workspace):
-    @app.post("/ui/translate")
-    async def translate(request: TranslationRequest):
-        model = require_model(server, request.model)
+class TranslationRoutes:
+    """The document translation workspace."""
+
+    def __init__(self, server, workspace):
+        self.server = server
+        self.workspace = workspace
+
+    async def translate(self, request: TranslationRequest):
+        model = require_model(self.server, request.model)
         if request.source == request.target:
             raise HTTPException(422, "Choose different source and target languages")
         try:
@@ -224,14 +229,14 @@ def register_translation(app, server, workspace):
 
         async def events():
             started = perf_counter()
-            async with workspace.track(request.model, "translate") as row:
+            async with self.workspace.track(request.model, "translate") as row:
                 cancel = row["cancel"]
                 yield event("start", request_id=row["id"], segments=len(document.segments))
                 try:
-                    async with workspace.lock:
+                    async with self.workspace.lock:
                         if not cancel.is_set():
                             row["status"] = "preparing"
-                            await workspace.prepare(request.model, model, row, speculation="off")
+                            await self.workspace.prepare(request.model, model, row, speculation="off")
                         caps = translation_capabilities(model)
                         if request.target not in caps["languages"] or (
                             request.source != "auto" and request.source not in caps["languages"]
@@ -278,7 +283,7 @@ def register_translation(app, server, workspace):
                                 temperature=0.7 if request.alternative else 1.0,
                             )
                             value = ""
-                            async for item in workspace.generate(model, prompt, settings, cancel, row):
+                            async for item in self.workspace.generate(model, prompt, settings, cancel, row):
                                 if item["type"] == "stats":
                                     stats = item["stats"]
                                 elif item["kind"] == "text":
@@ -337,3 +342,8 @@ def register_translation(app, server, workspace):
                     yield event("error", message=str(exc), text=document.render(), complete=False)
 
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def register_translation(app, server, workspace):
+    routes = TranslationRoutes(server, workspace)
+    app.post("/ui/translate")(routes.translate)

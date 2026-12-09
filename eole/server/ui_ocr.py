@@ -81,18 +81,22 @@ def parse_ocr(text, adapter=None):
     return dict(**result, tables=extract_tables(result["markdown"]))
 
 
-def register_ocr(app, server, workspace):
-    @app.post("/ui/ocr/import")
-    def upload(request: OCRImport):
+class OCRRoutes:
+    """The OCR workspace: page import and recognition."""
+
+    def __init__(self, server, workspace):
+        self.server = server
+        self.workspace = workspace
+
+    def upload(self, request: OCRImport):
         try:
             return dict(name=Path(request.name).name, pages=import_pages(request))
         except Exception as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    @app.post("/ui/ocr/page")
-    async def recognize(request: OCRPage):
+    async def recognize(self, request: OCRPage):
         started = perf_counter()
-        model = require_model(server, request.model)
+        model = require_model(self.server, request.model)
         adapter = ocr_adapter(model)
         if adapter is None:
             raise HTTPException(422, "Select a DeepSeek-OCR or HunyuanOCR model for this workflow")
@@ -103,17 +107,17 @@ def register_ocr(app, server, workspace):
             raise HTTPException(422, str(exc)) from exc
 
         async def events():
-            async with workspace.track(request.model, "ocr") as row:
+            async with self.workspace.track(request.model, "ocr") as row:
                 cancel = row["cancel"]
                 yield event("start", request_id=row["id"])
                 try:
-                    async with workspace.lock:
+                    async with self.workspace.lock:
                         if cancel.is_set():
                             row["status"] = "cancelled"
                             yield event("done", cancelled=True)
                             return
                         row["status"] = "preparing"
-                        await workspace.prepare(request.model, model, row, speculation="off")
+                        await self.workspace.prepare(request.model, model, row, speculation="off")
                         config = model.engine.config
                         if config.world_size != 1 or config.data_type != "image":
                             raise ValueError("OCR requires a single-process model configured with data_type: image")
@@ -174,3 +178,9 @@ def register_ocr(app, server, workspace):
         return StreamingResponse(
             events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
+
+
+def register_ocr(app, server, workspace):
+    routes = OCRRoutes(server, workspace)
+    app.post("/ui/ocr/import")(routes.upload)
+    app.post("/ui/ocr/page")(routes.recognize)

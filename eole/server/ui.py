@@ -111,25 +111,25 @@ class Hardware:
             return out
 
 
-def register_ui(app, server):
-    assets = Path(__file__).with_name("web")
-    app.mount("/ui/assets", StaticFiles(directory=assets), name="ui-assets")
-    hardware = Hardware()
-    workspace = Workspace(server)
-    recent, active, lock = workspace.recent, workspace.active, workspace.lock
-    register_translation(app, server, workspace)
-    register_document_import(app)
-    register_ocr(app, server, workspace)
-    register_knowledge(app, server, workspace)
+class UIRoutes:
+    """The bundled workspace: home page, state, cancellation and chat."""
 
-    @app.get("/", include_in_schema=False)
-    def home():
-        return FileResponse(assets / "index.html")
+    def __init__(self, server, workspace, assets):
+        self.server = server
+        self.workspace = workspace
+        self.assets = assets
+        # Aliases the handlers read: one workspace, one view of its state.
+        self.recent = workspace.recent
+        self.active = workspace.active
+        self.lock = workspace.lock
+        self.hardware = Hardware()
 
-    @app.get("/ui/state")
-    async def state():
+    def home(self):
+        return FileResponse(self.assets / "index.html")
+
+    async def state(self):
         models = []
-        for model_id, model in server.models.items():
+        for model_id, model in self.server.models.items():
             config = getattr(model.engine, "config", None) if model.loaded else None
             settings = model.pre_config
             ocr = ocr_adapter(model)
@@ -170,38 +170,36 @@ def register_ui(app, server):
                 }
             )
         return {
-            "workspace": getattr(server, "workspace", {}),
-            "model_policy": getattr(server, "model_policy", "keep_loaded"),
-            "model_activity": getattr(server, "model_activity", None),
+            "workspace": getattr(self.server, "workspace", {}),
+            "model_policy": getattr(self.server, "model_policy", "keep_loaded"),
+            "model_activity": getattr(self.server, "model_activity", None),
             "version": eole.__version__,
             "compile_enabled": eole.EOLE_TORCH_COMPILE,
             "compile_mode": eole.EOLE_COMPILE_MODE,
             "models": models,
-            "hardware": await asyncio.to_thread(hardware.read),
-            "active": [{k: v for k, v in row.items() if k != "cancel"} for row in active.values()],
-            "recent": list(recent),
+            "hardware": await asyncio.to_thread(self.hardware.read),
+            "active": [{k: v for k, v in row.items() if k != "cancel"} for row in self.active.values()],
+            "recent": list(self.recent),
         }
 
-    @app.post("/ui/cancel/{request_id}")
-    async def cancel(request_id: str):
-        row = active.get(request_id)
+    async def cancel(self, request_id: str):
+        row = self.active.get(request_id)
         if row is None:
             raise HTTPException(404, "Request is no longer running")
         row["cancel"].set()
         row["status"] = "stopping"
         return {"status": "stopping"}
 
-    @app.post("/ui/chat")
-    async def chat(request: UIChat):
-        model = require_model(server, request.model)
+    async def chat(self, request: UIChat):
+        model = require_model(self.server, request.model)
 
         async def events():
             started = perf_counter()
-            async with workspace.track(request.model, "chat") as row:
+            async with self.workspace.track(request.model, "chat") as row:
                 cancel_event = row["cancel"]
                 yield event("start", request_id=row["id"])
                 try:
-                    async with lock:
+                    async with self.lock:
                         if cancel_event.is_set():
                             row["status"] = "cancelled"
                             yield event("done", stats={"cancelled": True, "output_tokens": 0})
@@ -212,7 +210,7 @@ def register_ui(app, server):
                             request.speculation,
                             eligible=request.preset == "fast" and not any(m.images for m in request.messages),
                         )
-                        await workspace.prepare(
+                        await self.workspace.prepare(
                             request.model,
                             model,
                             row,
@@ -238,7 +236,7 @@ def register_ui(app, server):
                             "self_speculative_decoding": mode != "off",
                         }
                         submission = perf_counter()
-                        async for item in workspace.generate(
+                        async for item in self.workspace.generate(
                             model, prompt, settings, cancel_event, row, budget_text=budget_text
                         ):
                             if item["type"] == "stats":
@@ -258,3 +256,18 @@ def register_ui(app, server):
         return StreamingResponse(
             events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
         )
+
+
+def register_ui(app, server):
+    assets = Path(__file__).with_name("web")
+    app.mount("/ui/assets", StaticFiles(directory=assets), name="ui-assets")
+    workspace = Workspace(server)
+    register_translation(app, server, workspace)
+    register_document_import(app)
+    register_ocr(app, server, workspace)
+    register_knowledge(app, server, workspace)
+    routes = UIRoutes(server, workspace, assets)
+    app.get("/", include_in_schema=False)(routes.home)
+    app.get("/ui/state")(routes.state)
+    app.post("/ui/cancel/{request_id}")(routes.cancel)
+    app.post("/ui/chat")(routes.chat)

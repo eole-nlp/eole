@@ -354,101 +354,96 @@ def build_prompt(model, request, sources):
     return model.apply_chat_template(messages, enable_thinking=False)
 
 
-def register_knowledge(app, server, workspace):
-    knowledge = Knowledge(getattr(server, "knowledge_config", {}))
-    app.state.knowledge = knowledge
+class KnowledgeRoutes:
+    """The knowledge workspace: sessions, collections, indexing and retrieval."""
 
-    @app.get("/ui/knowledge/info")
-    def info():
-        return dict(
-            available=all(find_spec(package) is not None for package in PACKAGES),
-            embedding_model=knowledge.config.embedding_model,
-            device="cpu" if knowledge.config.embedding_cpu else "gpu",
-            embedding_cpu=knowledge.config.embedding_cpu,
-            temporary=True,
-        )
+    def __init__(self, server, workspace, knowledge):
+        self.server = server
+        self.workspace = workspace
+        self.knowledge = knowledge
 
-    def embedding_device(model_id, cpu):
+    def embedding_device(self, model_id, cpu):
         if cpu:
             return "cpu"
         import torch
 
         if not torch.cuda.is_available():
             raise ValueError("GPU embeddings require CUDA; enable Use CPU for embeddings")
-        model = server.models.get(model_id)
+        model = self.server.models.get(model_id)
         if model is None:
             raise ValueError("Select an answer model before indexing")
         config = getattr(getattr(model, "engine", None), "config", None)
         ranks = getattr(config, "gpu_ranks", None) or [0]
         return f"cuda:{ranks[0]}"
 
-    @app.post("/ui/knowledge/embedding-device")
-    async def set_embedding_device(request: EmbeddingDevice, x_eole_knowledge_session: str = Header(default="")):
-        await cpu_job(knowledge.list, x_eole_knowledge_session)
+    def info(self):
+        return dict(
+            available=all(find_spec(package) is not None for package in PACKAGES),
+            embedding_model=self.knowledge.config.embedding_model,
+            device="cpu" if self.knowledge.config.embedding_cpu else "gpu",
+            embedding_cpu=self.knowledge.config.embedding_cpu,
+            temporary=True,
+        )
+
+    async def set_embedding_device(self, request: EmbeddingDevice, x_eole_knowledge_session: str = Header(default="")):
+        await cpu_job(self.knowledge.list, x_eole_knowledge_session)
         try:
-            device = embedding_device(request.model, request.embedding_cpu)
-            async with workspace.lock:
+            device = self.embedding_device(request.model, request.embedding_cpu)
+            async with self.workspace.lock:
 
                 def move():
-                    with knowledge.lock:
-                        if knowledge.embeddings is not None:
-                            knowledge.embeddings.to(device)
+                    with self.knowledge.lock:
+                        if self.knowledge.embeddings is not None:
+                            self.knowledge.embeddings.to(device)
 
                 await cpu_job(move)
             return {"device": device}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    @app.post("/ui/knowledge/session")
-    def session():
+    def session(self):
         try:
-            return {"token": knowledge.new_session()}
+            return {"token": self.knowledge.new_session()}
         except ValueError as exc:
             raise HTTPException(429, str(exc)) from exc
 
-    @app.delete("/ui/knowledge/session")
-    def dispose(x_eole_knowledge_session: str = Header(default="")):
-        knowledge.dispose(x_eole_knowledge_session)
+    def dispose(self, x_eole_knowledge_session: str = Header(default="")):
+        self.knowledge.dispose(x_eole_knowledge_session)
         return {"deleted": True}
 
-    @app.get("/ui/knowledge/collections")
-    def collections(x_eole_knowledge_session: str = Header(default="")):
-        return {"collections": knowledge.list(x_eole_knowledge_session)}
+    def collections(self, x_eole_knowledge_session: str = Header(default="")):
+        return {"collections": self.knowledge.list(x_eole_knowledge_session)}
 
-    @app.post("/ui/knowledge/collections")
-    def create(request: CollectionName, x_eole_knowledge_session: str = Header(default="")):
+    def create(self, request: CollectionName, x_eole_knowledge_session: str = Header(default="")):
         try:
-            return {"id": knowledge.create(x_eole_knowledge_session, request.name)}
+            return {"id": self.knowledge.create(x_eole_knowledge_session, request.name)}
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
 
-    @app.delete("/ui/knowledge/collections/{collection_id}")
-    def remove(collection_id: str, x_eole_knowledge_session: str = Header(default="")):
-        knowledge.delete(x_eole_knowledge_session, collection_id)
+    def remove(self, collection_id: str, x_eole_knowledge_session: str = Header(default="")):
+        self.knowledge.delete(x_eole_knowledge_session, collection_id)
         return {"deleted": True}
 
-    @app.delete("/ui/knowledge/collections/{collection_id}/documents/{document_id}")
-    def remove_document(collection_id: str, document_id: str, x_eole_knowledge_session: str = Header(default="")):
-        knowledge.delete(x_eole_knowledge_session, collection_id, document_id)
+    def remove_document(self, collection_id: str, document_id: str, x_eole_knowledge_session: str = Header(default="")):
+        self.knowledge.delete(x_eole_knowledge_session, collection_id, document_id)
         return {"deleted": True}
 
-    @app.post("/ui/knowledge/collections/{collection_id}/import")
-    async def upload(collection_id: str, request: Upload, x_eole_knowledge_session: str = Header(default="")):
+    async def upload(self, collection_id: str, request: Upload, x_eole_knowledge_session: str = Header(default="")):
         # Authenticate before publishing a stream; never create sessions implicitly.
-        await cpu_job(knowledge.list, x_eole_knowledge_session)
+        await cpu_job(self.knowledge.list, x_eole_knowledge_session)
 
         async def events():
-            async with workspace.track("embeddings", "indexing") as row:
+            async with self.workspace.track("embeddings", "indexing") as row:
                 yield event("start", request_id=row["id"])
                 row["status"] = "indexing"
                 started = perf_counter()
                 yield event("progress", message="Loading embedding model and indexing…")
                 try:
                     # Serialize GPU embeddings with decoding/capture and model swaps.
-                    async with workspace.lock:
-                        device = embedding_device(request.model, request.embedding_cpu)
+                    async with self.workspace.lock:
+                        device = self.embedding_device(request.model, request.embedding_cpu)
                         record = await cpu_job(
-                            knowledge.add,
+                            self.knowledge.add,
                             x_eole_knowledge_session,
                             collection_id,
                             request,
@@ -468,13 +463,12 @@ def register_knowledge(app, server, workspace):
 
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
 
-    @app.post("/ui/knowledge/collections/{collection_id}/ask")
-    async def ask(collection_id: str, request: Question, x_eole_knowledge_session: str = Header(default="")):
-        await cpu_job(knowledge.list, x_eole_knowledge_session)
-        model = require_model(server, request.model)
+    async def ask(self, collection_id: str, request: Question, x_eole_knowledge_session: str = Header(default="")):
+        await cpu_job(self.knowledge.list, x_eole_knowledge_session)
+        model = require_model(self.server, request.model)
 
         async def events():
-            async with workspace.track(request.model, "knowledge") as row:
+            async with self.workspace.track(request.model, "knowledge") as row:
                 cancel = row["cancel"]
                 yield event("start", request_id=row["id"])
                 started = perf_counter()
@@ -484,10 +478,10 @@ def register_knowledge(app, server, workspace):
                     previous_questions = [turn.content for turn in request.history if turn.role == "user"]
                     if previous_questions:
                         query = previous_questions[-1][-2000:] + "\n" + query
-                    async with workspace.lock:
-                        device = embedding_device(request.model, request.embedding_cpu)
+                    async with self.workspace.lock:
+                        device = self.embedding_device(request.model, request.embedding_cpu)
                         sources = await cpu_job(
-                            knowledge.search,
+                            self.knowledge.search,
                             x_eole_knowledge_session,
                             collection_id,
                             query,
@@ -498,7 +492,7 @@ def register_knowledge(app, server, workspace):
                         retrieval_seconds = perf_counter() - started
                         if cancel.is_set():
                             raise ValueError("Operation cancelled")
-                        await workspace.prepare(request.model, model, row)
+                        await self.workspace.prepare(request.model, model, row)
                         if not isinstance(model.engine.predictor, GeneratorLM):
                             raise ValueError("Choose a chat model to answer document questions")
                         limit, input_limit = model.get_model_limits()
@@ -536,7 +530,9 @@ def register_knowledge(app, server, workspace):
                             ),
                         )
                         submission = perf_counter()
-                        async for item in workspace.generate(model, native, settings, cancel, row, budget_text=prompt):
+                        async for item in self.workspace.generate(
+                            model, native, settings, cancel, row, budget_text=prompt
+                        ):
                             if item["type"] == "stats":
                                 stats = item["stats"]
                             else:
@@ -563,3 +559,19 @@ def register_knowledge(app, server, workspace):
                         yield event("error", message=str(exc))
 
         return StreamingResponse(events(), media_type="text/event-stream", headers={"Cache-Control": "no-cache"})
+
+
+def register_knowledge(app, server, workspace):
+    knowledge = Knowledge(getattr(server, "knowledge_config", {}))
+    app.state.knowledge = knowledge
+    routes = KnowledgeRoutes(server, workspace, knowledge)
+    app.get("/ui/knowledge/info")(routes.info)
+    app.post("/ui/knowledge/embedding-device")(routes.set_embedding_device)
+    app.post("/ui/knowledge/session")(routes.session)
+    app.delete("/ui/knowledge/session")(routes.dispose)
+    app.get("/ui/knowledge/collections")(routes.collections)
+    app.post("/ui/knowledge/collections")(routes.create)
+    app.delete("/ui/knowledge/collections/{collection_id}")(routes.remove)
+    app.delete("/ui/knowledge/collections/{collection_id}/documents/{document_id}")(routes.remove_document)
+    app.post("/ui/knowledge/collections/{collection_id}/import")(routes.upload)
+    app.post("/ui/knowledge/collections/{collection_id}/ask")(routes.ask)
