@@ -403,33 +403,29 @@ def get_huggingface_model(args):
     return huggingface_model
 
 
-def build_config_dict(hf):
-    """Convert Hugging Face model configuration to eole config format.
+# Quantized projections every eole decoder can carry, in the order the loaders
+# expect. Linear-attention (GatedDeltaNet) layers add their own projections.
+_ATTENTION_QUANT_LAYERS = [
+    "gate_up_proj",
+    "down_proj",
+    "up_proj",
+    "linear_values",
+    "linear_query",
+    "linear_keys",
+    "final_linear",
+]
 
-    This function takes a HuggingfaceFiles dataclass object and extracts configuration parameters
-    to create dictionaries for model architecture, training settings and various hyper-parameters.
+_LINEAR_ATTENTION_QUANT_LAYERS = _ATTENTION_QUANT_LAYERS + [
+    "in_proj_qkv",
+    "in_proj_z",
+    "in_proj_b",
+    "in_proj_a",
+    "out_proj",
+]
 
-    Args:
-        hf: HuggingfaceFiles dataclass object containing config and architecture information
 
-    Returns:
-        tuple: Contains:
-            - model_config (dict): Model architecture configuration
-            - training_config (dict): Training and quantization settings
-            - params (list): List of parameter names to extract
-    """
-    config = hf.config
-    arch = hf.arch
-    print("Architecture: ", arch)
-
-    vision_config = config.get("vision_config", None)
-    other_config = config  # save what is not text/vision for later use
-    config = config.get("text_config", config.get("language_config", config))
-
-    model_config = {}
-    training_config = {}
-
-    # Initialize model_config with defaults and fallbacks
+def _base_model_config(config, arch):
+    """Read the fields every eole decoder config needs, with HF's usual aliases."""
     model_config = {
         "layers": config.get("num_hidden_layers", config.get("n_layer", config.get("n_layers"))),
         "hidden_size": config.get("hidden_size", config.get("n_embd", config.get("hidden_dim", config.get("d_model")))),
@@ -480,59 +476,70 @@ def build_config_dict(hf):
     }
     if model_config["num_experts"] == 1 or model_config["num_experts"] is None:
         model_config["num_experts"] = 0
+    return model_config
 
-    # Vision encoder base fields (common to all VLMs with a vision_config)
-    if vision_config is not None:
-        model_config["encoder"] = {
-            "layers": vision_config.get("num_hidden_layers", 24),  # hard-coded for mistral-community/pixtral-12b
-            "hidden_size": vision_config.get("hidden_size", vision_config.get("image_size", 0)),
-            "transformer_ff": vision_config.get("intermediate_size", vision_config.get("image_size", 0) * 4),
-            "image_size": vision_config.get("image_size", 0),
-            "patch_size": vision_config.get("patch_size", 0),
-            "heads": vision_config.get(
-                "num_attention_heads", vision_config.get("image_size", 0) / vision_config.get("head_dim", 1)
-            ),
-            "heads_kv": vision_config.get(
-                "num_attention_heads", vision_config.get("image_size", 0) / vision_config.get("head_dim", 1)
-            ),
-            "head_dim": vision_config.get(
-                "head_dim", vision_config.get("hidden_size", 0) // vision_config.get("num_attention_heads", 1)
-            ),
-        }
 
-    # Apply arch-specific config overrides via the unified config_from_hf callable.
-    # Each arch in MODEL_OVERRIDES may provide a config_from_hf(top, text, vis) -> dict
-    # function that returns a partial config dict to be deep-merged here.
+def _vision_encoder_config(vision_config):
+    """Read the vision tower fields shared by every VLM."""
+    return {
+        "layers": vision_config.get("num_hidden_layers", 24),  # hard-coded for mistral-community/pixtral-12b
+        "hidden_size": vision_config.get("hidden_size", vision_config.get("image_size", 0)),
+        "transformer_ff": vision_config.get("intermediate_size", vision_config.get("image_size", 0) * 4),
+        "image_size": vision_config.get("image_size", 0),
+        "patch_size": vision_config.get("patch_size", 0),
+        "heads": vision_config.get(
+            "num_attention_heads", vision_config.get("image_size", 0) / vision_config.get("head_dim", 1)
+        ),
+        "heads_kv": vision_config.get(
+            "num_attention_heads", vision_config.get("image_size", 0) / vision_config.get("head_dim", 1)
+        ),
+        "head_dim": vision_config.get(
+            "head_dim", vision_config.get("hidden_size", 0) // vision_config.get("num_attention_heads", 1)
+        ),
+    }
+
+
+def _apply_arch_overrides(model_config, arch, other_config, config, vision_config):
+    """Deep-merge the per-architecture ``config_from_hf`` patch, if any.
+
+    Each arch in ``MODEL_OVERRIDES`` may provide a ``config_from_hf(top, text, vis)``
+    callable returning a partial config dict.
+    """
     config_fn = MODEL_OVERRIDES.get(arch, {}).get("config_from_hf", None)
-    if config_fn is not None:
-        arch_config = config_fn(other_config, config, vision_config)
-        if arch_config:
-            model_config = recursive_update_dict(model_config, arch_config, {})
-            if model_config.get("encoder") is None:
-                # Text-only overrides of multimodal architectures disable the encoder.
-                model_config.pop("encoder", None)
+    if config_fn is None:
+        return model_config
+    arch_config = config_fn(other_config, config, vision_config)
+    if not arch_config:
+        return model_config
+    merged = recursive_update_dict(model_config, arch_config, {})
+    if merged.get("encoder") is None:
+        # Text-only overrides of multimodal architectures disable the encoder.
+        merged.pop("encoder", None)
+    return merged
 
-    # Whisper: remove rope_config (not used) and extract generation settings
-    if arch == "WhisperForConditionalGeneration":
-        model_config.pop("rope_config", None)
-        if hf.generation_config is not None:
-            audio_keys = ["suppress_tokens", "begin_suppress_tokens", "no_timestamps_token_id"]
-            for key in audio_keys:
-                if key in hf.generation_config:
-                    model_config[key] = hf.generation_config[key]
-            # Rename to avoid collision with decoder's alignment_heads (int)
-            if "alignment_heads" in hf.generation_config:
-                model_config["word_timestamp_heads"] = hf.generation_config["alignment_heads"]
 
-    # patch transformer_ff
+def _apply_whisper_generation_settings(model_config, arch, hf):
+    """Drop Whisper's unused rope config and copy its audio generation settings."""
+    if arch != "WhisperForConditionalGeneration":
+        return
+    model_config.pop("rope_config", None)
+    if hf.generation_config is None:
+        return
+    audio_keys = ["suppress_tokens", "begin_suppress_tokens", "no_timestamps_token_id"]
+    for key in audio_keys:
+        if key in hf.generation_config:
+            model_config[key] = hf.generation_config[key]
+    # Rename to avoid collision with decoder's alignment_heads (int)
+    if "alignment_heads" in hf.generation_config:
+        model_config["word_timestamp_heads"] = hf.generation_config["alignment_heads"]
+
+
+def _fill_derived_fields(model_config):
+    """Fill the sizes HF leaves out and mirror hidden_size into the embeddings."""
     if model_config["transformer_ff"] is None:
         model_config["transformer_ff"] = model_config["hidden_size"] * 4
-
-    # patch sliding window
     if model_config["sliding_window"] is None:
         model_config["sliding_window"] = 0
-
-    # Populate embeddings
     model_config["embeddings"].update(
         {
             "src_word_vec_size": model_config["hidden_size"],
@@ -540,243 +547,286 @@ def build_config_dict(hf):
         }
     )
 
-    # patch rotary dim (skip for models using learned positional embeddings)
-    # partial_rotary_factor may live at the top level or inside rope_parameters (newer HF format)
-    if "rope_config" in model_config:
-        _partial_rotary = config.get(
-            "partial_rotary_factor", config.get("rope_parameters", {}).get("partial_rotary_factor")
-        )
-        if "rotary_dim" in config.keys():
-            model_config["rope_config"]["rotary_dim"] = config["rotary_dim"]
-        elif _partial_rotary is not None:
-            _head_dim = model_config.get("head_dim") or (model_config["hidden_size"] // model_config["heads"])
-            model_config["rope_config"]["rotary_dim"] = int(_partial_rotary * _head_dim)
-        elif model_config.get("head_dim", None) is not None:
-            model_config["rope_config"]["rotary_dim"] = model_config["head_dim"]
-        else:
-            model_config["rope_config"]["rotary_dim"] = model_config["hidden_size"] // model_config["heads"]
 
-    # Update rope scaling related settings
-    if config.get("rope_scaling", None) is not None and "rope_config" in model_config:
-        model_config["rope_config"].update(
-            {
-                "scaling_type": config["rope_scaling"].get("rope_type", config["rope_scaling"].get("type", None)),
-                "scaling_factor": config["rope_scaling"].get("factor", 8.0),
-                "alpha": config["rope_scaling"].get("alpha", None),
-                "xdrope_section": config["rope_scaling"].get(
-                    "xdrope_section", config["rope_scaling"].get("mrope_section", None)
-                ),
-                "low_freq_factor": config["rope_scaling"].get("low_freq_factor", 1.0),
-                "high_freq_factor": config["rope_scaling"].get("high_freq_factor", 4.0),
-                "original_max_position_embeddings": config["rope_scaling"].get(
-                    "original_max_position_embeddings", None
-                ),
-            }
-        )
+def _patch_rotary_dim(model_config, config):
+    """Set the rotary dimension, skipping models with learned positional embeddings.
 
-    # Handle rope_parameters (newer HF format, e.g. Qwen3.5 VL).
-    # Only apply mrope_section when present; this naturally
-    # skips Gemma4's per-layer-type format (which lacks these keys and is
-    # handled by _build_gemma4_decoder_patch inside config_from_hf).
-    if config.get("rope_parameters", None) is not None:
-        rope_params = config["rope_parameters"]
-        mrope_section = rope_params.get("mrope_section", None)
-        if mrope_section is not None:
-            model_config["rope_config"]["xdrope_section"] = mrope_section
-        # HF mrope_interleaved distributes temporal/spatial frequencies; it
-        # does not select adjacent-coordinate RoPE pairing. Qwen still pairs
+    ``partial_rotary_factor`` may live at the top level or inside
+    ``rope_parameters`` (newer HF format).
+    """
+    if "rope_config" not in model_config:
+        return
+    partial_rotary = config.get("partial_rotary_factor", config.get("rope_parameters", {}).get("partial_rotary_factor"))
+    if "rotary_dim" in config.keys():
+        model_config["rope_config"]["rotary_dim"] = config["rotary_dim"]
+    elif partial_rotary is not None:
+        head_dim = model_config.get("head_dim") or (model_config["hidden_size"] // model_config["heads"])
+        model_config["rope_config"]["rotary_dim"] = int(partial_rotary * head_dim)
+    elif model_config.get("head_dim", None) is not None:
+        model_config["rope_config"]["rotary_dim"] = model_config["head_dim"]
+    else:
+        model_config["rope_config"]["rotary_dim"] = model_config["hidden_size"] // model_config["heads"]
+
+
+def _apply_rope_scaling(model_config, config):
+    """Mirror HF's ``rope_scaling`` block into the eole rope config."""
+    rope_scaling = config.get("rope_scaling", None)
+    if rope_scaling is None or "rope_config" not in model_config:
+        return
+    model_config["rope_config"].update(
+        {
+            "scaling_type": rope_scaling.get("rope_type", rope_scaling.get("type", None)),
+            "scaling_factor": rope_scaling.get("factor", 8.0),
+            "alpha": rope_scaling.get("alpha", None),
+            "xdrope_section": rope_scaling.get("xdrope_section", rope_scaling.get("mrope_section", None)),
+            "low_freq_factor": rope_scaling.get("low_freq_factor", 1.0),
+            "high_freq_factor": rope_scaling.get("high_freq_factor", 4.0),
+            "original_max_position_embeddings": rope_scaling.get("original_max_position_embeddings", None),
+        }
+    )
+
+
+def _apply_rope_parameters(model_config, config):
+    """Handle the newer HF ``rope_parameters`` block (e.g. Qwen3.5 VL mrope).
+
+    Only ``mrope_section`` is applied when present; this naturally skips
+    Gemma4's per-layer-type format, which lacks these keys and is handled by
+    ``_build_gemma4_decoder_patch`` inside ``config_from_hf``.
+    """
+    rope_params = config.get("rope_parameters", None)
+    if rope_params is None:
+        return
+    mrope_section = rope_params.get("mrope_section", None)
+    if mrope_section is not None:
+        # HF mrope_interleaved distributes temporal/spatial frequencies; it does
+        # not select adjacent-coordinate RoPE pairing. Qwen still pairs
         # coordinates across the two halves (rotary_interleave=False).
+        model_config["rope_config"]["xdrope_section"] = mrope_section
 
-    # Validate required fields
+
+def _validate_required_fields(model_config):
+    """Reject a config that cannot describe a decoder."""
     required_fields = {
         "layers": "Can't find the number of layers in the config.json file",
         "hidden_size": "Can't find the model hidden size in the config.json file",
         "heads": "Can't find the number of heads in the config.json file",
     }
-
     for key, error_msg in required_fields.items():
         if model_config[key] is None:
             raise ValueError(error_msg)
 
-    # Handle quantization
+
+def _hf_to_eole_module_map(arch):
+    """Map HF module names to their eole name, e.g. ``shared_expert`` -> ``shared_experts``."""
+    decoder_map = KEY_MAPS.get(arch, {}).get("decoder", {})
+    hf_to_eole_map = {}
+    for eole_key, hf_val in decoder_map.items():
+        if not isinstance(eole_key, str):
+            continue
+        hf_suffix = hf_val[0] if isinstance(hf_val, tuple) else hf_val
+        if not isinstance(hf_suffix, str):
+            continue
+        eole_parts = [p for p in eole_key.strip(".").split(".") if p and not p.isdigit()]
+        hf_parts = [p for p in hf_suffix.strip(".").split(".") if p and not p.isdigit()]
+        for hf_part, eole_part in zip(hf_parts, eole_parts):  # pairwise, not cartesian
+            hf_to_eole_map[hf_part] = eole_part
+    return hf_to_eole_map
+
+
+def _autoround_excluded_modules(extra_config, hf_to_eole_map, target_bits):
+    """Modules an AutoRound checkpoint left at high precision, in eole naming.
+
+    We search each path for a known eole module name so that
+    ``replace_autoround_linear`` can skip entire subtrees.
+    """
+    excluded_parent_modules = set()
+    for hf_path, layer_cfg in extra_config.items():
+        if ".*" in hf_path:
+            continue
+        bits = layer_cfg.get("bits", target_bits)
+        data_type = layer_cfg.get("data_type", "")
+        if bits < 16 and not data_type.lower().startswith(("float", "fp")):
+            continue
+        if "layers" not in hf_path:
+            continue
+        parts = hf_path.split(".")
+        try:
+            layer_idx_pos = [i for i, p in enumerate(parts) if p == "layers"][0]
+            # parts after "layers" and the layer index, e.g. ['mlp', 'shared_expert_gate']
+            sub_parts = [p for p in parts[layer_idx_pos + 2 :] if p and not p.isdigit()]
+            # +2 skips "layers" and the numeric index. We want the submodule inside
+            # the top-level block (mlp, ...), so take index 1 when available.
+            hf_module_name = sub_parts[1] if len(sub_parts) >= 2 else sub_parts[0]
+        except (IndexError, ValueError):
+            continue
+        excluded_parent_modules.add(hf_to_eole_map.get(hf_module_name, hf_module_name))
+    return sorted(excluded_parent_modules)
+
+
+def _gptq_excluded_modules(dynamic):
+    """Modules named by the GPTQ ``dynamic`` negation patterns, in eole naming.
+
+    Keys prefixed with ``-:`` are regex expressions over the full HF module path
+    that identify layers which were NOT quantized.
+    """
+    candidate_eole_modules = ["self_attn", "linear_attn", "shared_experts", "experts", "mlp"]
+    excluded_modules = []
+    for pattern in [key[2:] for key in dynamic if key.startswith("-:")]:
+        compiled = re.compile(pattern)
+        for module in candidate_eole_modules:
+            if compiled.search(module) and module not in excluded_modules:
+                excluded_modules.append(module)
+    return excluded_modules
+
+
+def _awq_training_config(quant_config):
+    """Read an AWQ checkpoint's quantization settings."""
+    backend = quant_config.get("backend", "autoawq")
+    quant_type_mapping = {
+        "llm-awq": "awq_gemv",
+        "autoawq": {"gemm": "awq_gemm", "gemv": "awq_gemv"},
+    }
+    quant_type = quant_type_mapping.get(backend, "").get(quant_config.get("version").lower(), "")
+    if not quant_type:
+        raise ValueError("Unknown quantization config")
+    return {
+        "quant_type": quant_type,
+        "w_bit": quant_config.get("bits", quant_config.get("w_bit", 0)),
+        "group_size": quant_config.get("group_size", quant_config.get("q_group_size", 0)),
+        "quant_layers": list(_ATTENTION_QUANT_LAYERS),
+    }, ["qweight", "qzeros", "scales", "weight", "bias"]
+
+
+def _autoround_training_config(quant_config, arch):
+    """Read an AutoRound checkpoint's quantization settings."""
+    training_config = {
+        "quant_type": "autoround",
+        "w_bit": quant_config.get("bits", 4),
+        "group_size": quant_config.get("group_size", 128),
+        "autoround_packing_format": quant_config.get("packing_format", "auto_round:auto_gptq"),
+        "autoround_sym": quant_config.get("sym", True),
+        "quant_layers": list(_LINEAR_ATTENTION_QUANT_LAYERS),
+    }
+    extra_config = quant_config.get("extra_config", {})
+    if extra_config:
+        excluded = _autoround_excluded_modules(
+            extra_config,
+            _hf_to_eole_module_map(arch),
+            quant_config.get("bits", 4),
+        )
+        if excluded:
+            training_config["quant_exclude_modules"] = excluded
+    return training_config, ["qweight", "qzeros", "scales", "weight", "bias"]
+
+
+def _gptq_training_config(quant_config):
+    """Read a GPTQ checkpoint's quantization settings.
+
+    GPTQ uses the same tensor format as AutoRound with GPTQ packing, so it
+    reuses the autoround backend.
+    """
+    training_config = {
+        "quant_type": "autoround",
+        "w_bit": quant_config.get("bits", 4),
+        "group_size": quant_config.get("group_size", 128),
+        "autoround_packing_format": "auto_round:auto_gptq",
+        "autoround_sym": quant_config.get("sym", True),
+        "quant_layers": list(_LINEAR_ATTENTION_QUANT_LAYERS),
+    }
+    dynamic = quant_config.get("dynamic", {})
+    if dynamic:
+        excluded = _gptq_excluded_modules(dynamic)
+        if excluded:
+            training_config["quant_exclude_modules"] = excluded
+    return training_config, ["qweight", "qzeros", "scales", "weight", "bias"]
+
+
+def _compressed_tensors_training_config(quant_config, hf, model_config):
+    """Read a compressed-tensors or ModelOpt checkpoint's quantization plan."""
+    modelopt = quant_config.get("quant_method") == "modelopt"
+    floating = quant_config.get("format") == "mixed-precision" or modelopt
+    if modelopt:
+        group_size = validate_modelopt_config(quant_config)
+    elif floating:
+        validate_float_config(quant_config)
+        group_size = 16
+    else:
+        group_size = validate_config(quant_config)
+    modules = _compressed_quantized_modules(hf, model_config)
+    training_config = {
+        "quant_type": "nvfp4" if floating else "autoround",
+        "w_bit": 4,
+        "group_size": group_size,
+        "autoround_packing_format": "auto_round:auto_gptq",
+        "autoround_sym": True,
+        "quant_layers": modules,
+    }
+    if quant_config.get("kv_cache_scheme"):
+        logging.warning("Checkpoint KV-cache scales are not applied; Eole uses its own KV-cache settings")
+    params = (
+        ["qweight", "scales", "weight_global_scale", "input_global_scale", "weight", "bias"]
+        if floating
+        else ["qweight", "qzeros", "scales", "g_idx", "weight", "bias"]
+    )
+    return training_config, params
+
+
+def _quantization_training(quant_config, arch, hf, model_config):
+    """Return the training-config fields and tensor suffixes of a quantized checkpoint."""
+    quant_method = quant_config.get("quant_method")
+    if quant_method == "awq":
+        return _awq_training_config(quant_config)
+    if quant_method in ("intel/auto-round", "autoround", "auto-round"):
+        return _autoround_training_config(quant_config, arch)
+    if quant_method == "gptq":
+        return _gptq_training_config(quant_config)
+    if quant_method in ("compressed-tensors", "modelopt"):
+        return _compressed_tensors_training_config(quant_config, hf, model_config)
+    raise ValueError("Can convert only awq, autoround, gptq or supported compressed-tensors models")
+
+
+def build_config_dict(hf):
+    """Convert Hugging Face model configuration to eole config format.
+
+    This function takes a HuggingfaceFiles dataclass object and extracts configuration parameters
+    to create dictionaries for model architecture, training settings and various hyper-parameters.
+
+    Args:
+        hf: HuggingfaceFiles dataclass object containing config and architecture information
+
+    Returns:
+        tuple: Contains:
+            - model_config (dict): Model architecture configuration
+            - training_config (dict): Training and quantization settings
+            - params (list): List of parameter names to extract
+    """
+    other_config = hf.config  # keep what is not text/vision for later use
+    arch = hf.arch
+    print("Architecture: ", arch)
+    vision_config = other_config.get("vision_config", None)
+    config = other_config.get("text_config", other_config.get("language_config", other_config))
+
+    model_config = _base_model_config(config, arch)
+    if vision_config is not None:
+        model_config["encoder"] = _vision_encoder_config(vision_config)
+    model_config = _apply_arch_overrides(model_config, arch, other_config, config, vision_config)
+    _apply_whisper_generation_settings(model_config, arch, hf)
+    _fill_derived_fields(model_config)
+    _patch_rotary_dim(model_config, config)
+    _apply_rope_scaling(model_config, config)
+    _apply_rope_parameters(model_config, config)
+    _validate_required_fields(model_config)
+
     model_config["share_decoder_embeddings"] = config.get("tie_word_embeddings", False)
 
     # quantization_config may be at the top level (e.g. Qwen3_5MoeForConditionalGeneration)
-    # or inside text_config; check top-level (other_config) first, then text_config fallback.
+    # or inside text_config; check top-level first, then text_config fallback.
     quant_config = other_config.get("quantization_config", config.get("quantization_config", {}))
     if quant_config and not model_config.get("decoder", {}).get("layer_loop"):
-        if quant_config.get("quant_method") == "awq":
-            backend = quant_config.get("backend", "autoawq")
-            quant_type_mapping = {
-                "llm-awq": "awq_gemv",
-                "autoawq": {"gemm": "awq_gemm", "gemv": "awq_gemv"},
-            }
-            quant_type = quant_type_mapping.get(backend, "").get(quant_config.get("version").lower(), "")
-            if not quant_type:
-                raise ValueError("Unknown quantization config")
-            training_config["quant_type"] = quant_type
-            training_config["w_bit"] = quant_config.get("bits", quant_config.get("w_bit", 0))
-            training_config["group_size"] = quant_config.get("group_size", quant_config.get("q_group_size", 0))
-            training_config["quant_layers"] = [
-                "gate_up_proj",
-                "down_proj",
-                "up_proj",
-                "linear_values",
-                "linear_query",
-                "linear_keys",
-                "final_linear",
-            ]
-            params = ["qweight", "qzeros", "scales"] + ["weight", "bias"]
-        elif quant_config.get("quant_method") in ["intel/auto-round", "autoround", "auto-round"]:
-            training_config["quant_type"] = "autoround"
-            training_config["w_bit"] = quant_config.get("bits", 4)
-            training_config["group_size"] = quant_config.get("group_size", 128)
-            training_config["autoround_packing_format"] = quant_config.get("packing_format", "auto_round:auto_gptq")
-            training_config["autoround_sym"] = quant_config.get("sym", True)
-            training_config["quant_layers"] = [
-                "gate_up_proj",
-                "down_proj",
-                "up_proj",
-                "linear_values",
-                "linear_query",
-                "linear_keys",
-                "final_linear",
-                # GatedDeltaNet linear-attention layers (Qwen3.5)
-                "in_proj_qkv",
-                "in_proj_z",
-                "in_proj_b",
-                "in_proj_a",
-                "out_proj",
-            ]
-            # We search each path for a known eole module name so that
-            # replace_autoround_linear can skip entire subtrees.
-            extra_config = quant_config.get("extra_config", {})
-            target_bits = quant_config.get("bits", 4)
-            if extra_config:
-                excluded_parent_modules: set[str] = set()
-
-                # Build reverse map: HF module name → eole module name
-                # e.g., "shared_expert" (HF) → "shared_experts" (eole)
-                decoder_map = KEY_MAPS.get(arch, {}).get("decoder", {})
-                hf_to_eole_map = {}
-
-                for eole_key, hf_val in decoder_map.items():
-                    if not isinstance(eole_key, str):
-                        continue
-                    hf_suffix = hf_val[0] if isinstance(hf_val, tuple) else hf_val
-                    if not isinstance(hf_suffix, str):
-                        continue
-                    eole_parts = [p for p in eole_key.strip(".").split(".") if p and not p.isdigit()]
-                    hf_parts = [p for p in hf_suffix.strip(".").split(".") if p and not p.isdigit()]
-                    for hp, ep in zip(hf_parts, eole_parts):  # ← pairwise, not cartesian
-                        hf_to_eole_map[hp] = ep
-
-                # ── Fix 2: look one level deeper (sub_parts[1]) instead of sub_parts[0] ────
-                for hf_path, layer_cfg in extra_config.items():
-                    if ".*" in hf_path:
-                        continue
-
-                    bits_val = layer_cfg.get("bits", target_bits)
-                    data_type = layer_cfg.get("data_type", "")
-
-                    if not (bits_val < 16 and not data_type.lower().startswith(("float", "fp"))):
-                        parts = hf_path.split(".")
-                        if "layers" not in hf_path:
-                            continue
-                        try:
-                            layer_idx_pos = [i for i, p in enumerate(parts) if p == "layers"][0]
-                            # parts after "layers" and the layer index, e.g. ['mlp', 'shared_expert_gate']
-                            sub_parts = [p for p in parts[layer_idx_pos + 2 :] if p and not p.isdigit()]
-                            # ↑ +2 skips "layers" and the numeric index
-                            # We want the submodule *inside* the top-level block (mlp, …),
-                            # so take index 1 when available, otherwise fall back to index 0.
-                            hf_module_name = sub_parts[1] if len(sub_parts) >= 2 else sub_parts[0]
-                            eole_module_name = hf_to_eole_map.get(hf_module_name, hf_module_name)
-                            excluded_parent_modules.add(eole_module_name)
-                        except (IndexError, ValueError):
-                            continue
-
-                if excluded_parent_modules:
-                    training_config["quant_exclude_modules"] = sorted(list(excluded_parent_modules))
-            params = ["qweight", "qzeros", "scales"] + ["weight", "bias"]
-        elif quant_config.get("quant_method") == "gptq":
-            # GPTQ models use the same tensor format as AutoRound GPTQ-packing.
-            # Reuse the autoround backend with auto_gptq packing convention.
-            training_config["quant_type"] = "autoround"
-            training_config["w_bit"] = quant_config.get("bits", 4)
-            training_config["group_size"] = quant_config.get("group_size", 128)
-            training_config["autoround_packing_format"] = "auto_round:auto_gptq"
-            training_config["autoround_sym"] = quant_config.get("sym", True)
-            training_config["quant_layers"] = [
-                "gate_up_proj",
-                "down_proj",
-                "up_proj",
-                "linear_values",
-                "linear_query",
-                "linear_keys",
-                "final_linear",
-                # GatedDeltaNet linear-attention layers (Qwen3.5)
-                "in_proj_qkv",
-                "in_proj_z",
-                "in_proj_b",
-                "in_proj_a",
-                "out_proj",
-            ]
-            # Parse the GPTQ dynamic field.  Keys prefixed with "-:" are negation
-            # patterns: regex expressions over the full HF module path that identify
-            # layers which were NOT quantized.  Match them against known eole module
-            # names so that replace_autoround_linear can skip those subtrees.
-            dynamic = quant_config.get("dynamic", {})
-            if dynamic:
-                # Eole module names that can be direct children of a transformer layer.
-                _CANDIDATE_EOLE_MODULES = ["self_attn", "linear_attn", "shared_experts", "experts", "mlp"]
-                excluded_patterns = [k[2:] for k in dynamic if k.startswith("-:")]
-                excluded_modules = []
-                for pattern in excluded_patterns:
-                    compiled = re.compile(pattern)
-                    for mod in _CANDIDATE_EOLE_MODULES:
-                        if compiled.search(mod) and mod not in excluded_modules:
-                            excluded_modules.append(mod)
-                if excluded_modules:
-                    training_config["quant_exclude_modules"] = excluded_modules
-            params = ["qweight", "qzeros", "scales"] + ["weight", "bias"]
-        elif quant_config.get("quant_method") in ("compressed-tensors", "modelopt"):
-            modelopt = quant_config.get("quant_method") == "modelopt"
-            floating = quant_config.get("format") == "mixed-precision" or modelopt
-            if modelopt:
-                group_size = validate_modelopt_config(quant_config)
-            elif floating:
-                validate_float_config(quant_config)
-                group_size = 16
-            else:
-                group_size = validate_config(quant_config)
-            modules = _compressed_quantized_modules(hf, model_config)
-            training_config.update(
-                {
-                    "quant_type": "nvfp4" if floating else "autoround",
-                    "w_bit": 4,
-                    "group_size": group_size,
-                    "autoround_packing_format": "auto_round:auto_gptq",
-                    "autoround_sym": True,
-                    "quant_layers": modules,
-                }
-            )
-            if quant_config.get("kv_cache_scheme"):
-                logging.warning("Checkpoint KV-cache scales are not applied; Eole uses its own KV-cache settings")
-            params = (
-                ["qweight", "scales", "weight_global_scale", "input_global_scale", "weight", "bias"]
-                if floating
-                else ["qweight", "qzeros", "scales", "g_idx", "weight", "bias"]
-            )
-        else:
-            raise ValueError("Can convert only awq, autoround, gptq or supported compressed-tensors models")
+        training_config, params = _quantization_training(quant_config, arch, hf, model_config)
     else:
-        training_config["quant_type"] = ""
-        training_config["w_bit"] = 0
-        training_config["group_size"] = 0
-        training_config["quant_layers"] = []
+        training_config = {"quant_type": "", "w_bit": 0, "group_size": 0, "quant_layers": []}
         params = ["weight", "bias"]
-
     return model_config, training_config, params
 
 
