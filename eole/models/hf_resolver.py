@@ -3,10 +3,33 @@ import json
 import os
 from glob import glob
 
-from huggingface_hub import hf_hub_download, list_repo_files, snapshot_download
-
 from eole.config.run import TrainConfig
 from eole.utils.logging import logger
+
+
+# The Hub client is imported on first use: resolving a local checkpoint must not
+# pull huggingface_hub, which imports requests and warns about installed versions
+# that have nothing to do with the run. The names stay module-level so tests and
+# callers can still patch them.
+def hf_hub_download(*args, **kwargs):
+    """Download one file from the Hub, importing huggingface_hub on first use."""
+    from huggingface_hub import hf_hub_download as download
+
+    return download(*args, **kwargs)
+
+
+def list_repo_files(*args, **kwargs):
+    """List a Hub repo, importing huggingface_hub on first use."""
+    from huggingface_hub import list_repo_files as list_files
+
+    return list_files(*args, **kwargs)
+
+
+def snapshot_download(*args, **kwargs):
+    """Download a Hub snapshot, importing huggingface_hub on first use."""
+    from huggingface_hub import snapshot_download as download_snapshot
+
+    return download_snapshot(*args, **kwargs)
 
 
 def is_hf_model_id(model_path):
