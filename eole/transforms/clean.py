@@ -96,91 +96,70 @@ class CleanTransform(Transform):
             )
         self.id_func = fasttext.load_model(fasttext_loc)
 
+    def _script_regexes(self, cid):
+        """Build the allowed/forbidden script patterns of a corpus, if any."""
+        ok_regex = None
+        nok_regex = None
+        if self.scripts_ok_dict[cid]:
+            ok_regex = "[^" + "".join(r"\p{%s}" % sc for sc in self.scripts_ok_dict[cid]) + "]"
+        if self.scripts_nok_dict[cid]:
+            nok_regex = "[" + "".join(r"\p{%s}" % sc for sc in self.scripts_nok_dict[cid]) + "]"
+        return ok_regex, nok_regex
+
+    def _langid(self, text):
+        res = self.id_func.predict(text, k=1)
+        return res[0][0].replace("__label__", "")
+
+    def _keep_text(self, text, cid, ok_regex, nok_regex):
+        """Return True when `text` passes every single-side cleaning rule."""
+        if len(text) == 0:
+            return False
+        if self.same_char_dict[cid] and re.search(r"([^0-9])\1{3}", text):
+            # too many same char
+            return False
+        if self.same_word_dict[cid] and re.search(r"(\ .*|.*\ )\1{2}", text):
+            # too many same word
+            return False
+        avg_tok = len(text) / len(text.split(" "))
+        if avg_tok < self.avg_tok_min_dict[cid] or avg_tok > self.avg_tok_max_dict[cid]:
+            # average token length out of range
+            return False
+        if self.scripts_ok_dict[cid] and re.search(ok_regex, text):
+            # text does not fully belong to wanted script
+            return False
+        if self.scripts_nok_dict[cid] and re.search(nok_regex, text):
+            # some text belongs to unwanted scripts
+            return False
+        if self.langid_dict[cid] != [] and self._langid(text) not in self.langid_dict[cid]:
+            # langid does not match
+            return False
+        return True
+
+    def _keep_pair(self, src, tgt, cid):
+        """Return True when `src` and `tgt` pass the cross-side cleaning rules."""
+        if self.src_eq_tgt_dict[cid] and src == tgt:
+            return False
+        src_tgt_ratio = (len(src.split(" ")) + 1) / (len(tgt.split(" ")) + 1)
+        ratio = self.src_tgt_ratio_dict[cid]
+        # Keep the operands and their order: a ratio of 0 must short-circuit
+        # before the reciprocal is computed, and NaN must compare as before.
+        return not (src_tgt_ratio > ratio or src_tgt_ratio < 1 / ratio)
+
     def batch_apply(self, batch, is_train=False, stats=None, **kwargs):
         """Convert source and target examples to doc level segments."""
-
-        def _id(string):
-            res = self.id_func.predict(string, k=1)
-            res = res[0][0].replace("__label__", "")
-            return res
-
         trf_batch = []
-
         for ex, _, cid in batch:
             assert isinstance(ex["src"], str), "Clean must be placed before Tokenize"
-            if self.scripts_ok_dict[cid]:
-                ok_regex = "[^" + "".join(r"\p{%s}" % sc for sc in self.scripts_ok_dict[cid]) + "]"
-
-            if self.scripts_nok_dict[cid]:
-                nok_regex = "[" + "".join(r"\p{%s}" % sc for sc in self.scripts_nok_dict[cid]) + "]"
-
+            ok_regex, nok_regex = self._script_regexes(cid)
             _src = ex["src"]
-            _src_words = ex["src"].split(" ")
-            if len(_src) == 0:
-                # print("src empty")
+            if not self._keep_text(_src, cid, ok_regex, nok_regex):
                 continue
-            if self.same_char_dict[cid] and re.search(r"([^0-9])\1{3}", _src):
-                # print("too many same char in src")
-                continue
-            if self.same_word_dict[cid] and re.search(r"(\ .*|.*\ )\1{2}", _src):
-                # print("too many same word in src")
-                continue
-            if len(_src) / len(_src_words) < self.avg_tok_min_dict[cid]:
-                # print("avg word min", len(_src) / len(_src_words)
-                continue
-            if len(_src) / len(_src_words) > self.avg_tok_max_dict[cid]:
-                # print("avg token max", len(_src) / len(_src_words))
-                continue
-
-            if self.scripts_ok_dict[cid] and re.search(ok_regex, _src):
-                # print("text does not fully belong to wanted script")
-                continue
-            if self.scripts_nok_dict[cid] and re.search(nok_regex, _src):
-                # print("Some text belong to unwanted scripts")
-                continue
-
-            if self.langid_dict[cid] != [] and _id(_src) not in self.langid_dict[cid]:
-                # print("langid does not match", _id(_src))
-                continue
-
             if ex["tgt"] is not None:
                 _tgt = ex["tgt"]
-                _tgt_words = ex["tgt"].split(" ")
-                if self.src_eq_tgt_dict[cid] and _src == _tgt:
-                    # print("src = tgt")
+                if not self._keep_pair(_src, _tgt, cid):
                     continue
-                if len(_tgt) == 0:
-                    # print("tgt empty")
+                if not self._keep_text(_tgt, cid, ok_regex, nok_regex):
                     continue
-                if (len(_src_words) + 1) / (len(_tgt_words) + 1) > self.src_tgt_ratio_dict[cid] or (
-                    len(_src_words) + 1
-                ) / (len(_tgt_words) + 1) < (1 / self.src_tgt_ratio_dict[cid]):
-                    # print("src / tgt ratio ", len(_src) / len(_tgt))
-                    continue
-                if self.same_char_dict[cid] and re.search(r"([^0-9])\1{3}", _tgt):
-                    # print("too many same char in tgt")
-                    continue
-                if self.same_word_dict[cid] and re.search(r"(\ .*|.*\ )\1{2}", _tgt):
-                    # print("too many same word in tgt")
-                    continue
-                if len(_tgt) / len(_tgt_words) < self.avg_tok_min_dict[cid]:
-                    # print("avg token min", len(_tgt) / len(ex['tgt']))
-                    continue
-                if len(_tgt) / len(_tgt_words) > self.avg_tok_max_dict[cid]:
-                    # print("avg token max", len(_tgt) / len(ex['tgt']))
-                    continue
-
-                if self.scripts_ok_dict[cid] and re.search(ok_regex, _tgt):
-                    # print("text does not fully belong to wanted script")
-                    continue
-                if self.scripts_nok_dict[cid] and re.search(nok_regex, _tgt):
-                    # print("Some text belong to unwanted scripts")
-                    continue
-
-                if self.langid_dict[cid] != [] and _id(_tgt) not in self.langid_dict[cid]:
-                    # print("langid does not match", _id(_tgt))
-                    continue
-
             trf_batch.append((ex, self, cid))
 
         return trf_batch

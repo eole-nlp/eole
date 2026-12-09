@@ -69,6 +69,41 @@ class ContinuousGreedy:
         self.vocab_size = self.model.tgt_emb.embeddings.num_embeddings
         if slots < 1 or max_pending < 1 or prefill_chunk_size < 1:
             raise ValueError("Slot and queue limits must be positive")
+        self._validate_decoder(predictor)
+        self.prefilling = None
+        self.prefill_chunk_size = prefill_chunk_size
+        self.prefill_idle_chunk_size = (
+            prefill_chunk_size if prefill_idle_chunk_size is None else prefill_idle_chunk_size
+        )
+        if not isinstance(self.prefill_idle_chunk_size, int) or self.prefill_idle_chunk_size < prefill_chunk_size:
+            raise ValueError("Idle prefill chunk must be an integer at least as large as the active chunk")
+        self._validate_greedy_defaults(predictor)
+        self.pending = deque()
+        self.active = {}
+        self.requests = {}
+        self.max_pending = max_pending
+        self.slots = slots
+        parameter = next(self.model.parameters())
+        if parameter.device.type != "cuda":
+            raise ValueError("Continuous prototype requires CUDA FlashAttention")
+        emb = torch.zeros(slots, 1, self.decoder.hidden_size, device=parameter.device, dtype=parameter.dtype)
+        self._configure_kv_cache(predictor, parameter, kv_cache_dtype, kv_cache_scales)
+        self.decoder._disable_cache()
+        self.decoder._init_cache(emb, torch.zeros(slots, 1, 1, device=emb.device, dtype=torch.bool))
+        self.bank = RequestCache.take(self.decoder)
+        if not self.bank.metadata["flash"]:
+            raise ValueError("Continuous prototype requires FlashAttention KV-cache support")
+        self.next_tokens = torch.zeros(slots, 1, device=emb.device, dtype=torch.long)
+        self.eos = set(predictor._tgt_eos_idx)
+        self.capacity = self.bank.metadata["cache_len_tgt"]
+        self.step_graph = None
+        self.row_caches = [self.bank.row(slot) for slot in range(slots)]
+        self.single_graphs = [None] * slots
+        if compiled:
+            self._setup_compiled(emb)
+
+    def _validate_decoder(self, predictor):
+        """Reject predictors whose decoding path the continuous runner cannot reproduce."""
         mode = self._speculation_mode(predictor)
         if mode is not None and mode != self.speculation:
             raise ValueError(f"Continuous runner does not support {mode} speculation")
@@ -81,13 +116,9 @@ class ContinuousGreedy:
             for layer in self.decoder.transformer_layers
         ):
             raise ValueError("Multidimensional rotary positions are not supported")
-        self.prefilling = None
-        self.prefill_chunk_size = prefill_chunk_size
-        self.prefill_idle_chunk_size = (
-            prefill_chunk_size if prefill_idle_chunk_size is None else prefill_idle_chunk_size
-        )
-        if not isinstance(self.prefill_idle_chunk_size, int) or self.prefill_idle_chunk_size < prefill_chunk_size:
-            raise ValueError("Idle prefill chunk must be an integer at least as large as the active chunk")
+
+    def _validate_greedy_defaults(self, predictor):
+        """Reject sampling or length controls the fixed-slot greedy loop cannot apply."""
         if (
             any(
                 getattr(predictor, name, 0)
@@ -107,15 +138,9 @@ class ContinuousGreedy:
             raise ValueError("Continuous serving requires unconstrained batch-one greedy defaults")
         if getattr(self.decoder, "_prefill_cache", None) is not None:
             raise ValueError("Continuous serving requires prefill_cache_size=0")
-        self.pending = deque()
-        self.active = {}
-        self.requests = {}
-        self.max_pending = max_pending
-        self.slots = slots
-        parameter = next(self.model.parameters())
-        if parameter.device.type != "cuda":
-            raise ValueError("Continuous prototype requires CUDA FlashAttention")
-        emb = torch.zeros(slots, 1, self.decoder.hidden_size, device=parameter.device, dtype=parameter.dtype)
+
+    def _configure_kv_cache(self, predictor, parameter, kv_cache_dtype, kv_cache_scales):
+        """Select the KV cache flavour and hand the decoder its capacity."""
         self.fp8_kv = kv_cache_dtype == "fp8_e4m3"
         if self.fp8_kv:
             from eole.modules.attention.fp8_kv import configure_fp8_cache
@@ -130,51 +155,42 @@ class ContinuousGreedy:
                 "Continuous native KV conflicts with the model's FP8 KV setting. "
                 "Configure the KV dtype and scales only in the continuous block."
             )
-        self.decoder._disable_cache()
-        self.decoder._init_cache(emb, torch.zeros(slots, 1, 1, device=emb.device, dtype=torch.bool))
-        self.bank = RequestCache.take(self.decoder)
-        if not self.bank.metadata["flash"]:
-            raise ValueError("Continuous prototype requires FlashAttention KV-cache support")
-        self.next_tokens = torch.zeros(slots, 1, device=emb.device, dtype=torch.long)
-        self.eos = set(predictor._tgt_eos_idx)
-        self.capacity = self.bank.metadata["cache_len_tgt"]
-        self.step_graph = None
-        self.row_caches = [self.bank.row(slot) for slot in range(slots)]
-        self.single_graphs = [None] * slots
-        if compiled:
-            from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
-            from eole.utils.decoder_graph import DecoderGraph
 
-            if not EOLE_TORCH_COMPILE or EOLE_COMPILE_MODE != "0":
-                raise ValueError("Compiled continuous steps require EOLE_TORCH_COMPILE=1 and mode 0")
-            function = torch.compile(
-                self._step,
-                fullgraph=True,
-                dynamic=False,
-                options={
-                    "triton.cudagraphs": False,
-                },
-            )
-            self.step_graph = DecoderGraph(function, function)
-            programs = [(self.bank, self.step_graph, emb)]
-            if slots > 1:
-                for slot, cache in enumerate(self.row_caches):
-                    graph = DecoderGraph(function, function)
-                    self.single_graphs[slot] = graph
-                    programs.append((cache, graph, emb[:1]))
-            with torch.inference_mode():
-                for cache, graph, inputs in programs:
-                    cache.bind()
-                    mask = torch.zeros(inputs.size(0), 1, 1, device=emb.device, dtype=torch.bool)
-                    for _ in range(3):
-                        graph(inputs, tgt_pad_mask=mask)
-                    if graph.graph is None:
-                        raise RuntimeError("Continuous decode graph capture did not succeed")
-                for _, state in self.bank.layers:
-                    for value in state.values():
-                        value.zero_()
-                self.bank.metadata["cache_seqlens"].zero_()
-            torch.cuda.synchronize()
+    def _setup_compiled(self, emb):
+        """Capture the batched and per-slot step graphs, then reset the cache."""
+        from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
+        from eole.utils.decoder_graph import DecoderGraph
+
+        if not EOLE_TORCH_COMPILE or EOLE_COMPILE_MODE != "0":
+            raise ValueError("Compiled continuous steps require EOLE_TORCH_COMPILE=1 and mode 0")
+        function = torch.compile(
+            self._step,
+            fullgraph=True,
+            dynamic=False,
+            options={
+                "triton.cudagraphs": False,
+            },
+        )
+        self.step_graph = DecoderGraph(function, function)
+        programs = [(self.bank, self.step_graph, emb)]
+        if self.slots > 1:
+            for slot, cache in enumerate(self.row_caches):
+                graph = DecoderGraph(function, function)
+                self.single_graphs[slot] = graph
+                programs.append((cache, graph, emb[:1]))
+        with torch.inference_mode():
+            for cache, graph, inputs in programs:
+                cache.bind()
+                mask = torch.zeros(inputs.size(0), 1, 1, device=emb.device, dtype=torch.bool)
+                for _ in range(3):
+                    graph(inputs, tgt_pad_mask=mask)
+                if graph.graph is None:
+                    raise RuntimeError("Continuous decode graph capture did not succeed")
+            for _, state in self.bank.layers:
+                for value in state.values():
+                    value.zero_()
+            self.bank.metadata["cache_seqlens"].zero_()
+        torch.cuda.synchronize()
 
     def _step(self, emb, *, tgt_pad_mask):
         return self.decoder.forward_step(emb)
