@@ -14,6 +14,18 @@ from eole.predict.greedy_search import GreedySearchLM
 from eole.utils.decoder_graph import DecoderGraph
 
 
+def make_generator(**attributes):
+    """Build a generator whose methods are real and whose collaborators are stand-ins.
+
+    The class methods are exercised directly, so the instance has to resolve the
+    helper steps the split introduced; ``__new__`` skips all constructor work.
+    """
+    generator = GeneratorLM.__new__(GeneratorLM)
+    for name, value in attributes.items():
+        setattr(generator, name, value)
+    return generator
+
+
 class TestCaptureFailurePolicy(unittest.TestCase):
     def setUp(self):
         self.state = torch.zeros(())
@@ -192,7 +204,7 @@ class TestEffectiveSpeculationPolicy(unittest.TestCase):
                             raise RuntimeError("verifier warmup failed")
 
                     decoder.side_effect = verify
-                    predictor = SimpleNamespace(
+                    predictor = make_generator(
                         dynamic_shapes=False,
                         self_speculative_decoding=True,
                         beam_size=1,
@@ -304,7 +316,7 @@ class TestEffectiveSpeculationPolicy(unittest.TestCase):
         ) in cases:
             with self.subTest(name=name):
                 decoder = SimpleNamespace(init_state=Mock())
-                predictor = SimpleNamespace(
+                predictor = make_generator(
                     dynamic_shapes=False,
                     self_speculative_decoding=True,
                     beam_size=paths,

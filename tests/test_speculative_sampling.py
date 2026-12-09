@@ -10,6 +10,18 @@ from eole.predict.speculative_sampling import apply_token_penalties, sample_targ
 from eole.predict.generator import GeneratorLM
 
 
+def make_generator(**attributes):
+    """Build a generator whose methods are real and whose collaborators are stand-ins.
+
+    The class methods are exercised directly, so the instance has to resolve the
+    helper steps the split introduced; ``__new__`` skips all constructor work.
+    """
+    generator = GeneratorLM.__new__(GeneratorLM)
+    for name, value in attributes.items():
+        setattr(generator, name, value)
+    return generator
+
+
 class TestSpeculativeSampling(unittest.TestCase):
     def test_one_hot_acceptance_preserves_target_distribution(self):
         torch.manual_seed(20)
@@ -139,7 +151,7 @@ class TestSpeculativeSampling(unittest.TestCase):
                     frequency_penalty=0.0,
                     advance_speculative=Mock(side_effect=lambda ids, lp, n, fin: ids[:, :n]),
                 )
-                predictor = SimpleNamespace(
+                predictor = make_generator(
                     model=model,
                     self_speculative_num_tokens=3,
                     _mtp_profile_enabled=False,
