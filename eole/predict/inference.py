@@ -1,3 +1,5 @@
+from dataclasses import dataclass, field
+
 import torch
 from torch.nn.functional import log_softmax
 from torch.nn.utils.rnn import pad_sequence
@@ -271,6 +273,44 @@ def prepare_inference_projections(model, config):
         logger.info("Runtime %s decoder projections: %d (group size 32)", dense_quantization, dense_count)
 
 
+@dataclass
+class _BucketResult:
+    """Accumulated scores and predictions of one flushed bucket."""
+
+    scores: list
+    estims: list
+    predictions: list
+    score: float
+    estim: float
+    words: int
+    gold_score: float
+    gold_words: int
+
+
+@dataclass
+class _RunTotals:
+    """Running totals of one ``_predict`` call, in report order."""
+
+    scores: list = field(default_factory=list)
+    estims: list = field(default_factory=list)
+    predictions: list = field(default_factory=list)
+    score: float = 0
+    estim: float = 0
+    words: int = 0
+    gold_score: float = 0
+    gold_words: int = 0
+
+    def add(self, bucket):
+        self.scores += bucket.scores
+        self.estims += bucket.estims
+        self.predictions += bucket.predictions
+        self.score += bucket.score
+        self.estim += bucket.estim
+        self.words += bucket.words
+        self.gold_score += bucket.gold_score
+        self.gold_words += bucket.gold_words
+
+
 class Inference(object):
     """Predict a batch of sentences with a saved model.
 
@@ -291,6 +331,26 @@ class Inference(object):
         """Prepare every fused or quantised projection once, before decoding."""
         prepare_inference_projections(self.model, config)
 
+    @staticmethod
+    def _id_tokenization(config):
+        """Return True when any configured transform emits token ids.
+
+        Previously only the last transform's output_type was checked, which
+        broke combinations such as huggingface_tokenize (output_type='ids')
+        followed by filtertoolong (output_type='text').
+        """
+        return any(getattr(AVAILABLE_TRANSFORMS.get(t), "output_type", None) == "ids" for t in config.transforms)
+
+    @staticmethod
+    def _image_token_ids(model_config):
+        """Return the image token id and its optional list the encoder declares."""
+        if hasattr(model_config, "encoder") and model_config.encoder is not None:
+            return (
+                getattr(model_config.encoder, "image_token_id", 10),
+                getattr(model_config.encoder, "image_token_id_list", []),
+            )
+        return 10, []
+
     def __init__(
         self,
         model,
@@ -305,23 +365,8 @@ class Inference(object):
         prepare_projections=True,
     ):
 
-        id_tokenization = False
-        if hasattr(model_config, "encoder") and model_config.encoder is not None:
-            image_token_id = getattr(model_config.encoder, "image_token_id", 10)
-            image_token_id_list = getattr(model_config.encoder, "image_token_id_list", [])
-        else:
-            image_token_id = 10
-            image_token_id_list = []
-
-        # Check all transforms for id_tokenization flag.
-        # Previously, only the last transform's output_type was checked,
-        # which caused incorrect behavior when combining transforms like
-        # huggingface_tokenize (output_type='ids') with filtertoolong
-        # (output_type='text'). Now it scan all transforms and set
-        # id_tokenization=True if any transform has output_type='ids'.
-        id_tokenization = any(
-            getattr(AVAILABLE_TRANSFORMS.get(t), "output_type", None) == "ids" for t in config.transforms
-        )
+        id_tokenization = self._id_tokenization(config)
+        image_token_id, image_token_id_list = self._image_token_ids(model_config)
 
         self.model = model
         self.extended_greedy_cuda_graph = getattr(config, "extended_greedy_cuda_graph", True)
@@ -329,6 +374,35 @@ class Inference(object):
         if prepare_projections:
             self._prepare_inference_projections(config)
 
+        self._init_vocabs(vocabs, config)
+
+        self._gpu = device_id
+        self._use_gpu = device_id > -1
+        self._dev = get_device(self._gpu) if self._use_gpu else torch.device("cpu")
+
+        self.dynamic_shapes = config.dynamic_shapes
+        self._init_decoding_settings(config)
+        self._init_reports_and_filters(config, global_scorer, report_score, logger)
+
+        set_random_seed(config.seed, self._use_gpu)
+        self.with_score = config.with_score
+        self.estim_only = config.estim_only
+
+        self.return_gold_log_probs = return_gold_log_probs
+        self.add_estimator = model_config.add_estimator
+        self.estimator_type = model_config.estimator_type
+        self.id_tokenization = id_tokenization
+        self.image_token_id = image_token_id
+        self.image_token_id_list = image_token_id_list
+
+        self.self_attn_backend = config.self_attn_backend
+        self._init_dflash2(config)
+        self._init_dspark(config, model_config)
+        self._init_speculation(config)
+        self._init_target_kv(config)
+
+    def _init_vocabs(self, vocabs, config):
+        """Resolve every token id the decoder and the reports need."""
         self.vocabs = vocabs
         self._tgt_vocab = vocabs["tgt"]
         self._tgt_eos_idx = [vocabs["tgt"].lookup_token(vocabs.get("specials", {}).get("eos_token", ""))] + [
@@ -343,12 +417,8 @@ class Inference(object):
         self._tgt_start_with = vocabs["tgt"].lookup_token(vocabs["decoder_start_token"])
         self._tgt_vocab_len = len(self._tgt_vocab)
 
-        self._gpu = device_id
-        self._use_gpu = device_id > -1
-        self._dev = get_device(self._gpu) if self._use_gpu else torch.device("cpu")
-
-        self.dynamic_shapes = config.dynamic_shapes
-
+    def _init_decoding_settings(self, config):
+        """Copy the decoding knobs the predict loop reads on every step."""
         self.n_best = config.n_best
         self.max_length = config.max_length
         self.max_length_ratio = config.max_length_ratio
@@ -381,6 +451,8 @@ class Inference(object):
         self.warmup_time = []
         self.decode_timings = []
 
+    def _init_reports_and_filters(self, config, global_scorer, report_score, logger):
+        """Keep the scorer, the reporting switches and the beam trace."""
         self.global_scorer = global_scorer
         if self.global_scorer.has_cov_pen and not self.model.decoder.attentional:
             raise ValueError("Coverage penalty requires an attentional decoder.")
@@ -403,72 +475,70 @@ class Inference(object):
                 "log_probs": [],
             }
 
-        set_random_seed(config.seed, self._use_gpu)
-        self.with_score = config.with_score
-        self.estim_only = config.estim_only
-
-        self.return_gold_log_probs = return_gold_log_probs
-        self.add_estimator = model_config.add_estimator
-        self.estimator_type = model_config.estimator_type
-        self.id_tokenization = id_tokenization
-        self.image_token_id = image_token_id
-        self.image_token_id_list = image_token_id_list
-
-        self.self_attn_backend = config.self_attn_backend
+    def _init_dflash2(self, config):
+        """Load the external DFlash2 drafter when the config asks for one."""
         self.dflash2 = None
-        if getattr(config, "dflash2_model", None):
-            from eole.modules.speculation.dflash2 import DFlash2Adapter
+        if not getattr(config, "dflash2_model", None):
+            return
+        from eole.modules.speculation.dflash2 import DFlash2Adapter
 
-            if config.beam_size != 1 or config.batch_size != 1 or len(config.gpu_ranks) != 1:
-                raise ValueError("DFlash2 requires one GPU, batch_size=1 and beam_size=1")
-            if config.top_k != 1 and config.temperature != 0:
-                raise ValueError("DFlash2 supports greedy decoding only")
-            from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
+        if config.beam_size != 1 or config.batch_size != 1 or len(config.gpu_ranks) != 1:
+            raise ValueError("DFlash2 requires one GPU, batch_size=1 and beam_size=1")
+        if config.top_k != 1 and config.temperature != 0:
+            raise ValueError("DFlash2 supports greedy decoding only")
+        from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 
-            adapter = DFlash2Adapter
-            if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "0":
-                from eole.modules.speculation.dflash2_graph import DFlash2GraphAdapter
+        adapter = DFlash2Adapter
+        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "0":
+            from eole.modules.speculation.dflash2_graph import DFlash2GraphAdapter
 
-                adapter = DFlash2GraphAdapter
-            self.dflash2 = adapter.load(config.dflash2_model, self.model)
-            if config.dflash2_quantization == "int8":
-                from eole.config.inference import resolve_auto_flag
+            adapter = DFlash2GraphAdapter
+        self.dflash2 = adapter.load(config.dflash2_model, self.model)
+        if config.dflash2_quantization == "int8":
+            from eole.config.inference import resolve_auto_flag
 
-                extended_graph = getattr(getattr(self.model, "decoder", None), "extended_decode_cuda_graph", False)
-                self.dflash2.quantize_projections(
-                    fuse_kvq=resolve_auto_flag(getattr(config, "fuse_kvq", None), auto=extended_graph),
-                    fuse_gate=resolve_auto_flag(getattr(config, "fuse_gate", None), auto=extended_graph),
-                )
+            extended_graph = getattr(getattr(self.model, "decoder", None), "extended_decode_cuda_graph", False)
+            self.dflash2.quantize_projections(
+                fuse_kvq=resolve_auto_flag(getattr(config, "fuse_kvq", None), auto=extended_graph),
+                fuse_gate=resolve_auto_flag(getattr(config, "fuse_gate", None), auto=extended_graph),
+            )
 
-            if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "0":
-                start = time()
-                captured = self.dflash2.prepare_draft_graph()
-                self._log(f"Prepared DFlash2 drafter CUDA graph (captured={captured}) in {time() - start:.2f} s")
-            self.model.decoder._dflash2_layer_ids = tuple(self.dflash2.target_layer_ids)
-            self.model.decoder._dflash2_window = self.dflash2.cfg.sliding_window
-            self.model.decoder._verifier_cache_config["dflash2"] = {
-                "layers": self.dflash2.target_layer_ids,
-                "window": self.dflash2.cfg.sliding_window,
-            }
+        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "0":
+            start = time()
+            captured = self.dflash2.prepare_draft_graph()
+            self._log(f"Prepared DFlash2 drafter CUDA graph (captured={captured}) in {time() - start:.2f} s")
+        self.model.decoder._dflash2_layer_ids = tuple(self.dflash2.target_layer_ids)
+        self.model.decoder._dflash2_window = self.dflash2.cfg.sliding_window
+        self.model.decoder._verifier_cache_config["dflash2"] = {
+            "layers": self.dflash2.target_layer_ids,
+            "window": self.dflash2.cfg.sliding_window,
+        }
+
+    def _init_dspark(self, config, model_config):
+        """Load the bundled DSpark drafter when the decoder schedules one."""
         self.dspark = None
-        if getattr(config, "dspark", False):
-            from eole.modules.speculation.dspark import DSparkDrafter
+        if not getattr(config, "dspark", False):
+            return
+        from eole.modules.speculation.dspark import DSparkDrafter
 
-            loop = getattr(model_config.decoder, "layer_loop", None)
-            if loop is None or loop.dspark is None or self.dflash2 is not None:
-                raise ValueError("DSpark requires a compatible bundled drafter and no DFlash2 model")
-            if config.top_k != 1 and config.temperature != 0:
-                raise ValueError("DSpark supports greedy decoding only")
-            visits = loop.dspark.target_visits
-            if (
-                len(visits) < 2
-                or visits[0] < 0
-                or sorted(set(visits)) != visits
-                or visits[-1] != len(self.model.decoder.layer_schedule.layer_ids)
-            ):
-                raise ValueError("DSpark target visits do not match the decoder schedule")
-            self.dspark = DSparkDrafter.load(config.model_path[0], self.model, loop.dspark, config.hf_token)
-            self.model.decoder._dspark_visits = tuple(visits[:-1])
+        loop = getattr(model_config.decoder, "layer_loop", None)
+        if loop is None or loop.dspark is None or self.dflash2 is not None:
+            raise ValueError("DSpark requires a compatible bundled drafter and no DFlash2 model")
+        if config.top_k != 1 and config.temperature != 0:
+            raise ValueError("DSpark supports greedy decoding only")
+        visits = loop.dspark.target_visits
+        if (
+            len(visits) < 2
+            or visits[0] < 0
+            or sorted(set(visits)) != visits
+            or visits[-1] != len(self.model.decoder.layer_schedule.layer_ids)
+        ):
+            raise ValueError("DSpark target visits do not match the decoder schedule")
+        self.dspark = DSparkDrafter.load(config.model_path[0], self.model, loop.dspark, config.hf_token)
+        self.model.decoder._dspark_visits = tuple(visits[:-1])
+
+    def _init_speculation(self, config):
+        """Decide whether drafts are verified in-block, and how many."""
         self.self_speculative_decoding = bool(
             getattr(config, "self_speculative_decoding", False) or self.dflash2 is not None or self.dspark is not None
         )
@@ -477,7 +547,6 @@ class Inference(object):
             if self.dflash2 is not None
             else max(1, int(getattr(config, "self_speculative_num_tokens", 1)))
         )
-
         if self.dspark is not None:
             self.self_speculative_num_tokens = (
                 min(config.self_speculative_num_tokens, self.dspark.block_size - 1)
@@ -485,6 +554,8 @@ class Inference(object):
                 else self.dspark.block_size - 1
             )
 
+    def _init_target_kv(self, config):
+        """Switch the target KV cache to FP8 when the config asks for it."""
         self.fp8_target_kv = getattr(config, "kv_cache_dtype", "native") == "fp8_e4m3"
         scales = getattr(config, "kv_cache_scales", None)
         if self.fp8_target_kv:
@@ -578,153 +649,16 @@ class Inference(object):
             self.id_tokenization,
         )
 
-        # Statistics
         counter = count(1)
-        pred_score_total, estim_total, pred_words_total = 0, 0, 0
-        gold_score_total, gold_words_total = 0, 0
-
-        all_scores = []
-        all_estim = []
-        all_predictions = []
+        totals = _RunTotals()
 
         start_time = time()
         self.step0_time = []
         self.warmup_time = []
         self.decode_timings = []
 
-        def _maybe_retranslate(translations, batch):
-            """Here we handle the cases of mismatch in number of segments
-            between source and target. We re-translate seg by seg."""
-            trans_copy = deepcopy(translations)
-            for j, trans in enumerate(translations):
-                if (trans.src == self._tgt_sep_idx).sum().item() != trans.pred_sents[0].count(DefaultTokens.SEP):
-                    self._log("Mismatch in number of ((newline))")
-
-                    # we rebuild a small batch made of the sub-segments
-                    # in the long segment.
-                    idx = (trans.src == self._tgt_sep_idx).nonzero()
-
-                    sub_src = []
-                    start_idx = 0
-                    for i in range(len(idx)):
-                        end_idx = idx[i]
-                        sub_src.append(trans.src[start_idx:end_idx])
-                        start_idx = end_idx + 1
-                    end_idx = trans.src.ne(self._tgt_pad_idx).sum() - 1
-
-                    sub_src.append(trans.src[start_idx:end_idx])
-                    t_sub_src = pad_sequence(sub_src, batch_first=True, padding_value=self._tgt_pad_idx)
-                    t_sub_src_len = t_sub_src.ne(self._tgt_pad_idx).sum(1)
-                    t_sub_src_ind = [i for i in range(len(sub_src))]
-
-                    device = batch["src"].device
-                    t_sub_batch = {
-                        "src": t_sub_src.to(device),
-                        "srclen": t_sub_src_len.to(device),
-                        "ind_in_bucket": t_sub_src_ind,
-                    }
-                    # new sub-batch ready to be predicted
-                    sub_data = self.predict_batch(t_sub_batch, attn_debug)
-                    sub_trans = prediction_builder.from_batch(sub_data)
-
-                    # we re-insert the sub-batch in the initial predictions
-                    nbest = len(sub_trans[0].pred_sents)
-                    combined = [[] for _ in range(nbest)]
-
-                    for sub_tr in sub_trans:
-                        for i in range(nbest):
-                            combined[i].extend(
-                                [tok for tok in sub_tr.pred_sents[i] if tok != DefaultTokens.SEP] + [DefaultTokens.SEP]
-                            )
-
-                    trans_copy[j].pred_sents = [seq[:-1] for seq in combined]
-
-            return trans_copy
-
-        def _process_bucket(bucket_predictions):
-            bucket_scores = []
-            bucket_estims = []
-            bucket_preds = []
-            bucket_score = 0
-            bucket_estim = 0
-            bucket_words = 0
-            bucket_gold_score = 0
-            bucket_gold_words = 0
-            voc_src = self.vocabs["src"].ids_to_tokens
-            bucket_predictions = sorted(bucket_predictions, key=lambda x: x.ind_in_bucket)
-            for trans in bucket_predictions:
-                bucket_scores += [trans.pred_scores[: self.n_best]]
-                if len(trans.pred_scores) > 0:
-                    bucket_score += trans.pred_scores[0]
-                bucket_estims += [trans.estim[: self.n_best]]
-                bucket_estim += trans.estim[0]
-                bucket_words += len(trans.pred_sents[0])
-                if "tgt" in batch.keys():
-                    bucket_gold_score += trans.gold_score
-                    bucket_gold_words += len(trans.gold_sent) + 1
-
-                if self.id_tokenization:
-                    n_best_preds = trans.pred_sents[: self.n_best]
-                else:
-                    n_best_preds = [" ".join(pred) for pred in trans.pred_sents[: self.n_best]]
-
-                if self.report_align:
-                    align_pharaohs = [build_align_pharaoh(align) for align in trans.word_aligns[: self.n_best]]
-                    n_best_preds_align = [" ".join(align[0]) for align in align_pharaohs]
-                    n_best_preds = [
-                        pred + DefaultTokens.ALIGNMENT_SEPARATOR + align
-                        for pred, align in zip(n_best_preds, n_best_preds_align)
-                    ]
-
-                if transform_pipe is not None:
-                    n_best_preds = transform_pipe.batch_apply_reverse(n_best_preds)
-
-                bucket_preds += [n_best_preds]
-
-                if self.verbose:
-                    srcs = [voc_src[tok] for tok in trans.src[: trans.srclen]]
-                    sent_number = next(counter)
-                    output = trans.log(sent_number, src_raw=srcs)
-                    self._log(output)
-
-                if attn_debug:
-                    preds = trans.pred_sents[0]
-                    preds.append(DefaultTokens.EOS)
-                    attns = trans.attns[0].tolist()
-                    if self.data_type == "text":
-                        srcs = [voc_src[tok] for tok in trans.src[: trans.srclen].tolist()]
-                    else:
-                        srcs = [str(item) for item in range(len(attns[0]))]
-                    output = report_matrix(srcs, preds, attns)
-                    self._log(output)
-
-                if align_debug:
-                    if self.gold_align:
-                        tgts = trans.gold_sent
-                    else:
-                        tgts = trans.pred_sents[0]
-                    align = trans.word_aligns[0].tolist()
-                    if self.data_type == "text":
-                        srcs = [voc_src[tok] for tok in trans.src[: trans.srclen].tolist()]
-                    else:
-                        srcs = [str(item) for item in range(len(align[0]))]
-                    output = report_matrix(srcs, tgts, align)
-                    self._log(output)
-
-            return (
-                bucket_scores,
-                bucket_estims,
-                bucket_preds,
-                bucket_score,
-                bucket_estim,
-                bucket_words,
-                bucket_gold_score,
-                bucket_gold_words,
-            )
-
         bucket_predictions = []
         prev_idx = 0
-
         src_tokens = 0
 
         for batch, bucket_idx in infer_iter:
@@ -733,17 +667,8 @@ class Inference(object):
             batch_data = self.predict_batch(batch, attn_debug, streamer=streamer)
 
             predictions = prediction_builder.from_batch(batch_data)
-            is_seq2seq = (
-                getattr(self.model, "encoder", None) is not None and getattr(self.model, "decoder", None) is not None
-            )
-            if (
-                is_seq2seq
-                and self._tgt_sep_idx != self._tgt_unk_idx
-                and (batch["src"] == self._tgt_sep_idx).any().item()
-            ):
-                # For seq2seq when we need to force doc to spit the same number of sents
-                # TODO: this should be moved to Translator class instead of testing is_seq2seq
-                predictions = _maybe_retranslate(predictions, batch)
+            if self._needs_retranslation(batch):
+                predictions = self._retranslate(predictions, batch, prediction_builder, attn_debug)
 
             bucket_predictions += predictions
 
@@ -752,93 +677,216 @@ class Inference(object):
 
             if bucket_idx != prev_idx:
                 prev_idx = bucket_idx
-                (
-                    bucket_scores,
-                    bucket_estims,
-                    bucket_preds,
-                    bucket_score,
-                    bucket_estim,
-                    bucket_words,
-                    bucket_gold_score,
-                    bucket_gold_words,
-                ) = _process_bucket(bucket_predictions)
-                all_scores += bucket_scores
-                all_estim += bucket_estims
-                all_predictions += bucket_preds
-                pred_score_total += bucket_score
-                estim_total += bucket_estim
-                pred_words_total += bucket_words
-                gold_score_total += bucket_gold_score
-                gold_words_total += bucket_gold_words
+                totals.add(
+                    self._process_bucket(bucket_predictions, batch, transform_pipe, counter, attn_debug, align_debug)
+                )
                 bucket_predictions = []
 
         if len(bucket_predictions) > 0:
-            (
-                bucket_scores,
-                bucket_estims,
-                bucket_preds,
-                bucket_score,
-                bucket_estim,
-                bucket_words,
-                bucket_gold_score,
-                bucket_gold_words,
-            ) = _process_bucket(bucket_predictions)
-            all_scores += bucket_scores
-            all_estim += bucket_estims
-            all_predictions += bucket_preds
-            pred_score_total += bucket_score
-            estim_total += bucket_estim
-            pred_words_total += bucket_words
-            gold_score_total += bucket_gold_score
-            gold_words_total += bucket_gold_words
-
-        end_time = time()
-
-        if self.report_score and src_tokens > 0:
-            msg = self._report_score("PRED", pred_score_total, len(all_scores))
-            self._log(msg)
-            msg = self._report_score("ESTIM", estim_total, len(all_estim))
-            self._log(msg)
-            if "tgt" in batch.keys() and not self.tgt_file_prefix:
-                msg = self._report_score("GOLD", gold_score_total, len(all_scores))
-                self._log(msg)
-
-        if self.report_time:
-            total_time = end_time - start_time
-            step0 = sum(self.step0_time)
-            warmup = sum(self.warmup_time)
-            decoding_time = total_time - step0 - warmup
-            if step0 != 0:
-                self._log("Step 0 time (s): %.2f" % step0)
-                self._log("Enc/Step 0 tokens / sec: %.1f" % (src_tokens / step0))
-            if len(all_predictions) > 0:
-                self._log("Subsequent prediction time including all (s): %.2f" % decoding_time)
-                self._log("Average prediction time (ms): %.1f" % (decoding_time / len(all_predictions) * 1000))
-                if self.decode_timings:
-                    decode_tokens = sum(tokens for tokens, _ in self.decode_timings)
-                    decode_seconds = sum(seconds for _, seconds in self.decode_timings)
-                    self._log("Decode time (first to last token, s): %.6f" % decode_seconds)
-                    self._log("Decode tokens (excluding first, including EOS): %d" % decode_tokens)
-                    self._log(
-                        "Tokens per second: %.1f" % (decode_tokens / decode_seconds if decode_seconds > 0 else 0.0)
-                    )
-                    self._log(
-                        "Prediction tokens per second (legacy, including overhead): %.1f"
-                        % (pred_words_total / decoding_time if decoding_time > 0 else 0.0)
-                    )
-                else:
-                    self._log("Tokens per second: %.1f" % (pred_words_total / decoding_time))
-                self._log("pred_words_total: %.1f" % (pred_words_total))
-
-        if self.dump_beam:
-            import json
-
-            json.dump(
-                self.predictor.beam_accum,
-                codecs.open(self.dump_beam, "w", "utf-8"),
+            totals.add(
+                self._process_bucket(bucket_predictions, batch, transform_pipe, counter, attn_debug, align_debug)
             )
 
-        return all_scores, all_estim, all_predictions
+        if self.report_score and src_tokens > 0:
+            self._report_predictions(totals, batch)
+
+        if self.report_time:
+            self._report_timing(totals, src_tokens, time() - start_time)
+
+        if self.dump_beam:
+            self._dump_beam()
+
+        return totals.scores, totals.estims, totals.predictions
+
+    def _needs_retranslation(self, batch):
+        """Only encoder-decoder models retranslate along document separators."""
+        is_seq2seq = (
+            getattr(self.model, "encoder", None) is not None and getattr(self.model, "decoder", None) is not None
+        )
+        return (
+            is_seq2seq and self._tgt_sep_idx != self._tgt_unk_idx and (batch["src"] == self._tgt_sep_idx).any().item()
+        )
+
+    def _retranslate(self, translations, batch, prediction_builder, attn_debug):
+        """Here we handle the cases of mismatch in number of segments
+        between source and target. We re-translate seg by seg."""
+        trans_copy = deepcopy(translations)
+        for j, trans in enumerate(translations):
+            if (trans.src == self._tgt_sep_idx).sum().item() != trans.pred_sents[0].count(DefaultTokens.SEP):
+                self._log("Mismatch in number of ((newline))")
+
+                # we rebuild a small batch made of the sub-segments
+                # in the long segment.
+                idx = (trans.src == self._tgt_sep_idx).nonzero()
+
+                sub_src = []
+                start_idx = 0
+                for i in range(len(idx)):
+                    end_idx = idx[i]
+                    sub_src.append(trans.src[start_idx:end_idx])
+                    start_idx = end_idx + 1
+                end_idx = trans.src.ne(self._tgt_pad_idx).sum() - 1
+
+                sub_src.append(trans.src[start_idx:end_idx])
+                t_sub_src = pad_sequence(sub_src, batch_first=True, padding_value=self._tgt_pad_idx)
+                t_sub_src_len = t_sub_src.ne(self._tgt_pad_idx).sum(1)
+                t_sub_src_ind = [i for i in range(len(sub_src))]
+
+                device = batch["src"].device
+                t_sub_batch = {
+                    "src": t_sub_src.to(device),
+                    "srclen": t_sub_src_len.to(device),
+                    "ind_in_bucket": t_sub_src_ind,
+                }
+                # new sub-batch ready to be predicted
+                sub_data = self.predict_batch(t_sub_batch, attn_debug)
+                sub_trans = prediction_builder.from_batch(sub_data)
+
+                # we re-insert the sub-batch in the initial predictions
+                nbest = len(sub_trans[0].pred_sents)
+                combined = [[] for _ in range(nbest)]
+
+                for sub_tr in sub_trans:
+                    for i in range(nbest):
+                        combined[i].extend(
+                            [tok for tok in sub_tr.pred_sents[i] if tok != DefaultTokens.SEP] + [DefaultTokens.SEP]
+                        )
+
+                trans_copy[j].pred_sents = [seq[:-1] for seq in combined]
+
+        return trans_copy
+
+    def _process_bucket(self, bucket_predictions, batch, transform_pipe, counter, attn_debug, align_debug):
+        """Turn one flushed bucket into scores and printable n-best lists."""
+        result = _BucketResult([], [], [], 0, 0, 0, 0, 0)
+        bucket_predictions = sorted(bucket_predictions, key=lambda x: x.ind_in_bucket)
+        for trans in bucket_predictions:
+            result.scores += [trans.pred_scores[: self.n_best]]
+            if len(trans.pred_scores) > 0:
+                result.score += trans.pred_scores[0]
+            result.estims += [trans.estim[: self.n_best]]
+            result.estim += trans.estim[0]
+            result.words += len(trans.pred_sents[0])
+            if "tgt" in batch.keys():
+                result.gold_score += trans.gold_score
+                result.gold_words += len(trans.gold_sent) + 1
+
+            result.predictions += [self._n_best_strings(trans, transform_pipe)]
+
+            if self.verbose:
+                self._log_verbose_translation(trans, counter)
+
+            if attn_debug:
+                self._log_attention_matrix(trans)
+
+            if align_debug:
+                self._log_alignment_matrix(trans)
+
+        return result
+
+    def _n_best_strings(self, trans, transform_pipe):
+        """Return the n-best strings of one hypothesis, aligned if asked."""
+        if self.id_tokenization:
+            n_best_preds = trans.pred_sents[: self.n_best]
+        else:
+            n_best_preds = [" ".join(pred) for pred in trans.pred_sents[: self.n_best]]
+
+        if self.report_align:
+            align_pharaohs = [build_align_pharaoh(align) for align in trans.word_aligns[: self.n_best]]
+            n_best_preds_align = [" ".join(align[0]) for align in align_pharaohs]
+            n_best_preds = [
+                pred + DefaultTokens.ALIGNMENT_SEPARATOR + align
+                for pred, align in zip(n_best_preds, n_best_preds_align)
+            ]
+
+        if transform_pipe is not None:
+            n_best_preds = transform_pipe.batch_apply_reverse(n_best_preds)
+
+        return n_best_preds
+
+    def _log_verbose_translation(self, trans, counter):
+        """Log one translated hypothesis with its source tokens."""
+        voc_src = self.vocabs["src"].ids_to_tokens
+        srcs = [voc_src[tok] for tok in trans.src[: trans.srclen]]
+        sent_number = next(counter)
+        output = trans.log(sent_number, src_raw=srcs)
+        self._log(output)
+
+    def _log_attention_matrix(self, trans):
+        """Log the attention matrix of the first hypothesis."""
+        voc_src = self.vocabs["src"].ids_to_tokens
+        preds = trans.pred_sents[0]
+        preds.append(DefaultTokens.EOS)
+        attns = trans.attns[0].tolist()
+        if self.data_type == "text":
+            srcs = [voc_src[tok] for tok in trans.src[: trans.srclen].tolist()]
+        else:
+            srcs = [str(item) for item in range(len(attns[0]))]
+        output = report_matrix(srcs, preds, attns)
+        self._log(output)
+
+    def _log_alignment_matrix(self, trans):
+        """Log the word alignment matrix of the first hypothesis."""
+        voc_src = self.vocabs["src"].ids_to_tokens
+        if self.gold_align:
+            tgts = trans.gold_sent
+        else:
+            tgts = trans.pred_sents[0]
+        align = trans.word_aligns[0].tolist()
+        if self.data_type == "text":
+            srcs = [voc_src[tok] for tok in trans.src[: trans.srclen].tolist()]
+        else:
+            srcs = [str(item) for item in range(len(align[0]))]
+        output = report_matrix(srcs, tgts, align)
+        self._log(output)
+
+    def _report_predictions(self, totals, batch):
+        """Log the prediction, estimator and gold scores of the run."""
+        msg = self._report_score("PRED", totals.score, len(totals.scores))
+        self._log(msg)
+        msg = self._report_score("ESTIM", totals.estim, len(totals.estims))
+        self._log(msg)
+        if "tgt" in batch.keys() and not self.tgt_file_prefix:
+            msg = self._report_score("GOLD", totals.gold_score, len(totals.scores))
+            self._log(msg)
+
+    def _report_timing(self, totals, src_tokens, total_time):
+        """Log the step-0, decode and throughput numbers of the run."""
+        step0 = sum(self.step0_time)
+        warmup = sum(self.warmup_time)
+        decoding_time = total_time - step0 - warmup
+        if step0 != 0:
+            self._log("Step 0 time (s): %.2f" % step0)
+            self._log("Enc/Step 0 tokens / sec: %.1f" % (src_tokens / step0))
+        if len(totals.predictions) > 0:
+            self._log("Subsequent prediction time including all (s): %.2f" % decoding_time)
+            self._log("Average prediction time (ms): %.1f" % (decoding_time / len(totals.predictions) * 1000))
+            self._log_decode_rate(totals.words, decoding_time)
+            self._log("pred_words_total: %.1f" % (totals.words))
+
+    def _log_decode_rate(self, pred_words_total, decoding_time):
+        """Log the measured decode rate, falling back to the legacy estimate."""
+        if self.decode_timings:
+            decode_tokens = sum(tokens for tokens, _ in self.decode_timings)
+            decode_seconds = sum(seconds for _, seconds in self.decode_timings)
+            self._log("Decode time (first to last token, s): %.6f" % decode_seconds)
+            self._log("Decode tokens (excluding first, including EOS): %d" % decode_tokens)
+            self._log("Tokens per second: %.1f" % (decode_tokens / decode_seconds if decode_seconds > 0 else 0.0))
+            self._log(
+                "Prediction tokens per second (legacy, including overhead): %.1f"
+                % (pred_words_total / decoding_time if decoding_time > 0 else 0.0)
+            )
+        else:
+            self._log("Tokens per second: %.1f" % (pred_words_total / decoding_time))
+
+    def _dump_beam(self):
+        """Write the beam trace of the run to ``dump_beam``."""
+        import json
+
+        json.dump(
+            self.predictor.beam_accum,
+            codecs.open(self.dump_beam, "w", "utf-8"),
+        )
 
     def _record_decode_timing(self, predictions, seconds):
         # Count delivered first-best model token IDs, including terminal EOS.
