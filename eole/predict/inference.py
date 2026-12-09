@@ -687,11 +687,14 @@ class Inference(object):
                 self._process_bucket(bucket_predictions, batch, transform_pipe, counter, attn_debug, align_debug)
             )
 
+        # Freeze the clock before reporting: scoring is not prediction work.
+        end_time = time()
+
         if self.report_score and src_tokens > 0:
             self._report_predictions(totals, batch)
 
         if self.report_time:
-            self._report_timing(totals, src_tokens, time() - start_time)
+            self._report_timing(totals, src_tokens, end_time - start_time)
 
         if self.dump_beam:
             self._dump_beam()
