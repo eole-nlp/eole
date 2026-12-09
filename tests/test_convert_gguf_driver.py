@@ -20,10 +20,17 @@ from eole.bin.convert.convert_gguf import (
 from eole.constants import DefaultTokens
 
 try:
+    import gguf  # noqa: F401
+
+    HAS_GGUF = True
+except ImportError:  # gguf is optional: only the converter needs it
+    HAS_GGUF = False
+
+try:
     import pyonmttok  # noqa: F401
 
     HAS_PYONMTTOK = True
-except ImportError:  # pyonmttok is an optional dependency of the converter
+except ImportError:
     HAS_PYONMTTOK = False
 
 
@@ -175,7 +182,7 @@ def run_converter(meta, **overrides):
     return args.output, written, captured.getvalue()
 
 
-@unittest.skipUnless(HAS_PYONMTTOK, "pyonmttok not installed")
+@unittest.skipUnless(HAS_GGUF and HAS_PYONMTTOK, "the converter needs gguf and pyonmttok")
 class TestConversionDriver(unittest.TestCase):
     def read_config(self, output_dir):
         with open(os.path.join(output_dir, "config.json"), encoding="utf-8") as fh:
@@ -312,6 +319,7 @@ class TestLinearAttnInference(unittest.TestCase):
         self.assertEqual(_infer_linear_attn_config(decoder_meta(), frozenset()), {})
 
 
+@unittest.skipUnless(HAS_PYONMTTOK, "pyonmttok not installed")
 class TestExtractVocab(unittest.TestCase):
     def extract(self, merges, tokens, pad_id=None):
         values = decoder_values("llama")
