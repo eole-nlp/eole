@@ -38,6 +38,29 @@ class TestGdnFusions(unittest.TestCase):
                 self.assertEqual(beta.dtype, b.dtype)
 
     @torch.inference_mode()
+    def test_gates_match_eager_softplus_across_gate_band(self):
+        """Sweep the band where the decay gate is small.
+
+        Forty random draws almost never land in x in (-15, -5), which is exactly
+        where log(1 + exp(x)) loses its relative precision, so sweep it instead.
+        """
+        from eole.triton.gdn_fused import gdn_gates
+
+        heads = 4
+        grid = torch.linspace(-24.0, 24.0, 512, dtype=torch.bfloat16, device="cuda")
+        a = grid.unsqueeze(-1).repeat(1, heads).contiguous()
+        b = torch.linspace(-6.0, 6.0, 512, dtype=torch.bfloat16, device="cuda")
+        b = b.unsqueeze(-1).repeat(1, heads).contiguous()
+        dt_bias = torch.linspace(-1.0, 1.0, heads, dtype=torch.float32, device="cuda")
+        a_log = torch.log(torch.linspace(0.5, 16.0, heads, dtype=torch.float32, device="cuda"))
+
+        g, beta = gdn_gates(a, b, dt_bias, a_log)
+
+        expected = -a_log.exp() * torch.nn.functional.softplus(a.float() + dt_bias)
+        torch.testing.assert_close(g, expected, rtol=5e-6, atol=0.0)
+        torch.testing.assert_close(beta, torch.sigmoid(b), rtol=0.0, atol=0.0)
+
+    @torch.inference_mode()
     def test_sigmoid_norm_matches_module(self):
         from eole.modules.gdn.kernels import SigmoidRMSNormGated
         from eole.triton.gdn_fused import sigmoid_rms_norm_gated
