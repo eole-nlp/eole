@@ -115,6 +115,14 @@ class CleanTransformTests(unittest.TestCase):
         examples = [{"src": "a b", "tgt": "a b c"}]
         self.assertEqual(apply(make_transform(src_tgt_ratio=2.0), examples), examples)
 
+    def test_keeps_the_ratio_predicate_short_circuit(self):
+        examples = [{"src": "a b c d e f", "tgt": "a"}, {"src": "a b", "tgt": "a b c"}]
+        # The config accepts 0: the first comparison decides before the
+        # reciprocal is computed, so every pair is dropped instead of raising.
+        self.assertEqual(apply(make_transform(src_tgt_ratio=0.0), examples), [])
+        # NaN compares false on both sides, which keeps every pair.
+        self.assertEqual(apply(make_transform(src_tgt_ratio=float("nan")), examples), examples)
+
 
 if __name__ == "__main__":
     unittest.main()

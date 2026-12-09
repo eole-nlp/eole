@@ -141,7 +141,9 @@ class CleanTransform(Transform):
             return False
         src_tgt_ratio = (len(src.split(" ")) + 1) / (len(tgt.split(" ")) + 1)
         ratio = self.src_tgt_ratio_dict[cid]
-        return 1 / ratio <= src_tgt_ratio <= ratio
+        # Keep the operands and their order: a ratio of 0 must short-circuit
+        # before the reciprocal is computed, and NaN must compare as before.
+        return not (src_tgt_ratio > ratio or src_tgt_ratio < 1 / ratio)
 
     def batch_apply(self, batch, is_train=False, stats=None, **kwargs):
         """Convert source and target examples to doc level segments."""
