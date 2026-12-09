@@ -6,6 +6,7 @@ Single-token decode shapes: a/b are (1, 1, HV), output norm input is (1, 1, HV, 
 import torch
 import triton
 import triton.language as tl
+from triton.language.extra import libdevice
 
 
 @triton.jit
@@ -13,7 +14,7 @@ def _gdn_gates_kernel(
     A,  # (N,) a projection
     B,  # (N,) beta projection
     DT,  # (HV,) dt_bias
-    ALOG,  # (HV,) A_log
+    NEG_EXP_ALOG,  # (HV,) -exp(A_log), precomputed exactly on the host
     G,  # (N,)
     BETA,  # (N,)
     N: tl.constexpr,
@@ -26,21 +27,18 @@ def _gdn_gates_kernel(
     a = tl.load(A + i, mask=valid, other=0.0).to(tl.float32)
     b = tl.load(B + i, mask=valid, other=0.0).to(tl.float32)
     dt = tl.load(DT + h, mask=valid, other=0.0).to(tl.float32)
-    alog = tl.load(ALOG + h, mask=valid, other=0.0).to(tl.float32)
+    neg_exp_alog = tl.load(NEG_EXP_ALOG + h, mask=valid, other=0.0).to(tl.float32)
     x = a + dt
-    # Match F.softplus: x above the threshold, log1p(exp(x)) below it. Adding one
-    # to a small t destroys the relative precision of the result, and small gates
-    # are exactly what a long-context decay uses, so take log1p from its series.
-    t = tl.exp(tl.minimum(x, 20.0))
-    t2 = t * t
-    t4 = t2 * t2
-    t8 = t4 * t4
-    series = t * (1.0 - t * 0.5 + t2 * (1.0 / 3.0) - t2 * t * 0.25)
-    series = series + t4 * t * (0.2 - t * (1.0 / 6.0) + t2 * (1.0 / 7.0) - t2 * t * 0.125)
-    series = series + t8 * t * (1.0 / 9.0 - t * 0.1)
-    sp = tl.where(x > 20.0, x, tl.where(t < 0.25, series, tl.log(1.0 + t)))
-    g = -tl.exp(alog) * sp
-    beta = 1.0 / (1.0 + tl.exp(-b))
+    # Bit-exact with `-A_log.float().exp() * F.softplus(a.float() + dt_bias)`.
+    # `tl.exp`/`tl.log` lower to the fast approximations, which is enough for a
+    # logits test but not for speculative decoding: a 1.5e-06 difference in the
+    # decay gate sends a 2047-token response down a different trajectory and
+    # costs four points of draft acceptance. libdevice is what torch itself
+    # calls for exp, log1p and sigmoid. The A_log exponential is per head and is
+    # precomputed on the host for the same reason.
+    sp = tl.where(x > 20.0, x, libdevice.log1p(libdevice.exp(tl.minimum(x, 20.0))))
+    g = neg_exp_alog * sp
+    beta = 1.0 / (1.0 + libdevice.exp(-b))
     tl.store(G + i, g, mask=valid)
     tl.store(BETA + i, beta, mask=valid)
 
@@ -54,7 +52,10 @@ def gdn_gates(a, b, dt_bias, a_log):
     g = torch.empty_like(flat_a, dtype=torch.float32)
     beta = torch.empty_like(flat_b)
     BLOCK = 128
-    _gdn_gates_kernel[(triton.cdiv(n, BLOCK),)](flat_a, flat_b, dt_bias, a_log, g, beta, n, hv, BLOCK, num_warps=4)
+    neg_exp_alog = -a_log.float().exp().contiguous()
+    _gdn_gates_kernel[(triton.cdiv(n, BLOCK),)](
+        flat_a, flat_b, dt_bias, neg_exp_alog, g, beta, n, hv, BLOCK, num_warps=4
+    )
     return g.view_as(a), beta.view_as(b)
 
 

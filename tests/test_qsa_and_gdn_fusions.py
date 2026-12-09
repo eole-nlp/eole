@@ -29,11 +29,11 @@ class TestGdnFusions(unittest.TestCase):
 
                 g, beta = gdn_gates(a, b, dt_bias, a_log)
 
-                # The kernel switches on an exact branch at +/-15 instead of
-                # softplus's round-off dominated one, so compare values only.
+                # Bit-exact: the kernel calls the same libdevice routines as torch,
+                # so any difference here is a real change in the gate value.
                 expected = -a_log.float().exp() * torch.nn.functional.softplus(a.float() + dt_bias)
-                torch.testing.assert_close(g, expected, rtol=1e-5, atol=1e-5)
-                torch.testing.assert_close(beta, torch.sigmoid(b), rtol=1e-2, atol=1e-2)
+                torch.testing.assert_close(g, expected, rtol=0.0, atol=0.0)
+                torch.testing.assert_close(beta, torch.sigmoid(b), rtol=0.0, atol=0.0)
                 self.assertEqual(g.dtype, torch.float32)
                 self.assertEqual(beta.dtype, b.dtype)
 
@@ -57,7 +57,7 @@ class TestGdnFusions(unittest.TestCase):
         g, beta = gdn_gates(a, b, dt_bias, a_log)
 
         expected = -a_log.exp() * torch.nn.functional.softplus(a.float() + dt_bias)
-        torch.testing.assert_close(g, expected, rtol=5e-6, atol=0.0)
+        torch.testing.assert_close(g, expected, rtol=0.0, atol=0.0)
         torch.testing.assert_close(beta, torch.sigmoid(b), rtol=0.0, atol=0.0)
 
     @torch.inference_mode()
