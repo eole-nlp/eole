@@ -1117,13 +1117,20 @@ class MTPDraftingMixin:
             input_len = first_input_len if index == 0 else 1
             cache_index = start_cache_len if index == 0 else start_cache_len + first_input_len + index - 1
             input_position = first_position if index == 0 else position + index
-            cache_kwargs = self._mtp_cache_pass(hidden, cache_index, input_len, use_flash_cache)
+            token_embedding = self.tgt_emb.embeddings(token)
+            attn_mask = None
+            if not use_flash_cache:
+                attn_mask = self._mtp_attention_mask(cache_index, input_len, hidden.device)
+            position_embeddings = self._mtp_position_embeddings(input_position, input_len)
+            # The window opens after the lookups and covers the cache tensors,
+            # so ``mtp_head`` stays comparable with earlier revisions.
             head_start = self._mtp_record_start(profile_events)
             output = head(
                 hidden_states,
-                self.tgt_emb.embeddings(token),
-                position_embeddings=self._mtp_position_embeddings(input_position, input_len),
-                **cache_kwargs,
+                token_embedding,
+                attn_mask=attn_mask,
+                position_embeddings=position_embeddings,
+                **self._mtp_cache_kwargs(hidden, cache_index, input_len, use_flash_cache),
             )
             self._mtp_record_end(profile_events, "mtp_head", head_start)
             hidden_states = output[:, -1:, :]
@@ -1133,22 +1140,24 @@ class MTPDraftingMixin:
             drafts.append(token)
         return drafts
 
-    def _mtp_cache_pass(self, hidden, cache_index, input_len, use_flash_cache):
-        """Build the KV-cache arguments for one MTP head call."""
+    def _mtp_attention_mask(self, cache_index, input_len, device):
+        """Mask the MTP cache window when the FlashAttention path is unavailable.
+
+        FlashAttention's KV-cache kernel gets the causal boundary from
+        ``cache_seqlens``, so building a capacity-sized mask there is redundant
+        and expensive, especially with long-context cache reservations.
+        """
+        query_positions = torch.arange(cache_index, cache_index + input_len, device=device)
+        mask = torch.arange(self._mtp_cache_capacity, device=device)[None, :] <= query_positions[:, None]
+        return mask[None, None]
+
+    def _mtp_cache_kwargs(self, hidden, cache_index, input_len, use_flash_cache):
+        """Build the KV-cache tensors of one MTP head call."""
         cache_seqlens = torch.full((hidden.size(0),), cache_index, device=hidden.device, dtype=torch.int32)
         if use_flash_cache:
-            # FlashAttention's KV-cache kernel gets the causal boundary from
-            # cache_seqlens. Building a capacity-sized mask here is both
-            # redundant and expensive (especially with long-context cache
-            # reservations), and the Flash path never consumes it.
-            return {"cache_seqlens": cache_seqlens, "attn_mask": None}
-        query_positions = torch.arange(cache_index, cache_index + input_len, device=hidden.device)
-        attn_mask = (torch.arange(self._mtp_cache_capacity, device=hidden.device)[None, :] <= query_positions[:, None])[
-            None, None
-        ]
+            return {"cache_seqlens": cache_seqlens}
         return {
             "cache_seqlens": cache_seqlens,
-            "attn_mask": attn_mask,
             "cache_slice": torch.arange(cache_index, cache_index + input_len, device=hidden.device),
         }
 
@@ -1162,12 +1171,10 @@ class MTPDraftingMixin:
         token = seed_token
         drafts = []
         for head in self.mtp_heads[:draft_count]:
+            token_embedding = self.tgt_emb.embeddings(token)
+            position_embeddings = self._mtp_position_embeddings(position, 1)
             head_start = self._mtp_record_start(profile_events)
-            output = head(
-                hidden,
-                self.tgt_emb.embeddings(token),
-                position_embeddings=self._mtp_position_embeddings(position, 1),
-            )
+            output = head(hidden, token_embedding, position_embeddings=position_embeddings)
             self._mtp_record_end(profile_events, "mtp_head", head_start)
             vocab_start = self._mtp_record_start(profile_events)
             token = self._mtp_select_token(self.generator(output[:, -1, :]), parallel_gpu)
