@@ -853,7 +853,13 @@ def _packed_linear_modules(keys, quant):
 
 
 def _split_packed_module(source_module, prefix):
-    """Split ``<prefix><index>.<suffix>`` into the layer index and the mapped suffix."""
+    """Split ``<prefix><index>.<suffix>`` into the layer index and the mapped suffix.
+
+    A module outside ``prefix`` is not part of this section, whatever the rest
+    of its name looks like.
+    """
+    if not source_module.startswith(prefix):
+        return None
     remainder = source_module[len(prefix) :]
     index, separator, suffix = remainder.partition(".")
     if not separator or not index.isdigit():

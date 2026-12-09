@@ -693,6 +693,13 @@ class ConvertHFConfigTest(unittest.TestCase):
                 index={"model.layers.0.mlp.unknown_proj.weight_packed": "model-1.safetensors"},
             )
 
+    def test_packed_compressed_tensors_rejects_a_foreign_prefix(self):
+        # Same length as the decoder prefix, so only the prefix check tells them apart.
+        foreign = {"vision.tower.0.mlp.down_proj.weight_packed": "model-1.safetensors"}
+
+        with self.assertRaisesRegex(ValueError, "Unsupported packed weight mappings: vision.tower"):
+            self.convert(PACKED_QUANT_CONFIG, index={**PACKED_QUANT_INDEX, **foreign})
+
     def test_hf_to_eole_module_map_names_the_llama_projections(self):
         KEY_MAPS["LlamaForCausalLM"]
 
