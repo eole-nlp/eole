@@ -83,8 +83,8 @@ def main():
     parser.add_argument(
         "--max-length",
         type=int,
-        default=int(os.environ.get("MAXLEN", "512")),
-        help="Maximum number of generated tokens (default: 512, or $MAXLEN).",
+        default=int(os.environ.get("MAXLEN", "2048")),
+        help="Maximum number of generated tokens (default: 2048, or $MAXLEN).",
     )
     parser.add_argument("--dflash2", action="store_true", help="Use the external DFlash2 drafter instead of native MTP")
     parser.add_argument("--dflash2-quantization", choices=["none", "int8"], default="none")
