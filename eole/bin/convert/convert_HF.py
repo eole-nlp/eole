@@ -1544,9 +1544,8 @@ def _read_layer_tensor(writer, position, target, source, param, checkpoint, ckpt
     )
 
 
-def _layer_tensors(writer, position, key_map, checkpoint, ckpt_keys, cache):
-    """Read every eole tensor of one source layer, in mapping order."""
-    tensors = []
+def _iter_layer_tensors(writer, position, key_map, checkpoint, ckpt_keys, cache):
+    """Yield the eole tensors of one source layer in mapping order, one at a time."""
     for target, source in key_map.items():
         # Some mapping entries only describe a module prefix, not a convertible tensor.
         if not isinstance(source, (str, tuple)):
@@ -1554,8 +1553,7 @@ def _layer_tensors(writer, position, key_map, checkpoint, ckpt_keys, cache):
         for param in writer.params:
             tensor = _read_layer_tensor(writer, position, target, source, param, checkpoint, ckpt_keys, cache)
             if tensor is not None:
-                tensors.append(tensor)
-    return tensors
+                yield tensor
 
 
 def _write_gemma4_value_from_key(writer, hf, position, tensor):
@@ -1581,7 +1579,7 @@ def _write_gemma4_value_from_key(writer, hf, position, tensor):
 
 def _write_layer_tensors(writer, hf, position, key_map, checkpoint, ckpt_keys, cache):
     """Write every eole tensor of one source layer for one section."""
-    for tensor in _layer_tensors(writer, position, key_map, checkpoint, ckpt_keys, cache):
+    for tensor in _iter_layer_tensors(writer, position, key_map, checkpoint, ckpt_keys, cache):
         writer.consumed.update(tensor.source_keys)
         if not writer.add(
             tensor.eole_key,
