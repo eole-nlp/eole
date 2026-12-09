@@ -125,24 +125,35 @@ def create_app(config_file):
 
     register_ui(app, server)
 
-    @app.get("/models")
-    def models():
+    register_app_routes(app, server)
+
+    register_openai_chat(app, server)
+    register_anthropic(app, server)
+    register_responses(app, server)
+    return app
+
+
+class AppRoutes:
+    """The app's own routes: model listing, unloading, health and native inference."""
+
+    def __init__(self, server):
+        self.server = server
+
+    def models(self):
         """
         Return available models currently exposed.
         """
-        models = server.available_models()
+        models = self.server.available_models()
         out = {"models": models}
         return out
 
-    @app.post("/unload_model")
-    async def unload_model(model_id):
+    async def unload_model(self, model_id):
         """
         Unload a specific model.
         """
-        await server.unload_model(model_id)
+        await self.server.unload_model(model_id)
 
-    @app.get("/health")
-    def health():
+    def health(self):
         """
         Health check endpoint.
         """
@@ -150,8 +161,8 @@ def create_app(config_file):
         out["status"] = STATUS_OK
         return out
 
-    @app.post("/infer", response_model=TextResponse)
     async def infer(
+        self,
         request: Union[TextRequest, ChatRequest] = Body(
             openapi_examples={
                 "text_request": {
@@ -180,8 +191,8 @@ def create_app(config_file):
         non_settings_keys = ["inputs", "messages", "model"]
         settings = {k: v for k, v in request.model_dump().items() if k not in non_settings_keys}
 
-        await server.maybe_load_model(model_id)
-        scores, preds = await server.models[model_id].infer_async(
+        await self.server.maybe_load_model(model_id)
+        scores, preds = await self.server.models[model_id].infer_async(
             inputs,
             settings=settings,
             is_chat=isinstance(request, ChatRequest),
@@ -189,7 +200,11 @@ def create_app(config_file):
         response = {"predictions": preds, "scores": scores}
         return response
 
-    register_openai_chat(app, server)
-    register_anthropic(app, server)
-    register_responses(app, server)
-    return app
+
+def register_app_routes(app, server):
+    """Wire the app's own routes onto *app*."""
+    routes = AppRoutes(server)
+    app.get("/models")(routes.models)
+    app.post("/unload_model")(routes.unload_model)
+    app.get("/health")(routes.health)
+    app.post("/infer", response_model=TextResponse)(routes.infer)
