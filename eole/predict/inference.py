@@ -569,6 +569,24 @@ class Inference(object):
         elif scales is not None:
             raise ValueError("kv_cache_scales requires kv_cache_dtype=fp8_e4m3")
 
+    def _configure_decode_strategy(self, decode_strategy):
+        """Apply the runner's parallelism and static-shape policy to the strategy."""
+        from eole import EOLE_TORCH_COMPILE
+
+        decode_strategy.parallel_gpu = getattr(self, "parallel_gpu", 1)
+        if self.dynamic_shapes is not None:
+            decode_strategy.static_batch_size = not self.dynamic_shapes
+        else:
+            decode_strategy.static_batch_size = EOLE_TORCH_COMPILE
+
+    def _warmup_position_embeddings(self, emb):
+        """Return the rope embeddings of the warmup step, or None without a table."""
+        current_step = self.model.decoder.cache_seqlens[0]
+        pos_ids_1d = current_step + torch.arange(1, device=emb.device)
+        if self.model.decoder.rope.cos_sin is not None:
+            return self.model.decoder.rope.cos_sin[pos_ids_1d]
+        return None
+
     def _log_inference_backends(self, speculative=False):
         from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
         from eole.utils.inference_backends import inference_backend_summary

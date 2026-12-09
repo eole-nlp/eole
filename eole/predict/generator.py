@@ -331,14 +331,6 @@ class GeneratorLM(Inference):
             estim,
         )
 
-    def _configure_decode_strategy(self, decode_strategy):
-        """Apply the runner's parallelism and static-shape policy to the strategy."""
-        decode_strategy.parallel_gpu = getattr(self, "parallel_gpu", 1)
-        if self.dynamic_shapes is not None:
-            decode_strategy.static_batch_size = not self.dynamic_shapes
-        else:
-            decode_strategy.static_batch_size = EOLE_TORCH_COMPILE
-
     def _check_decoder_constraints(self, batch, decode_strategy, batch_size, parallel_paths):
         """Refuse requests the decoder's cache layout cannot serve."""
         if getattr(self.model.decoder, "has_extended_cache", False) and (
@@ -558,14 +550,10 @@ class GeneratorLM(Inference):
         elif EOLE_COMPILE_MODE in ["2", "3"] and not self.model.decoder._can_replay_decoder(
             emb, replay_options, for_warmup=True
         ):
-            current_step = self.model.decoder.cache_seqlens[0]
-            pos_ids_1d = current_step + torch.arange(1, device=emb.device)
-            if self.model.decoder.rope.cos_sin is not None:
-                position_embeddings = self.model.decoder.rope.cos_sin[pos_ids_1d]
-            else:
-                position_embeddings = None
             self.model.decoder.transformer_layers[0]._compile_decoder(
-                emb, position_embeddings=position_embeddings, cache_seqlens=self.model.decoder.cache_seqlens
+                emb,
+                position_embeddings=self._warmup_position_embeddings(emb),
+                cache_seqlens=self.model.decoder.cache_seqlens,
             )
 
     def _speculative_warmup_required(self, plan):
