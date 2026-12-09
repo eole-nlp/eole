@@ -202,9 +202,8 @@ def modelopt_fp8_targets(config):
     }
 
 
-def validate_modelopt_config(config):
-    """Accept group-16 ModelOpt NVFP4 with optional explicit FP8 tensors."""
-    groups = list(config.get("config_groups", {}).values())
+def _check_modelopt_header(config):
+    """Reject a ModelOpt export whose top-level scheme is not group-16 NVFP4."""
     if (
         config.get("quant_method") != "modelopt"
         or config.get("quant_algo") not in ("NVFP4", "MIXED_PRECISION")
@@ -212,28 +211,43 @@ def validate_modelopt_config(config):
         or config.get("sparsity_config")
     ):
         raise ValueError("Unsupported ModelOpt NVFP4 quantization")
+
+
+def _is_modelopt_fp8_group(config, group):
+    """Tell whether one group is an explicit FP8 tensor list inside a mixed export."""
+    weights = group.get("weights") or {}
+    return bool(
+        config["quant_algo"] == "MIXED_PRECISION"
+        and weights.get("type") == "float"
+        and weights.get("num_bits") == 8
+        and not weights.get("dynamic")
+        and not weights.get("group_size")
+        and not weights.get("block_structure")
+        and weights.get("strategy") in (None, "tensor")
+        and all(
+            config.get("quantized_layers", {}).get(target, {}).get("quant_algo") == "FP8" for target in group["targets"]
+        )
+    )
+
+
+def _check_modelopt_groups(config, groups):
+    """Return the single NVFP4 group, validating every FP8 group on the way."""
     linear_groups = []
     for group in groups:
-        weights = group.get("weights") or {}
         targets = group.get("targets") or []
         if not targets or group.get("output_activations"):
             raise ValueError("Unsupported ModelOpt targets or output quantization")
-        if weights.get("num_bits") == 4:
+        if (group.get("weights") or {}).get("num_bits") == 4:
             linear_groups.append(group)
-        elif not (
-            config["quant_algo"] == "MIXED_PRECISION"
-            and weights.get("type") == "float"
-            and weights.get("num_bits") == 8
-            and not weights.get("dynamic")
-            and not weights.get("group_size")
-            and not weights.get("block_structure")
-            and weights.get("strategy") in (None, "tensor")
-            and all(config.get("quantized_layers", {}).get(target, {}).get("quant_algo") == "FP8" for target in targets)
-        ):
+        elif not _is_modelopt_fp8_group(config, group):
             raise ValueError("Unsupported ModelOpt mixed-precision group")
     if len(linear_groups) != 1:
         raise ValueError("Expected one ModelOpt NVFP4 group")
-    group = linear_groups[0]
+    return linear_groups[0]
+
+
+def _check_modelopt_nvfp4_group(config, group):
+    """Require static group-16 weights and calibrated activations on the NVFP4 group."""
     if config["quant_algo"] == "NVFP4" and group["targets"] != ["Linear"]:
         raise ValueError("Unsupported ModelOpt NVFP4 targets")
     for name in ("weights", "input_activations"):
@@ -248,10 +262,63 @@ def validate_modelopt_config(config):
             or spec.get("strategy") not in (None, "tensor_group")
         ):
             raise ValueError("ModelOpt NVFP4 requires static group-16 weights and calibrated activations")
+
+
+def validate_modelopt_config(config):
+    """Accept group-16 ModelOpt NVFP4 with optional explicit FP8 tensors."""
+    _check_modelopt_header(config)
+    group = _check_modelopt_groups(config, list(config.get("config_groups", {}).values()))
+    _check_modelopt_nvfp4_group(config, group)
     cache = config.get("kv_cache_scheme")
     if cache and not (cache.get("num_bits") == 8 and cache.get("type") == "float"):
         raise ValueError("Unsupported ModelOpt KV-cache scheme")
     return 16
+
+
+def _modelopt_sources(all_keys, fp8_targets):
+    """Map each ModelOpt NVFP4 projection onto its canonical codes/scales names."""
+    sources = {}
+    prefixes = {
+        key.rsplit(".", 1)[0]
+        for key in all_keys
+        if key.endswith((".weight_scale", ".weight_scale_2", ".input_scale"))
+        and key.rsplit(".", 1)[0] not in fp8_targets
+    }
+    for prefix in prefixes:
+        key = prefix + ".weight_scale"
+        required = {prefix + suffix for suffix in (".weight", ".weight_scale", ".weight_scale_2", ".input_scale")}
+        missing = required - all_keys
+        if missing:
+            raise ValueError("Incomplete ModelOpt NVFP4 projection: " + ", ".join(sorted(missing)))
+        sources.update(
+            {
+                prefix + ".weight_packed": prefix + ".weight",
+                prefix + ".weight_scale": key,
+                prefix + ".weight_global_scale": prefix + ".weight_scale_2",
+                prefix + ".input_global_scale": prefix + ".input_scale",
+            }
+        )
+    return sources
+
+
+def _read_modelopt_tensor(read_tensor, sources, fp8_targets, key):
+    """Read one canonical tensor, checking its layout and inverting global scales."""
+    value = read_tensor(sources.get(key, key))
+    if key.rsplit(".", 1)[0] in fp8_targets:
+        return value
+    if value is not None and key.endswith(".weight") and value.dtype == torch.uint8:
+        raise ValueError("Packed ModelOpt weight lacks NVFP4 scale metadata: " + key)
+    if value is not None and key.endswith(".weight_packed"):
+        if value.dtype != torch.uint8 or value.ndim != 2:
+            raise ValueError("ModelOpt NVFP4 requires output-major packed UINT8 weights")
+    if value is not None and key.endswith(".weight_scale"):
+        if value.dtype != torch.float8_e4m3fn or value.ndim != 2:
+            raise ValueError("ModelOpt NVFP4 requires group-16 E4M3 block scales")
+    if value is not None and key.endswith((".weight_global_scale", ".input_global_scale")):
+        if value.numel() != 1 or not bool(torch.isfinite(value).all() & (value > 0).all()):
+            raise ValueError("ModelOpt NVFP4 global scales must be positive finite scalars")
+        value = value.float().reciprocal()
+    return value
 
 
 class ModelOptCheckpoint(FloatCheckpoint):
@@ -266,50 +333,11 @@ class ModelOptCheckpoint(FloatCheckpoint):
         all_keys = set(all_keys) if all_keys is not None else raw_keys
         if any(key.endswith(".pre_quant_scale") for key in all_keys):
             raise ValueError("ModelOpt pre-quantization transforms are not supported")
-        sources = {}
-        prefixes = {
-            key.rsplit(".", 1)[0]
-            for key in all_keys
-            if key.endswith((".weight_scale", ".weight_scale_2", ".input_scale"))
-            and key.rsplit(".", 1)[0] not in fp8_targets
-        }
-        for prefix in prefixes:
-            key = prefix + ".weight_scale"
-            required = {prefix + suffix for suffix in (".weight", ".weight_scale", ".weight_scale_2", ".input_scale")}
-            missing = required - all_keys
-            if missing:
-                raise ValueError("Incomplete ModelOpt NVFP4 projection: " + ", ".join(sorted(missing)))
-            sources.update(
-                {
-                    prefix + ".weight_packed": prefix + ".weight",
-                    prefix + ".weight_scale": key,
-                    prefix + ".weight_global_scale": prefix + ".weight_scale_2",
-                    prefix + ".input_global_scale": prefix + ".input_scale",
-                }
-            )
+        sources = _modelopt_sources(all_keys, fp8_targets)
         normalized = {source: target for target, source in sources.items()}
-
-        def read_normalized(key):
-            value = read_tensor(sources.get(key, key))
-            if key.rsplit(".", 1)[0] in fp8_targets:
-                return value
-            if value is not None and key.endswith(".weight") and value.dtype == torch.uint8:
-                raise ValueError("Packed ModelOpt weight lacks NVFP4 scale metadata: " + key)
-            if value is not None and key.endswith(".weight_packed"):
-                if value.dtype != torch.uint8 or value.ndim != 2:
-                    raise ValueError("ModelOpt NVFP4 requires output-major packed UINT8 weights")
-            if value is not None and key.endswith(".weight_scale"):
-                if value.dtype != torch.float8_e4m3fn or value.ndim != 2:
-                    raise ValueError("ModelOpt NVFP4 requires group-16 E4M3 block scales")
-            if value is not None and key.endswith((".weight_global_scale", ".input_global_scale")):
-                if value.numel() != 1 or not bool(torch.isfinite(value).all() & (value > 0).all()):
-                    raise ValueError("ModelOpt NVFP4 global scales must be positive finite scalars")
-                value = value.float().reciprocal()
-            return value
-
         super().__init__(
             {normalized.get(key, key) for key in raw_keys},
-            read_normalized,
+            lambda key: _read_modelopt_tensor(read_tensor, sources, fp8_targets, key),
             {normalized.get(key, key) for key in all_keys},
             unaliased_targets=fp8_targets,
         )

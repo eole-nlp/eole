@@ -423,6 +423,8 @@ _LINEAR_ATTENTION_QUANT_LAYERS = _ATTENTION_QUANT_LAYERS + [
     "out_proj",
 ]
 
+_LINEAR_MODULE_NAMES = frozenset(_LINEAR_ATTENTION_QUANT_LAYERS)
+
 
 def _base_model_config(config, arch):
     """Read the fields every eole decoder config needs, with HF's usual aliases."""
@@ -830,75 +832,119 @@ def build_config_dict(hf):
     return model_config, training_config, params
 
 
-def _compressed_quantized_modules(hf, model_config):
-    keys = _collect_all_source_keys(hf)
+def _packed_linear_modules(keys, quant):
+    """Modules a compressed-tensors checkpoint stores in packed form.
+
+    Float-quantized checkpoints flag their packed projections with a
+    ``weight_scale`` instead of ``weight_packed``, except for the tensors a
+    ModelOpt export keeps at FP8.
+    """
     packed = {key.removesuffix(".weight_packed") for key in keys if key.endswith(".weight_packed")}
+    floating = quant.get("format") == "mixed-precision" or quant.get("quant_method") == "modelopt"
+    if not floating:
+        return packed
+    fp8_targets = modelopt_fp8_targets(quant) if quant.get("quant_method") == "modelopt" else set()
+    packed.update(
+        module
+        for key in keys
+        if key.endswith(".weight_scale") and (module := key.removesuffix(".weight_scale")) not in fp8_targets
+    )
+    return packed
+
+
+def _split_packed_module(source_module, prefix):
+    """Split ``<prefix><index>.<suffix>`` into the layer index and the mapped suffix.
+
+    A module outside ``prefix`` is not part of this section, whatever the rest
+    of its name looks like.
+    """
+    if not source_module.startswith(prefix):
+        return None
+    remainder = source_module[len(prefix) :]
+    index, separator, suffix = remainder.partition(".")
+    if not separator or not index.isdigit():
+        return None
+    return int(index), "." + suffix + "."
+
+
+def _map_packed_module(suffix, index, offset, mapping, target_prefix):
+    """Translate one packed module suffix into its eole name, or None if it is not a linear."""
+    for target, source in mapping.items():
+        if (
+            isinstance(source, str)
+            and source == suffix
+            and target.endswith(".")
+            and target.rstrip(".").rsplit(".", 1)[-1] in _LINEAR_MODULE_NAMES
+        ):
+            return target_prefix + str(index - offset) + target[:-1]
+    return None
+
+
+def _mtp_layer_offset(hf, model_config, prefix):
+    """Source index where the MTP heads start, which is 0 for the decoder itself."""
+    if prefix != hf.decoder_layer_prefix:
+        return 0
+    offset = KEY_MAPS[hf.arch].get("mtp_layer_start")
+    if offset is None:
+        offset = max(model_config["layers"], model_config.get("encoder", {}).get("layers", 0))
+    return offset
+
+
+def _packed_vocabulary_head(hf, model_config, packed, floating):
+    """Source prefix of a packed output projection, or None when the checkpoint has none."""
+    generator = KEY_MAPS[hf.arch].get("generator.weight")
+    if not (floating and isinstance(generator, str) and generator.endswith(".weight")):
+        return None
+    prefix = generator.removesuffix(".weight")
+    if prefix not in packed:
+        return None
+    if model_config["share_decoder_embeddings"] or hf.config.get("tie_word_embeddings", False):
+        raise ValueError("Compressed vocabulary heads cannot share decoder embeddings")
+    return prefix
+
+
+def _section_packed_modules(hf, model_config, packed, section, prefix, target_prefix):
+    """Map the packed modules of one checkpoint section, decoder or MTP heads."""
+    offset = _mtp_layer_offset(hf, model_config, prefix) if section == "mtp" else 0
+    mapping = KEY_MAPS[hf.arch].get(section, {})
+    modules = {}
+    for source_module in packed:
+        parts = _split_packed_module(source_module, prefix)
+        if parts is None:
+            continue
+        index, suffix = parts
+        if index < offset:
+            continue
+        if section == "decoder" and index >= model_config["layers"]:
+            continue
+        target = _map_packed_module(suffix, index, offset, mapping, target_prefix)
+        if target is not None:
+            modules[source_module] = target
+    return modules
+
+
+def _compressed_quantized_modules(hf, model_config):
+    """Map the packed weights of a compressed-tensors checkpoint to eole module names."""
+    keys = _collect_all_source_keys(hf)
     quant = hf.config.get("quantization_config", hf.config.get("text_config", {}).get("quantization_config", {}))
     floating = quant.get("format") == "mixed-precision" or quant.get("quant_method") == "modelopt"
-    if floating:
-        fp8_targets = modelopt_fp8_targets(quant) if quant.get("quant_method") == "modelopt" else set()
-        packed.update(
-            module
-            for key in keys
-            if key.endswith(".weight_scale") and (module := key.removesuffix(".weight_scale")) not in fp8_targets
-        )
+    packed = _packed_linear_modules(keys, quant)
     if not packed:
         raise ValueError("compressed-tensors checkpoint contains no packed Linear weights")
-    linear_names = {
-        "linear_query",
-        "linear_keys",
-        "linear_values",
-        "final_linear",
-        "gate_up_proj",
-        "up_proj",
-        "down_proj",
-        "in_proj_qkv",
-        "in_proj_z",
-        "in_proj_a",
-        "in_proj_b",
-        "out_proj",
-    }
     if not floating and any(module + ".weight" in keys for module in packed):
         raise ValueError("Packed and floating-point weights coexist for the same module")
+
     modules = {}
     for section, prefix, target_prefix in (
         ("decoder", hf.decoder_layer_prefix, "decoder.transformer_layers."),
         ("mtp", hf.mtp_layer_prefix, "mtp_heads."),
     ):
-        if prefix is None:
-            continue
-        for source_module in packed:
-            if not source_module.startswith(prefix):
-                continue
-            remainder = source_module[len(prefix) :]
-            index, separator, suffix = remainder.partition(".")
-            if not separator or not index.isdigit():
-                continue
-            index = int(index)
-            offset = 0
-            if section == "mtp" and prefix == hf.decoder_layer_prefix:
-                offset = KEY_MAPS[hf.arch].get("mtp_layer_start")
-                if offset is None:
-                    offset = max(model_config["layers"], model_config.get("encoder", {}).get("layers", 0))
-            if section == "decoder" and index >= model_config["layers"]:
-                continue
-            if index < offset:
-                continue
-            for target, source in KEY_MAPS[hf.arch].get(section, {}).items():
-                if (
-                    isinstance(source, str)
-                    and source == "." + suffix + "."
-                    and target.endswith(".")
-                    and target.rstrip(".").rsplit(".", 1)[-1] in linear_names
-                ):
-                    modules[source_module] = target_prefix + str(index - offset) + target[:-1]
-    generator = KEY_MAPS[hf.arch].get("generator.weight")
-    if floating and isinstance(generator, str) and generator.endswith(".weight"):
-        prefix = generator.removesuffix(".weight")
-        if prefix in packed:
-            if model_config["share_decoder_embeddings"] or hf.config.get("tie_word_embeddings", False):
-                raise ValueError("Compressed vocabulary heads cannot share decoder embeddings")
-            modules[prefix] = "generator"
+        if prefix is not None:
+            modules.update(_section_packed_modules(hf, model_config, packed, section, prefix, target_prefix))
+
+    head = _packed_vocabulary_head(hf, model_config, packed, floating)
+    if head is not None:
+        modules[head] = "generator"
     unmapped = packed - modules.keys()
     if unmapped:
         raise ValueError("Unsupported packed weight mappings: " + ", ".join(sorted(unmapped)))
