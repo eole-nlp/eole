@@ -1024,128 +1024,161 @@ class MTPDraftingMixin:
         self._mtp_pending = None
         self._mtp_refresh = None
 
+    @staticmethod
+    def _mtp_select_token(logits, parallel_gpu):
+        """Take the argmax draft token and keep every rank on the same one."""
+        from eole.utils.tensor_parallel import broadcast_from_rank_zero
+
+        return broadcast_from_rank_zero(logits.argmax(dim=-1, keepdim=True), parallel_gpu)
+
+    @staticmethod
+    def _mtp_record_start(profile_events):
+        """Open a profiling window for one MTP step, or nothing when disabled."""
+        if profile_events is None:
+            return None
+        start_event = torch.cuda.Event(enable_timing=True)
+        start_event.record()
+        return start_event
+
+    @staticmethod
+    def _mtp_record_end(profile_events, bucket, start_event):
+        """Close a profiling window opened by :meth:`_mtp_record_start`."""
+        if start_event is None:
+            return
+        end_event = torch.cuda.Event(enable_timing=True)
+        end_event.record()
+        profile_events.setdefault(bucket, []).append((start_event, end_event))
+
+    def _mtp_position_embeddings(self, position, length):
+        """Slice the rotary table for one MTP pass."""
+        rope = getattr(self.decoder, "rope", None)
+        if rope is None or rope.cos_sin is None:
+            return None
+        return rope.cos_sin[position : position + length]
+
     @torch.no_grad()
     def draft_mtp_tokens(self, hidden, seed_token, position, max_tokens=None, profile_events=None):
         """Draft tokens with native MTP heads and their causal prefix state."""
-        from eole.utils.tensor_parallel import broadcast_from_rank_zero
+        if not self.mtp_heads:
+            return []
+        parallel_gpu = self.mtp_heads[0].layer.self_attn.parallel_gpu
+        if getattr(self.mtp_heads[0], "emb_norm", None) is not None:
+            return self._draft_mtp_recurrent(
+                hidden,
+                seed_token,
+                position,
+                max_tokens,
+                profile_events,
+                parallel_gpu,
+            )
+        return self._draft_mtp_static_heads(
+            hidden,
+            seed_token,
+            position,
+            max_tokens,
+            profile_events,
+            parallel_gpu,
+        )
 
-        parallel_gpu = self.mtp_heads[0].layer.self_attn.parallel_gpu if self.mtp_heads else 1
+    def _draft_mtp_recurrent(self, hidden, seed_token, position, max_tokens, profile_events, parallel_gpu):
+        """Draft with one Qwen-style head that is fed its own previous output.
 
-        def select_token(logits):
-            selected = logits.argmax(dim=-1, keepdim=True)
-            return broadcast_from_rank_zero(selected, parallel_gpu)
+        Like vLLM, the first pass is refreshed from verified target states and
+        subsequent draft positions reuse the MTP KV cache.
+        """
+        draft_count = max_tokens if max_tokens is not None else len(self.mtp_heads)
+        head = self.mtp_heads[0]
+        attention = getattr(self, "_mtp_cache_attention", None)
+        if attention is None:
+            # Direct callers without a prefill cache can still request the
+            # first draft token, but cannot use recurrent context safely.
+            output = head(
+                hidden,
+                self.tgt_emb.embeddings(seed_token),
+                position_embeddings=self._mtp_position_embeddings(position, 1),
+            )
+            return [self._mtp_select_token(self.generator(output[:, -1, :]), parallel_gpu)]
+
+        start_cache_len = self._mtp_cache_len
+        refresh = getattr(self, "_mtp_refresh", None)
+        if refresh is not None:
+            hidden_states, token, first_position = refresh
+            self._mtp_refresh = None
+        else:
+            hidden_states, token, first_position = hidden, seed_token, position
+        first_input_len = hidden_states.size(1)
+        if start_cache_len != first_position:
+            raise RuntimeError(f"MTP prefix length {start_cache_len} does not match target position {first_position}")
+        self._mtp_pending = (start_cache_len, first_input_len)
+        use_flash_cache = hidden.is_cuda and hasattr(attention, "flash_attn_with_kvcache")
 
         drafts = []
-        if not self.mtp_heads:
-            return drafts
-
-        def record_start():
-            if profile_events is None:
-                return None
-            start_event = torch.cuda.Event(enable_timing=True)
-            start_event.record()
-            return start_event
-
-        def record_end(events, start_event):
-            if start_event is not None:
-                end_event = torch.cuda.Event(enable_timing=True)
-                end_event.record()
-                events.append((start_event, end_event))
-
-        qwen_recurrent_mtp = getattr(self.mtp_heads[0], "emb_norm", None) is not None
-        rope = getattr(self.decoder, "rope", None)
-        token = seed_token
-
-        if qwen_recurrent_mtp:
-            # Like vLLM, refresh the first pass from verified target states;
-            # feed the last MTP output back for subsequent draft positions.
-            draft_count = max_tokens if max_tokens is not None else len(self.mtp_heads)
-            head = self.mtp_heads[0]
-            attention = getattr(self, "_mtp_cache_attention", None)
-            if attention is None:
-                # Direct callers without a prefill cache can still request the
-                # first draft token, but cannot use recurrent context safely.
-                position_embeddings = None
-                if rope is not None and rope.cos_sin is not None:
-                    position_embeddings = rope.cos_sin[position : position + 1]
-                output = head(
-                    hidden,
-                    self.tgt_emb.embeddings(seed_token),
-                    position_embeddings=position_embeddings,
-                )
-                return [select_token(self.generator(output[:, -1, :]))]
-            start_cache_len = self._mtp_cache_len
-            refresh = getattr(self, "_mtp_refresh", None)
-            if refresh is not None:
-                hidden_states, token, first_position = refresh
-                self._mtp_refresh = None
-            else:
-                hidden_states, first_position = hidden, position
-            first_input_len = hidden_states.size(1)
-            if start_cache_len != first_position:
-                raise RuntimeError(
-                    f"MTP prefix length {start_cache_len} does not match target position {first_position}"
-                )
-            self._mtp_pending = (start_cache_len, first_input_len)
-            use_flash_cache = hidden.is_cuda and hasattr(attention, "flash_attn_with_kvcache")
-            for index in range(draft_count):
-                input_len = first_input_len if index == 0 else 1
-                cache_index = start_cache_len if index == 0 else start_cache_len + first_input_len + index - 1
-                input_position = first_position if index == 0 else position + index
-                token_embedding = self.tgt_emb.embeddings(token)
-                # FlashAttention's KV-cache kernel gets the causal boundary
-                # from cache_seqlens. Building a capacity-sized mask here is
-                # both redundant and expensive (especially with long-context
-                # cache reservations), and the Flash path never consumes it.
-                attn_mask = None
-                if not use_flash_cache:
-                    query_positions = torch.arange(cache_index, cache_index + input_len, device=hidden.device)
-                    attn_mask = (
-                        torch.arange(self._mtp_cache_capacity, device=hidden.device)[None, :]
-                        <= query_positions[:, None]
-                    )[None, None]
-                position_embeddings = None
-                if rope is not None and rope.cos_sin is not None:
-                    position_embeddings = rope.cos_sin[input_position : input_position + input_len]
-                head_start = record_start()
-                output = head(
-                    hidden_states,
-                    token_embedding,
-                    attn_mask=attn_mask,
-                    position_embeddings=position_embeddings,
-                    cache_seqlens=torch.full((hidden.size(0),), cache_index, device=hidden.device, dtype=torch.int32),
-                    **(
-                        {}
-                        if use_flash_cache
-                        else {"cache_slice": torch.arange(cache_index, cache_index + input_len, device=hidden.device)}
-                    ),
-                )
-                if profile_events is not None:
-                    record_end(profile_events.setdefault("mtp_head", []), head_start)
-                hidden_states = output[:, -1:, :]
-                vocab_start = record_start()
-                token = select_token(self.generator(hidden_states[:, 0, :]))
-                if profile_events is not None:
-                    record_end(profile_events.setdefault("draft_vocab", []), vocab_start)
-                drafts.append(token)
-            return drafts
-
-        # DeepSeek-style checkpoints have distinct heads trained for each
-        # successive draft position, each conditioned on the main hidden.
-        draft_count = min(max_tokens if max_tokens is not None else len(self.mtp_heads), len(self.mtp_heads))
-        for index, head in enumerate(self.mtp_heads[:draft_count]):
-            position_embeddings = None
-            if rope is not None and rope.cos_sin is not None:
-                position_embeddings = rope.cos_sin[position : position + 1]
+        for index in range(draft_count):
+            input_len = first_input_len if index == 0 else 1
+            cache_index = start_cache_len if index == 0 else start_cache_len + first_input_len + index - 1
+            input_position = first_position if index == 0 else position + index
             token_embedding = self.tgt_emb.embeddings(token)
-            head_start = record_start()
+            attn_mask = None
+            if not use_flash_cache:
+                attn_mask = self._mtp_attention_mask(cache_index, input_len, hidden.device)
+            position_embeddings = self._mtp_position_embeddings(input_position, input_len)
+            # The window opens after the lookups and covers the cache tensors,
+            # so ``mtp_head`` stays comparable with earlier revisions.
+            head_start = self._mtp_record_start(profile_events)
+            output = head(
+                hidden_states,
+                token_embedding,
+                attn_mask=attn_mask,
+                position_embeddings=position_embeddings,
+                **self._mtp_cache_kwargs(hidden, cache_index, input_len, use_flash_cache),
+            )
+            self._mtp_record_end(profile_events, "mtp_head", head_start)
+            hidden_states = output[:, -1:, :]
+            vocab_start = self._mtp_record_start(profile_events)
+            token = self._mtp_select_token(self.generator(hidden_states[:, 0, :]), parallel_gpu)
+            self._mtp_record_end(profile_events, "draft_vocab", vocab_start)
+            drafts.append(token)
+        return drafts
+
+    def _mtp_attention_mask(self, cache_index, input_len, device):
+        """Mask the MTP cache window when the FlashAttention path is unavailable.
+
+        FlashAttention's KV-cache kernel gets the causal boundary from
+        ``cache_seqlens``, so building a capacity-sized mask there is redundant
+        and expensive, especially with long-context cache reservations.
+        """
+        query_positions = torch.arange(cache_index, cache_index + input_len, device=device)
+        mask = torch.arange(self._mtp_cache_capacity, device=device)[None, :] <= query_positions[:, None]
+        return mask[None, None]
+
+    def _mtp_cache_kwargs(self, hidden, cache_index, input_len, use_flash_cache):
+        """Build the KV-cache tensors of one MTP head call."""
+        cache_seqlens = torch.full((hidden.size(0),), cache_index, device=hidden.device, dtype=torch.int32)
+        if use_flash_cache:
+            return {"cache_seqlens": cache_seqlens}
+        return {
+            "cache_seqlens": cache_seqlens,
+            "cache_slice": torch.arange(cache_index, cache_index + input_len, device=hidden.device),
+        }
+
+    def _draft_mtp_static_heads(self, hidden, seed_token, position, max_tokens, profile_events, parallel_gpu):
+        """Draft with DeepSeek-style heads, one per draft position.
+
+        Each head is trained for its own position and conditioned on the main
+        hidden states rather than on the previous draft output.
+        """
+        draft_count = min(max_tokens if max_tokens is not None else len(self.mtp_heads), len(self.mtp_heads))
+        token = seed_token
+        drafts = []
+        for head in self.mtp_heads[:draft_count]:
+            token_embedding = self.tgt_emb.embeddings(token)
+            position_embeddings = self._mtp_position_embeddings(position, 1)
+            head_start = self._mtp_record_start(profile_events)
             output = head(hidden, token_embedding, position_embeddings=position_embeddings)
-            if profile_events is not None:
-                record_end(profile_events.setdefault("mtp_head", []), head_start)
-            vocab_start = record_start()
-            token = select_token(self.generator(output[:, -1, :]))
-            if profile_events is not None:
-                record_end(profile_events.setdefault("draft_vocab", []), vocab_start)
+            self._mtp_record_end(profile_events, "mtp_head", head_start)
+            vocab_start = self._mtp_record_start(profile_events)
+            token = self._mtp_select_token(self.generator(output[:, -1, :]), parallel_gpu)
+            self._mtp_record_end(profile_events, "draft_vocab", vocab_start)
             drafts.append(token)
         return drafts
 

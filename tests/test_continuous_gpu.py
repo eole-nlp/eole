@@ -16,9 +16,15 @@ from eole.config.inference import InferenceConfig
 from eole.config.models import TransformerDecoderConfig
 from eole.constants import PositionEncodingType
 from eole.decoders.transformer import TransformerDecoder
+from eole.models.model import MTPDraftingMixin
 from eole.modules.mlp.embeddings import Embeddings
 from eole.predict.continuous import ContinuousGreedy
 from eole.utils.request_cache import RequestCache
+
+
+class MTPFixtureModel(MTPDraftingMixin, nn.Module):
+    """Bare decoder wired with the MTP drafting mixin, as the real models are."""
+
 
 REQUIRED = os.environ.get("EOLE_REQUIRE_GPU_TESTS") == "1"
 if REQUIRED and (not torch.cuda.is_available() or not EOLE_TORCH_COMPILE or EOLE_COMPILE_MODE != "0"):
@@ -54,7 +60,7 @@ class ContinuousDecoderGpuTests(unittest.TestCase):
             linear_num_key_heads=2,
             linear_num_value_heads=2,
         )
-        model = nn.Module()
+        model = MTPFixtureModel()
         model.decoder = TransformerDecoder(
             config,
             running_config=InferenceConfig(
