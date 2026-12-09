@@ -467,32 +467,25 @@ MODEL_OVERRIDES["Gemma3ForCausalLM"] = {
 }
 
 
-def _build_gemma4_decoder_patch(text):
-    """Build the Gemma4-specific decoder config patch from HF text config.
-
-    Returns a partial model_config dict to be deep-merged into the full config.
-    Handles layer_types, per-layer-type rope parameters, global_head_dim,
-    global_heads_kv, per-layer input embedding, value_norm, kv sharing,
-    and double-wide MLP.
-    """
-    patch = {"decoder": {}, "rope_config": {}}
-
-    # --- 1. layer_types ---
+def _gemma4_layer_types(text):
+    """Layer types of a Gemma4 decoder, synthesized when HF leaves them implicit."""
     layer_types = text.get("layer_types", None)
-    if layer_types is None:
-        n_layers = text.get("num_hidden_layers", 0)
-        if n_layers:
-            sliding_window_pattern = 6
-            layer_types = [
-                "sliding_attention" if bool((i + 1) % sliding_window_pattern) else "full_attention"
-                for i in range(n_layers)
-            ]
-            if layer_types and layer_types[-1] != "full_attention":
-                layer_types[-1] = "full_attention"
     if layer_types is not None:
-        patch["decoder"]["layer_types"] = layer_types
+        return layer_types
+    n_layers = text.get("num_hidden_layers", 0)
+    if not n_layers:
+        return None
+    sliding_window_pattern = 6
+    layer_types = [
+        "sliding_attention" if bool((i + 1) % sliding_window_pattern) else "full_attention" for i in range(n_layers)
+    ]
+    if layer_types[-1] != "full_attention":
+        layer_types[-1] = "full_attention"
+    return layer_types
 
-    # --- 2. rope_parameters (Gemma4 per-layer-type format) ---
+
+def _gemma4_rope_config(text, layer_types, global_head_dim):
+    """Build the per-layer-type rope settings of a Gemma4 decoder."""
     rope_params = text.get("rope_parameters", None)
     sliding_rope = None
     full_rope = None
@@ -500,23 +493,10 @@ def _build_gemma4_decoder_patch(text):
         sliding_rope = rope_params.get("sliding_attention", {})
         full_rope = rope_params.get("full_attention", {})
 
-    # Head dimensions
-    head_dim = text.get("head_dim", None)
-    global_head_dim = text.get("global_head_dim", None)
-    if global_head_dim is None:
-        global_head_dim = head_dim
-
-    heads_kv = text.get("num_key_value_heads", None)
-    num_global_kv_heads = text.get("num_global_key_value_heads", None)
-    if num_global_kv_heads is None:
-        num_global_kv_heads = heads_kv
-
-    # --- 3. Build rope_config ---
     global_theta = 1_000_000
     local_theta = 10_000
     rotary_dim_global = 0
     partial_rotary_factor = 0.0
-
     if full_rope:
         global_theta = int(full_rope.get("rope_theta", global_theta))
         partial_factor = full_rope.get("partial_rotary_factor", None)
@@ -528,12 +508,11 @@ def _build_gemma4_decoder_patch(text):
 
     interleave_local = 6
     if layer_types:
-        n_full = sum(1 for lt in layer_types if lt == "full_attention")
-        n_total = len(layer_types)
+        n_full = sum(1 for layer_type in layer_types if layer_type == "full_attention")
         if n_full > 0:
-            interleave_local = n_total // n_full
+            interleave_local = len(layer_types) // n_full
 
-    rope_config_update = {
+    rope_config = {
         "rotary_theta": global_theta,
         "rotary_theta_local": local_theta,
         "interleave_local": interleave_local,
@@ -541,37 +520,64 @@ def _build_gemma4_decoder_patch(text):
         "rotary_interleave": False,
     }
     if partial_rotary_factor > 0.0:
-        rope_config_update["partial_rotary_factor"] = partial_rotary_factor
+        rope_config["partial_rotary_factor"] = partial_rotary_factor
     if rotary_dim_global > 0:
-        rope_config_update["rotary_dim_global"] = rotary_dim_global
+        rope_config["rotary_dim_global"] = rotary_dim_global
+    return rope_config
 
-    patch["decoder"]["rope_config"] = rope_config_update
+
+def _gemma4_per_layer_input(text):
+    """Per-layer input embedding sizes, when this checkpoint uses them."""
+    hidden_size_per_layer_input = text.get("hidden_size_per_layer_input", 0)
+    if not hidden_size_per_layer_input:
+        return {}
+    return {
+        "hidden_size_per_layer_input": hidden_size_per_layer_input,
+        "vocab_size_per_layer_input": text.get("vocab_size_per_layer_input", 0),
+    }
+
+
+def _build_gemma4_decoder_patch(text):
+    """Build the Gemma4-specific decoder config patch from HF text config.
+
+    Returns a partial model_config dict to be deep-merged into the full config.
+    Handles layer_types, per-layer-type rope parameters, global_head_dim,
+    global_heads_kv, per-layer input embedding, value_norm, kv sharing,
+    and double-wide MLP.
+    """
+    layer_types = _gemma4_layer_types(text)
+    head_dim = text.get("head_dim", None)
+    global_head_dim = text.get("global_head_dim", None)
+    if global_head_dim is None:
+        global_head_dim = head_dim
+
+    heads_kv = text.get("num_key_value_heads", None)
+    num_global_kv_heads = text.get("num_global_key_value_heads", None)
+    if num_global_kv_heads is None:
+        num_global_kv_heads = heads_kv
+
+    patch = {"decoder": {}, "rope_config": {}}
+    if layer_types is not None:
+        patch["decoder"]["layer_types"] = layer_types
+
+    rope_config = _gemma4_rope_config(text, layer_types, global_head_dim)
+    patch["decoder"]["rope_config"] = rope_config
     # Also set model-level rope_config so it propagates through _override_values
-    patch["rope_config"] = dict(rope_config_update)
+    patch["rope_config"] = dict(rope_config)
 
-    # --- 4. global_head_dim / global_heads_kv ---
     if global_head_dim and global_head_dim != head_dim:
         patch["decoder"]["global_head_dim"] = global_head_dim
     if num_global_kv_heads and num_global_kv_heads != heads_kv:
         patch["decoder"]["global_heads_kv"] = num_global_kv_heads
 
-    # --- 5. per-layer input embedding ---
-    hidden_size_per_layer_input = text.get("hidden_size_per_layer_input", 0)
-    vocab_size_per_layer_input = text.get("vocab_size_per_layer_input", 0)
-    if hidden_size_per_layer_input:
-        patch["decoder"]["hidden_size_per_layer_input"] = hidden_size_per_layer_input
-        patch["decoder"]["vocab_size_per_layer_input"] = vocab_size_per_layer_input
+    patch["decoder"].update(_gemma4_per_layer_input(text))
 
-    # --- 6. value_norm ---
     patch["decoder"]["value_norm"] = True
 
-    # --- 7. num_kv_shared_layers + use_double_wide_mlp ---
     num_kv_shared = text.get("num_kv_shared_layers", 0)
     if num_kv_shared:
         patch["decoder"]["num_kv_shared_layers"] = num_kv_shared
-
-    use_double_wide_mlp = text.get("use_double_wide_mlp", False)
-    if use_double_wide_mlp:
+    if text.get("use_double_wide_mlp", False):
         patch["decoder"]["use_double_wide_mlp"] = True
 
     return patch

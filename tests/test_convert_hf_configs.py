@@ -67,6 +67,34 @@ GEMMA4 = {
     "rms_norm_eps": 1e-6,
     "torch_dtype": "bfloat16",
     "tie_word_embeddings": True,
+    "global_head_dim": 32,
+    "num_global_key_value_heads": 1,
+    "layer_types": ["sliding_attention", "sliding_attention", "sliding_attention", "full_attention"],
+    "rope_parameters": {
+        "sliding_attention": {"rope_theta": 10000},
+        "full_attention": {"rope_theta": 1000000, "partial_rotary_factor": 0.5},
+    },
+    "hidden_size_per_layer_input": 16,
+    "vocab_size_per_layer_input": 128,
+    "num_kv_shared_layers": 2,
+    "use_double_wide_mlp": True,
+}
+
+# Same family without the implicit layer types and per-layer-type rope block.
+GEMMA4_INFERRED = {
+    "architectures": ["Gemma4ForCausalLM"],
+    "model_type": "gemma4_text",
+    "hidden_size": 64,
+    "intermediate_size": 128,
+    "num_hidden_layers": 4,
+    "num_attention_heads": 4,
+    "num_key_value_heads": 2,
+    "head_dim": 16,
+    "vocab_size": 128,
+    "max_position_embeddings": 256,
+    "rms_norm_eps": 1e-6,
+    "torch_dtype": "bfloat16",
+    "tie_word_embeddings": True,
 }
 
 WHISPER = {
@@ -141,6 +169,7 @@ CONFIGS = {
     "llama": LLAMA,
     "qwen3_moe": QWEN3_MOE,
     "gemma4": GEMMA4,
+    "gemma4_inferred": GEMMA4_INFERRED,
     "whisper": WHISPER,
     "qwen3_5": QWEN3_5,
 }
@@ -219,6 +248,75 @@ EXPECTED_MODEL_CONFIG = {
         "transformer_ff": 128,
     },
     "gemma4": {
+        "adapter_bias": False,
+        "add_ffnbias": False,
+        "add_final_linear_bias": False,
+        "add_qkvbias": False,
+        "attn_scaling": None,
+        "decoder": {
+            "attn_scaling": 1.0,
+            "global_head_dim": 32,
+            "global_heads_kv": 1,
+            "hidden_size_per_layer_input": 16,
+            "key_norm": True,
+            "layer_types": ["sliding_attention", "sliding_attention", "sliding_attention", "full_attention"],
+            "max_position_embeddings": 131072,
+            "num_kv_shared_layers": 2,
+            "query_norm": True,
+            "rope_config": {
+                "interleave_local": 4,
+                "partial_rotary_factor": 0.5,
+                "rotary_dim_global": 16,
+                "rotary_interleave": False,
+                "rotary_theta": 1000000,
+                "rotary_theta_local": 10000,
+                "tmax_index": 0,
+            },
+            "use_double_wide_mlp": True,
+            "value_norm": True,
+            "vocab_size_per_layer_input": 128,
+        },
+        "embeddings": {
+            "n_positions": 0,
+            "normalize": True,
+            "position_encoding_type": "Rotary",
+            "src_word_vec_size": 64,
+            "tgt_word_vec_size": 64,
+        },
+        "ffn_layernorm": True,
+        "first_k_dense_replace": 0,
+        "generator_bias": False,
+        "head_dim": 16,
+        "heads": 4,
+        "heads_kv": 2,
+        "hidden_size": 64,
+        "layer_norm": "rms",
+        "layers": 4,
+        "left_pad": True,
+        "max_position_embeddings": 256,
+        "mlp_activation_fn": "gated-gelu-tanh",
+        "moe_transformer_ff": None,
+        "norm_eps": 1e-06,
+        "num_experts": 0,
+        "num_experts_per_tok": 0,
+        "num_shared_experts": 0,
+        "parallel_residual": False,
+        "rope_config": {
+            "interleave_local": 4,
+            "partial_rotary_factor": 0.5,
+            "rotary_dim": 16,
+            "rotary_dim_global": 16,
+            "rotary_interleave": False,
+            "rotary_theta": 1000000,
+            "rotary_theta_local": 10000,
+            "tmax_index": 0,
+        },
+        "share_decoder_embeddings": True,
+        "shared_layer_norm": False,
+        "sliding_window": 0,
+        "transformer_ff": 128,
+    },
+    "gemma4_inferred": {
         "adapter_bias": False,
         "add_ffnbias": False,
         "add_final_linear_bias": False,
@@ -489,18 +587,73 @@ EXPECTED_QUANT_TRAINING = {
 
 QUANT_PARAMS = ["qweight", "qzeros", "scales", "weight", "bias"]
 
+PACKED_QUANT_CONFIG = dict(
+    LLAMA,
+    quantization_config={
+        "quant_method": "compressed-tensors",
+        "format": "pack-quantized",
+        "config_groups": {
+            "group_0": {
+                "targets": ["Linear"],
+                "weights": {
+                    "num_bits": 4,
+                    "type": "int",
+                    "symmetric": True,
+                    "strategy": "group",
+                    "group_size": 128,
+                    "actorder": "static",
+                },
+                "input_activations": None,
+                "output_activations": None,
+            }
+        },
+    },
+)
+
+# Packed modules of layer 0, in HF naming, as the checkpoint index lists them.
+PACKED_QUANT_INDEX = {
+    f"model.layers.0.{module}.{suffix}": "model-1.safetensors"
+    for module in ("mlp.down_proj", "mlp.up_proj", "mlp.gate_proj", "self_attn.q_proj")
+    for suffix in ("weight_packed", "weight_scale", "weight_shape")
+}
+
+EXPECTED_PACKED_TRAINING = {
+    "quant_type": "autoround",
+    "w_bit": 4,
+    "group_size": 128,
+    "autoround_packing_format": "auto_round:auto_gptq",
+    "autoround_sym": True,
+    "quant_layers": [
+        "decoder.transformer_layers.0.mlp.down_proj",
+        "decoder.transformer_layers.0.mlp.gate_up_proj",
+        "decoder.transformer_layers.0.mlp.up_proj",
+        "decoder.transformer_layers.0.self_attn.linear_query",
+    ],
+}
+
+PACKED_QUANT_PARAMS = ["qweight", "qzeros", "scales", "g_idx", "weight", "bias"]
+
 
 class ConvertHFConfigTest(unittest.TestCase):
-    def convert(self, config):
-        """Run build_config_dict on ``config`` in a temporary directory."""
+    def convert(self, config, index=None):
+        """Run build_config_dict on ``config`` in a temporary directory.
+
+        ``index`` writes a ``model.safetensors.index.json``, which the packed
+        compressed-tensors path needs to discover the quantized modules.
+        """
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "config.json").write_text(json.dumps(config))
+            wmap_path = None
+            if index is not None:
+                (root / "model.safetensors.index.json").write_text(json.dumps({"weight_map": index}))
+                wmap_path = str(root / "model.safetensors.index.json")
             hf = HuggingfaceFiles(
                 token=None,
                 tokenizer_config_json=None,
                 config_path=str(root / "config.json"),
                 model_dir=str(root),
+                wmap_path=wmap_path,
             )
             return build_config_dict(hf)
 
@@ -525,6 +678,20 @@ class ConvertHFConfigTest(unittest.TestCase):
                 self.assertEqual(model_config, EXPECTED_MODEL_CONFIG["llama"])
                 self.assertEqual(training, EXPECTED_QUANT_TRAINING[name])
                 self.assertEqual(params, QUANT_PARAMS)
+
+    def test_packed_compressed_tensors_maps_modules_through_the_index(self):
+        model_config, training, params = self.convert(PACKED_QUANT_CONFIG, index=PACKED_QUANT_INDEX)
+
+        self.assertEqual(model_config, EXPECTED_MODEL_CONFIG["llama"])
+        self.assertEqual(training, EXPECTED_PACKED_TRAINING)
+        self.assertEqual(params, PACKED_QUANT_PARAMS)
+
+    def test_packed_compressed_tensors_rejects_unknown_modules(self):
+        with self.assertRaisesRegex(ValueError, "Unsupported packed weight mappings"):
+            self.convert(
+                PACKED_QUANT_CONFIG,
+                index={"model.layers.0.mlp.unknown_proj.weight_packed": "model-1.safetensors"},
+            )
 
     def test_hf_to_eole_module_map_names_the_llama_projections(self):
         KEY_MAPS["LlamaForCausalLM"]
