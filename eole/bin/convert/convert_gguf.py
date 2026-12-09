@@ -336,6 +336,87 @@ def _detect_linear_attention_blocks(tensors) -> frozenset:
     return frozenset(linear_blocks)
 
 
+def _linear_attn_config_from_metadata(meta, arch: str) -> dict:
+    """Read the GatedDeltaNet hyper-parameters llama.cpp writes in the GGUF metadata."""
+    # llama.cpp's Qwen3NextModel.set_gguf_parameters writes these keys.
+    state_size = meta._scalar(f"{arch}.ssm.state_size")  # = linear_key_head_dim
+    group_count = meta._scalar(f"{arch}.ssm.group_count")  # = linear_num_key_heads
+    time_step = meta._scalar(f"{arch}.ssm.time_step_rank")  # = linear_num_value_heads
+    inner_size = meta._scalar(f"{arch}.ssm.inner_size")  # = value_dim
+    conv_kernel = meta._scalar(f"{arch}.ssm.conv_kernel")  # = conv kernel size
+
+    cfg: dict = {}
+    if state_size is not None:
+        cfg["linear_key_head_dim"] = int(state_size)
+    if group_count is not None:
+        cfg["linear_num_key_heads"] = int(group_count)
+    if time_step is not None:
+        cfg["linear_num_value_heads"] = int(time_step)
+    if inner_size is not None and time_step is not None and int(time_step) > 0:
+        cfg["linear_value_head_dim"] = int(inner_size) // int(time_step)
+    if conv_kernel is not None:
+        cfg["linear_conv_kernel_dim"] = int(conv_kernel)
+    return cfg
+
+
+def _v_head_count_from_shapes(shapes: dict, block_idx: int):
+    """Return num_v_heads from the ssm_a / ssm_dt.bias shape, when the block has one.
+
+    GGUFReader tensor.shape is the GGUF ne array (reversed from numpy).  For a
+    1-D tensor, ne = [num_v_heads], so shape[0] = num_v_heads.
+    """
+    ssm_a_shape = shapes.get(f"blk.{block_idx}.ssm_a") or shapes.get(f"blk.{block_idx}.ssm_dt.bias")
+    return int(ssm_a_shape[0]) if ssm_a_shape else None
+
+
+def _v_head_dim_from_shapes(shapes: dict, block_idx: int):
+    """Return head_v_dim from the ssm_norm.weight shape, when the block has one."""
+    ssm_norm_shape = shapes.get(f"blk.{block_idx}.ssm_norm.weight")
+    return int(ssm_norm_shape[0]) if ssm_norm_shape else None
+
+
+def _conv_shape_from_shapes(shapes: dict, block_idx: int):
+    """Return ``(kernel_size, conv_dim)`` from the ssm_conv1d.weight shape, when present."""
+    ssm_conv1d_shape = shapes.get(f"blk.{block_idx}.ssm_conv1d.weight")
+    if not ssm_conv1d_shape or len(ssm_conv1d_shape) < 2:
+        return None
+    # GGUFReader reverses GGUF ne, so shape = [kernel_size, conv_dim].
+    # (Verified: shape[0]=kernel_size, shape[1]=conv_dim for Qwen3.5 GGUF files.)
+    return int(ssm_conv1d_shape[0]), int(ssm_conv1d_shape[1])
+
+
+def _fill_linear_attn_config_from_shapes(cfg: dict, shapes: dict, block_idx: int) -> None:
+    """Fill the GatedDeltaNet fields the metadata did not carry, from tensor shapes."""
+    if "linear_num_value_heads" not in cfg:
+        num_v_heads = _v_head_count_from_shapes(shapes, block_idx)
+        if num_v_heads is not None:
+            cfg["linear_num_value_heads"] = num_v_heads
+
+    if "linear_value_head_dim" not in cfg:
+        head_v_dim = _v_head_dim_from_shapes(shapes, block_idx)
+        if head_v_dim is not None:
+            cfg["linear_value_head_dim"] = head_v_dim
+
+    if "linear_conv_kernel_dim" in cfg and "linear_key_head_dim" in cfg:
+        return
+    conv_shape = _conv_shape_from_shapes(shapes, block_idx)
+    if conv_shape is None:
+        return
+    kernel_size, conv_dim = conv_shape
+    cfg.setdefault("linear_conv_kernel_dim", kernel_size)
+    if "linear_num_key_heads" in cfg and "linear_key_head_dim" in cfg:
+        return
+    # conv_dim = key_dim * 2 + value_dim
+    num_v_heads = cfg.get("linear_num_value_heads", 32)
+    head_v_dim = cfg.get("linear_value_head_dim", 128)
+    key_dim = (conv_dim - num_v_heads * head_v_dim) // 2
+    # Assume key_head_dim == value_head_dim (standard in Qwen3.5).
+    head_k_dim = head_v_dim
+    cfg.setdefault("linear_key_head_dim", head_k_dim)
+    if "linear_num_key_heads" not in cfg and head_k_dim > 0:
+        cfg["linear_num_key_heads"] = key_dim // head_k_dim
+
+
 def _infer_linear_attn_config(meta, linear_blocks: frozenset) -> dict:
     """Infer :class:`~eole.modules.gdn.gated_delta_net.GatedDeltaNet` hyper-parameters.
 
@@ -356,72 +437,12 @@ def _infer_linear_attn_config(meta, linear_blocks: frozenset) -> dict:
     if not linear_blocks:
         return {}
 
-    cfg: dict = {}
-
-    arch = meta.arch  # e.g. "qwen35", "qwen3next"
-
-    # ---------- Read from GGUF metadata (preferred) -----------------------
-    # llama.cpp's Qwen3NextModel.set_gguf_parameters writes these keys.
-    meta_state_size = meta._scalar(f"{arch}.ssm.state_size")  # = linear_key_head_dim
-    meta_group_count = meta._scalar(f"{arch}.ssm.group_count")  # = linear_num_key_heads
-    meta_time_step = meta._scalar(f"{arch}.ssm.time_step_rank")  # = linear_num_value_heads
-    meta_inner_size = meta._scalar(f"{arch}.ssm.inner_size")  # = value_dim
-    meta_conv_kernel = meta._scalar(f"{arch}.ssm.conv_kernel")  # = conv kernel size
-
-    if meta_state_size is not None:
-        cfg["linear_key_head_dim"] = int(meta_state_size)
-    if meta_group_count is not None:
-        cfg["linear_num_key_heads"] = int(meta_group_count)
-    if meta_time_step is not None:
-        cfg["linear_num_value_heads"] = int(meta_time_step)
-    if meta_inner_size is not None and meta_time_step is not None and int(meta_time_step) > 0:
-        cfg["linear_value_head_dim"] = int(meta_inner_size) // int(meta_time_step)
-    if meta_conv_kernel is not None:
-        cfg["linear_conv_kernel_dim"] = int(meta_conv_kernel)
-
-    # ---------- Fall back to shape inference for missing fields -----------
-    block_idx = min(linear_blocks)
+    cfg = _linear_attn_config_from_metadata(meta, meta.arch)  # e.g. "qwen35", "qwen3next"
     shapes: dict[str, list] = {t.name: list(t.shape) for t in meta.tensors}
+    _fill_linear_attn_config_from_shapes(cfg, shapes, min(linear_blocks))
 
-    if "linear_num_value_heads" not in cfg:
-        # ssm_a / ssm_dt.bias have shape (num_v_heads,) in the GGUF file.
-        # GGUFReader tensor.shape is the GGUF ne array (reversed from numpy).
-        # For a 1-D tensor, ne = [num_v_heads], so shape[0] = num_v_heads.
-        ssm_a_shape = shapes.get(f"blk.{block_idx}.ssm_a") or shapes.get(f"blk.{block_idx}.ssm_dt.bias")
-        if ssm_a_shape:
-            cfg["linear_num_value_heads"] = int(ssm_a_shape[0])
-
-    if "linear_value_head_dim" not in cfg:
-        # ssm_norm.weight has shape (head_v_dim,).
-        ssm_norm_shape = shapes.get(f"blk.{block_idx}.ssm_norm.weight")
-        if ssm_norm_shape:
-            cfg["linear_value_head_dim"] = int(ssm_norm_shape[0])
-
-    if "linear_conv_kernel_dim" not in cfg or "linear_key_head_dim" not in cfg:
-        # ssm_conv1d.weight: GGUFReader reverses GGUF ne, so shape = [kernel_size, conv_dim].
-        # (Verified: shape[0]=kernel_size, shape[1]=conv_dim for Qwen3.5 GGUF files.)
-        ssm_conv1d_shape = shapes.get(f"blk.{block_idx}.ssm_conv1d.weight")
-        if ssm_conv1d_shape and len(ssm_conv1d_shape) >= 2:
-            kernel_size = int(ssm_conv1d_shape[0])  # shape[0] = kernel_size (typically 4)
-            conv_dim = int(ssm_conv1d_shape[1])  # shape[1] = conv_dim = key_dim*2 + value_dim
-            if "linear_conv_kernel_dim" not in cfg:
-                cfg["linear_conv_kernel_dim"] = kernel_size
-            if "linear_num_key_heads" not in cfg or "linear_key_head_dim" not in cfg:
-                num_v_heads = cfg.get("linear_num_value_heads", 32)
-                head_v_dim = cfg.get("linear_value_head_dim", 128)
-                value_dim = num_v_heads * head_v_dim
-                key_dim = (conv_dim - value_dim) // 2
-                # Assume key_head_dim == value_head_dim (standard in Qwen3.5).
-                head_k_dim = head_v_dim
-                if "linear_key_head_dim" not in cfg:
-                    cfg["linear_key_head_dim"] = head_k_dim
-                if "linear_num_key_heads" not in cfg and head_k_dim > 0:
-                    cfg["linear_num_key_heads"] = key_dim // head_k_dim
-
-    # ---------- layer_types list ----------------------------------------
     n_layers = meta.decoder_block_count
     cfg["layer_types"] = ["linear_attention" if i in linear_blocks else "full_attention" for i in range(n_layers)]
-
     return cfg
 
 
@@ -981,6 +1002,59 @@ def _set_qwen_tokenizer_specials(meta, vocabs):
     vocabs["decoder_start_token"] = ""
 
 
+def _vocab_specials_from_ids(meta: GGUFMetadata, tokens: list, vocabs: dict) -> None:
+    """Record the bos/eos/unk/pad strings the GGUF declares token IDs for."""
+
+    def _tok(tid):
+        return tokens[tid] if tid is not None and 0 <= tid < len(tokens) else None
+
+    for field, tid in (
+        ("bos_token", meta.bos_token_id),
+        ("eos_token", meta.eos_token_id),
+        ("unk_token", meta.unk_token_id),
+    ):
+        text = _tok(tid)
+        if text:
+            vocabs["specials"][field] = text
+
+    pad = _tok(meta.pad_token_id)
+    if pad:
+        vocabs["specials"]["pad_token"] = pad
+    else:
+        vocabs["specials"].setdefault("pad_token", DefaultTokens.PAD)
+
+
+def _write_tokenizer_model(output_dir: str, merges) -> tuple:
+    """Write the tokenizer model file the GGUF implies, and return (basename, gpt2_pretok)."""
+    if merges:
+        with open(os.path.join(output_dir, "bpe.model"), "w", encoding="utf-8") as f:
+            f.write("v3;false;false;false;Ġ;Ġ\n")
+            for merge in merges:
+                f.write(merge + "\n")
+        return "bpe.model", True
+
+    sp_path = os.path.join(output_dir, "sentencepiece.model")
+    if not os.path.exists(sp_path):
+        open(sp_path, "wb").close()  # placeholder
+    return "sentencepiece.model", False
+
+
+def _padded_vocab_list(tokens, declared: int) -> list:
+    """Pad the GGUF token list up to the declared vocabulary size."""
+    vocab_list = list(tokens)
+    while len(vocab_list) < declared:
+        vocab_list.append(f"{DefaultTokens.VOCAB_PAD}{len(vocab_list)}")
+    return vocab_list
+
+
+def _pretok_vocab_list(vocab_list: list, vocabs: dict) -> list:
+    """Map GPT-2's byte-level block 0 to the eole padding token."""
+    vocab_list = [DefaultTokens.PAD if t == "Ā" else t for t in vocab_list]
+    if DefaultTokens.PAD in vocab_list:
+        vocabs["specials"]["pad_token"] = DefaultTokens.PAD
+    return vocab_list
+
+
 def _extract_vocab_from_gguf(meta: GGUFMetadata, vocabs: dict, output_dir: str) -> tuple:
     """Extract vocab from GGUF and write tokenizer artefacts.
 
@@ -990,54 +1064,173 @@ def _extract_vocab_from_gguf(meta: GGUFMetadata, vocabs: dict, output_dir: str) 
         raise ImportError("Install pyonmttok: pip install pyonmttok")
 
     tokens = meta.tokens
-    merges = meta.merges
     if not tokens:
         raise ValueError("GGUF file contains no tokenizer.ggml.tokens")
 
-    def _tok(tid):
-        return tokens[tid] if tid is not None and 0 <= tid < len(tokens) else None
-
-    bos_str = _tok(meta.bos_token_id)
-    eos_str = _tok(meta.eos_token_id)
-    unk_str = _tok(meta.unk_token_id)
-    pad_str = _tok(meta.pad_token_id)
-
-    if bos_str:
-        vocabs["specials"]["bos_token"] = bos_str
-    if eos_str:
-        vocabs["specials"]["eos_token"] = eos_str
-    if unk_str:
-        vocabs["specials"]["unk_token"] = unk_str
-    if pad_str:
-        vocabs["specials"]["pad_token"] = pad_str
-    else:
-        vocabs["specials"].setdefault("pad_token", DefaultTokens.PAD)
-
-    gpt2_pretok = bool(merges)
-    if merges:
-        tokenizer_basename = "bpe.model"
-        with open(os.path.join(output_dir, tokenizer_basename), "w", encoding="utf-8") as f:
-            f.write("v3;false;false;false;Ġ;Ġ\n")
-            for merge in merges:
-                f.write(merge + "\n")
-    else:
-        tokenizer_basename = "sentencepiece.model"
-        sp_path = os.path.join(output_dir, tokenizer_basename)
-        if not os.path.exists(sp_path):
-            open(sp_path, "wb").close()  # placeholder
-
-    vocab_list = list(tokens)
-    declared = meta.vocab_size
-    while len(vocab_list) < declared:
-        vocab_list.append(f"{DefaultTokens.VOCAB_PAD}{len(vocab_list)}")
-
+    _vocab_specials_from_ids(meta, tokens, vocabs)
+    tokenizer_basename, gpt2_pretok = _write_tokenizer_model(output_dir, meta.merges)
+    vocab_list = _padded_vocab_list(tokens, meta.vocab_size)
     if gpt2_pretok:
-        vocab_list = [DefaultTokens.PAD if t == "Ā" else t for t in vocab_list]
-        if DefaultTokens.PAD in vocab_list:
-            vocabs["specials"]["pad_token"] = DefaultTokens.PAD
+        vocab_list = _pretok_vocab_list(vocab_list, vocabs)
+    return pyonmttok.build_vocab_from_tokens(vocab_list), tokenizer_basename, gpt2_pretok
 
-    src_vocab = pyonmttok.build_vocab_from_tokens(vocab_list)
-    return src_vocab, tokenizer_basename, gpt2_pretok
+
+def _existing_tokenizer_json(hf_tokenizer):
+    """Resolve ``--hf_tokenizer`` to a ``tokenizer.json`` file, or None."""
+    if hf_tokenizer is None:
+        return None
+    path = hf_tokenizer
+    if os.path.isdir(path):
+        candidate = os.path.join(path, "tokenizer.json")
+        if os.path.exists(candidate):
+            path = candidate
+    if not os.path.isfile(path):
+        raise ValueError("--hf_tokenizer must point to an existing tokenizer.json file or directory")
+    return path
+
+
+def _embedded_tokenizer_json(meta: GGUFMetadata, args):
+    """Return the ``tokenizer.json`` text the GGUF carries, when it carries one."""
+    embedded = meta.hf_tokenizer_json
+    if args.hf_tokenizer is None and embedded is None and meta.arch in ("qwen35", "qwen35moe"):
+        if args.tokenizer != "hf":
+            raise ValueError("Qwen GGUF chat requires --tokenizer hf to preserve control tokens")
+        embedded = _qwen_hf_tokenizer_json(meta)
+    return embedded
+
+
+def _vocab_from_hf_tok(meta: GGUFMetadata, tok_data: dict, vocabs: dict):
+    """Build the vocab from a parsed ``tokenizer.json``, filling ``specials`` from it."""
+    vocabulary = tok_data.get("model", {}).get("vocab", {})
+    vlist = [f"{DefaultTokens.VOCAB_PAD}{idx}" for idx in range(meta.vocab_size)]
+    for token, idx in vocabulary.items():
+        if idx >= len(vlist):
+            raise ValueError("HF tokenizer vocabulary exceeds GGUF embedding dimensions")
+        vlist[idx] = token
+    declared = meta.vocab_size
+    while len(vlist) < declared:
+        vlist.append(f"{DefaultTokens.VOCAB_PAD}{len(vlist)}")
+    for tok in tok_data.get("added_tokens", []):
+        idx = tok["id"]
+        if 0 <= idx < len(vlist):
+            vlist[idx] = tok["content"]
+    for field in ["bos_token", "eos_token", "unk_token", "pad_token"]:
+        val = tok_data.get(field)
+        if isinstance(val, str):
+            vocabs["specials"][field] = val
+        elif isinstance(val, dict):
+            vocabs["specials"][field] = val.get("content", "")
+    return pyonmttok.build_vocab_from_tokens(vlist) if pyonmttok else None
+
+
+def _adopt_tokenizer_file(tok_path, output_dir, meta, vocabs):
+    """Copy a ``tokenizer.json`` into the output directory and build its vocab."""
+    import shutil
+
+    dest_tok = os.path.join(output_dir, "tokenizer.json")
+    if os.path.normpath(tok_path) != os.path.normpath(dest_tok):
+        shutil.copy2(tok_path, dest_tok)
+    with open(dest_tok, encoding="utf-8") as fh:
+        tok_data = json.load(fh)
+    return dest_tok, _vocab_from_hf_tok(meta, tok_data, vocabs)
+
+
+def _write_embedded_tokenizer(embedded_json, output_dir):
+    """Write the ``tokenizer.json`` embedded in the GGUF into the output directory."""
+    dest_tok = os.path.join(output_dir, "tokenizer.json")
+    tok_data = json.loads(embedded_json)
+    with open(dest_tok, "w", encoding="utf-8") as fh:
+        json.dump(tok_data, fh, indent=2, ensure_ascii=False)
+    return dest_tok, tok_data
+
+
+def _onmt_transforms(tokenizer_basename, gpt2_pretok):
+    """Return the onmt tokenize transforms for a tokenizer rebuilt from the GGUF."""
+    subword_type = "bpe" if gpt2_pretok else "sentencepiece"
+    return ["onmt_tokenize", "filtertoolong"], {
+        "filtertoolong": {"src_seq_length": 512, "tgt_seq_length": 512},
+        "onmt_tokenize": {
+            "src_subword_type": subword_type,
+            "src_subword_model": os.path.join("${MODEL_PATH}", tokenizer_basename),
+            "gpt2_pretok": gpt2_pretok,
+        },
+    }
+
+
+def _resolve_tokenizer(meta: GGUFMetadata, args, vocabs: dict) -> tuple:
+    """Pick the tokenizer source and return ``(src_vocab, transforms, transforms_configs)``.
+
+    An explicit ``--hf_tokenizer`` wins, then a ``tokenizer.json`` embedded in the
+    GGUF, then a tokenizer rebuilt from the raw GGUF tokens and merges.
+    """
+    hf_tok_path = _existing_tokenizer_json(args.hf_tokenizer)
+    embedded = _embedded_tokenizer_json(meta, args)
+
+    if hf_tok_path is not None:
+        dest_tok, src_vocab = _adopt_tokenizer_file(hf_tok_path, args.output, meta, vocabs)
+        return src_vocab, ["huggingface_tokenize"], {"huggingface_tokenize": {"path": dest_tok}}
+
+    if embedded is not None:
+        dest_tok, tok_data = _write_embedded_tokenizer(embedded, args.output)
+        print(f"  Extracted embedded tokenizer.json → {dest_tok}")
+        src_vocab = _vocab_from_hf_tok(meta, tok_data, vocabs)
+        return src_vocab, ["huggingface_tokenize"], {"huggingface_tokenize": {"path": dest_tok}}
+
+    print("  Extracting tokenizer from GGUF …")
+    src_vocab, tokenizer_basename, gpt2_pretok = _extract_vocab_from_gguf(meta, vocabs, args.output)
+    if args.tokenizer == "hf":
+        tok_path = os.path.join(args.output, "tokenizer.json")
+        if os.path.exists(tok_path):
+            return src_vocab, ["huggingface_tokenize"], {"huggingface_tokenize": {"path": tok_path}}
+    transforms, transforms_configs = _onmt_transforms(tokenizer_basename, gpt2_pretok)
+    return src_vocab, transforms, transforms_configs
+
+
+def _finalize_vocab_specials(meta: GGUFMetadata, vocabs: dict) -> list:
+    """Fill the special tokens and decoder start, and return the optional EOS tokens."""
+    optional_eos: list = []
+    eos_id = meta.eos_token_id
+    tokens = meta.tokens
+    for tid, ttype in enumerate(meta.token_types):
+        if ttype == _TOKEN_TYPE_CONTROL and tid != eos_id and tid < len(tokens):
+            optional_eos.append(tokens[tid])
+
+    # Fill any special tokens still missing from GGUF token-ID metadata.
+    # This is needed when the tokenizer came from a HF tokenizer.json that
+    # stores specials only in tokenizer_config.json (not in tokenizer.json).
+    special_ids = {
+        "bos_token": meta.bos_token_id,
+        "eos_token": meta.eos_token_id,
+        "unk_token": meta.unk_token_id,
+        "pad_token": meta.pad_token_id,
+    }
+    for field, tok_id in special_ids.items():
+        if field not in vocabs["specials"] and tok_id is not None and tok_id < len(tokens):
+            vocabs["specials"][field] = tokens[tok_id]
+
+    if meta.add_bos_token and "bos_token" in vocabs["specials"]:
+        vocabs["decoder_start_token"] = vocabs["specials"]["bos_token"]
+    else:
+        vocabs["decoder_start_token"] = ""
+
+    _set_qwen_tokenizer_specials(meta, vocabs)
+    if meta.arch in ("qwen35", "qwen35moe"):
+        optional_eos = []  # Other control tokens are not end-of-generation markers.
+    return optional_eos
+
+
+def _write_vocab_files(output_dir, vocabs: dict, src_vocab) -> None:
+    """Write ``vocab.json`` and ``vocab.txt`` when a vocabulary was built."""
+    if src_vocab is None:
+        return
+    vocabs["src"] = src_vocab
+    vocabs["tgt"] = src_vocab
+    vocab_dict = vocabs_to_dict(vocabs)
+    with open(os.path.join(output_dir, "vocab.json"), "w", encoding="utf-8") as fh:
+        json.dump(vocab_dict, fh, indent=2, ensure_ascii=False)
+    with open(os.path.join(output_dir, "vocab.txt"), "w", encoding="utf-8") as fh:
+        for tok in vocab_dict["src"]:
+            fh.write(tok.replace("\n", DefaultTokens.SEP) + "\n")
 
 
 # ---------------------------------------------------------------------------
@@ -1781,6 +1974,135 @@ def build_eole_config(
     return config_dict
 
 
+def _model_config_dict(meta: GGUFMetadata, linear_blocks, clip_meta, share_decoder_embeddings: bool) -> dict:
+    """Build the model sub-config, with the encoder parts when a vision file was given."""
+    model_config_dict = build_model_config(meta, linear_blocks)
+    model_config_dict["share_decoder_embeddings"] = share_decoder_embeddings
+
+    if clip_meta is not None:
+        model_config_dict["encoder"] = build_vision_encoder_config(clip_meta, meta)
+        model_config_dict["adapter"] = "qwen3_5vl"
+        # spatial_merge_size controls how many vision patches are grouped before
+        # projection.  Qwen3.5 VL uses spatial_merge_size=2, giving merged_size =
+        # hidden_size * 4.  ModelConfig defaults to 1, which would build linear_fc1
+        # as (hidden_size, hidden_size) instead of the correct 4x shape and fail
+        # to load the adapter weights.
+        model_config_dict["spatial_merge_size"] = clip_meta.vision_spatial_merge_size
+    return model_config_dict
+
+
+def _training_config_dict(written: dict, dtype_name: str) -> dict:
+    """Describe the quantized layers the written shard carries."""
+    quant_layers = sorted(name.removesuffix(".gguf_qtype") for name in written if name.endswith(".gguf_qtype"))
+    return {
+        "quant_type": "gguf" if quant_layers else "",
+        "quant_layers": quant_layers,
+        "w_bit": 0,
+        "group_size": 0,
+        "compute_dtype": dtype_name,
+    }
+
+
+def _write_config(
+    output_dir: str,
+    meta: GGUFMetadata,
+    vocabs: dict,
+    src_vocab,
+    model_config_dict: dict,
+    training_config_dict: dict,
+    transforms: list,
+    transforms_configs: dict,
+    optional_eos: list,
+) -> None:
+    """Assemble the eole config and write it as ``config.json``."""
+    print("Building config.json …")
+    config_dict = build_eole_config(
+        meta=meta,
+        vocabs=vocabs,
+        src_vocab=src_vocab,
+        model_config_dict=model_config_dict,
+        training_config_dict=training_config_dict,
+        transforms=transforms,
+        transforms_configs=transforms_configs,
+        optional_eos=optional_eos,
+    )
+    with open(os.path.join(output_dir, "config.json"), "w", encoding="utf-8") as fh:
+        json.dump(config_dict, fh, indent=2, ensure_ascii=False)
+
+
+def _report_conversion(output_dir: str, written: dict, quant_layers: list, mmproj_tensors: dict, src_vocab) -> None:
+    """Summarise what the conversion wrote into the output directory."""
+    # Safetensors entry breakdown: weight + gguf_qtype scalars + vision
+    n_qtype_scalars = sum(1 for k in written if k.endswith(".gguf_qtype"))
+    n_vision_entries = len(mmproj_tensors) if mmproj_tensors else 0
+    n_decoder_entries = len(written) - n_vision_entries
+    print(f"\nConversion complete → {output_dir}")
+    print("  config.json")
+    if src_vocab is not None:
+        print("  vocab.json / vocab.txt")
+    print(f"  model.00.safetensors  ({len(written)} total entries):")
+    print(
+        f"    {n_decoder_entries} decoder entries "
+        f"(includes {n_qtype_scalars} gguf_qtype scalars for quantized layers)"
+    )
+    if n_vision_entries:
+        print(f"    {n_vision_entries} vision encoder entries")
+    if quant_layers:
+        print(f"  Quantized layers ({len(quant_layers)}): {', '.join(quant_layers)}")
+
+
+def _require_converter_dependencies() -> None:
+    """Fail before touching the disk when gguf/safetensors are missing."""
+    if safetensors_save_file is None:
+        raise ImportError("Install safetensors: pip install safetensors")
+    try:
+        import gguf  # noqa: F401
+    except ImportError:
+        raise ImportError("Install gguf: pip install gguf")
+
+
+def _read_decoder_metadata(gguf_path: str) -> "GGUFMetadata":
+    """Read the decoder GGUF and print the fields the conversion relies on."""
+    print(f"Reading GGUF metadata from {gguf_path} …")
+    meta = GGUFMetadata(gguf_path)
+    print(f"  Architecture : {meta.arch}")
+    print(f"  Decoder layers: {meta.decoder_block_count}")
+    print(f"  MTP heads     : {meta.nextn_predict_layers}")
+    print(f"  Hidden size  : {meta.embedding_length}")
+    print(f"  Heads        : {meta.head_count}")
+    if meta.head_count_kv:
+        print(f"  KV heads     : {meta.head_count_kv}")
+    if meta.expert_count:
+        print(f"  Experts      : {meta.expert_count} (used: {meta.expert_used_count})")
+    print(f"  Tensors in GGUF : {len(meta.tensors)}")
+    return meta
+
+
+def _read_mmproj(mmproj_path: str, target_dtype: torch.dtype) -> tuple:
+    """Read the mmproj GGUF and return ``(clip_meta, eole_vision_tensors)``."""
+    print(f"Reading mmproj (vision encoder) from {mmproj_path} …")
+    clip_meta = GGUFClipMetadata(mmproj_path)
+    print(f"  Projector    : {clip_meta.projector_type}")
+    print(f"  Enc layers   : {clip_meta.vision_block_count}")
+    print(f"  Enc hidden   : {clip_meta.vision_embedding_length}")
+    print(f"  Image size   : {clip_meta.vision_image_size}")
+    print(f"  Tensors in GGUF : {len(clip_meta.tensors)}")
+    tensors, skipped = _mmproj_to_eole_tensors(clip_meta, target_dtype)
+    print(f"  Converted {len(tensors)} vision tensors → EOLE keys")
+    if skipped:
+        print(f"  Skipped {len(skipped)}: {skipped[:5]}")
+    return clip_meta, tensors
+
+
+def _print_linear_blocks(linear_blocks) -> None:
+    """Tell the user which blocks use the linear-attention path."""
+    if not linear_blocks:
+        return
+    shown = sorted(linear_blocks)[:5]
+    suffix = "…" if len(linear_blocks) > 5 else ""
+    print(f"  Linear-attention blocks: {shown}{suffix}  ({len(linear_blocks)} total)")
+
+
 # ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
@@ -1848,204 +2170,31 @@ class GGUFConverter(BaseBin):
 
     @classmethod
     def run(cls, args):
-        if safetensors_save_file is None:
-            raise ImportError("Install safetensors: pip install safetensors")
-        try:
-            import gguf  # noqa: F401
-        except ImportError:
-            raise ImportError("Install gguf: pip install gguf")
-
+        """Convert one GGUF file, plus its optional mmproj, into an eole model directory."""
+        _require_converter_dependencies()
         os.makedirs(args.output, exist_ok=True)
         target_dtype = TORCH_DTYPES.get(args.dtype, torch.float16)
 
-        print(f"Reading GGUF metadata from {args.gguf_path} …")
-        meta = GGUFMetadata(args.gguf_path)
-        print(f"  Architecture : {meta.arch}")
-        print(f"  Decoder layers: {meta.decoder_block_count}")
-        print(f"  MTP heads     : {meta.nextn_predict_layers}")
-        print(f"  Hidden size  : {meta.embedding_length}")
-        print(f"  Heads        : {meta.head_count}")
-        if meta.head_count_kv:
-            print(f"  KV heads     : {meta.head_count_kv}")
-        if meta.expert_count:
-            print(f"  Experts      : {meta.expert_count} (used: {meta.expert_used_count})")
-        print(f"  Tensors in GGUF : {len(meta.tensors)}")
+        meta = _read_decoder_metadata(args.gguf_path)
 
-        # ------------------------------------------------------------------
-        # Optional vision encoder (mmproj GGUF)
-        # ------------------------------------------------------------------
         clip_meta = None
         mmproj_tensors: dict = {}
         if getattr(args, "mmproj", None):
-            print(f"Reading mmproj (vision encoder) from {args.mmproj} …")
-            clip_meta = GGUFClipMetadata(args.mmproj)
-            print(f"  Projector    : {clip_meta.projector_type}")
-            print(f"  Enc layers   : {clip_meta.vision_block_count}")
-            print(f"  Enc hidden   : {clip_meta.vision_embedding_length}")
-            print(f"  Image size   : {clip_meta.vision_image_size}")
-            print(f"  Tensors in GGUF : {len(clip_meta.tensors)}")
-            mmproj_tensors, mmproj_skipped = _mmproj_to_eole_tensors(clip_meta, target_dtype)
-            print(f"  Converted {len(mmproj_tensors)} vision tensors → EOLE keys")
-            if mmproj_skipped:
-                print(f"  Skipped {len(mmproj_skipped)}: {mmproj_skipped[:5]}")
+            clip_meta, mmproj_tensors = _read_mmproj(args.mmproj, target_dtype)
 
-        # Detect whether the output.weight tensor is missing (tied embeddings)
-        tensor_names = {t.name for t in meta.tensors}
-        share_decoder_embeddings = "output.weight" not in tensor_names
+        # A missing output.weight tensor means the embeddings are tied.
+        share_decoder_embeddings = "output.weight" not in {t.name for t in meta.tensors}
         print(f"  Shared emb   : {share_decoder_embeddings}")
 
-        # ------------------------------------------------------------------
-        # Tokenizer
-        # ------------------------------------------------------------------
         vocabs: dict = {"specials": {}}
-        optional_eos: list = []
-        transforms_configs: dict = {}
-        transforms: list = []
+        src_vocab, transforms, transforms_configs = _resolve_tokenizer(meta, args, vocabs)
+        optional_eos = _finalize_vocab_specials(meta, vocabs)
+        _write_vocab_files(args.output, vocabs, src_vocab)
 
-        hf_tok_path = args.hf_tokenizer
-        if hf_tok_path is not None and os.path.isdir(hf_tok_path):
-            candidate = os.path.join(hf_tok_path, "tokenizer.json")
-            if os.path.exists(candidate):
-                hf_tok_path = candidate
-
-        embedded_tokenizer = meta.hf_tokenizer_json
-        if hf_tok_path is not None and not os.path.isfile(hf_tok_path):
-            raise ValueError("--hf_tokenizer must point to an existing tokenizer.json file or directory")
-        if hf_tok_path is None and embedded_tokenizer is None and meta.arch in ("qwen35", "qwen35moe"):
-            if args.tokenizer != "hf":
-                raise ValueError("Qwen GGUF chat requires --tokenizer hf to preserve control tokens")
-            embedded_tokenizer = _qwen_hf_tokenizer_json(meta)
-
-        # Helper: build vocab from HF tokenizer.json dict
-        def _vocab_from_hf_tok(tok_data: dict, vocabs: dict) -> tuple:
-            vocabulary = tok_data.get("model", {}).get("vocab", {})
-            vlist = [f"{DefaultTokens.VOCAB_PAD}{idx}" for idx in range(meta.vocab_size)]
-            for token, idx in vocabulary.items():
-                if idx >= len(vlist):
-                    raise ValueError("HF tokenizer vocabulary exceeds GGUF embedding dimensions")
-                vlist[idx] = token
-            declared = meta.vocab_size
-            while len(vlist) < declared:
-                vlist.append(f"{DefaultTokens.VOCAB_PAD}{len(vlist)}")
-            for tok in tok_data.get("added_tokens", []):
-                idx = tok["id"]
-                if 0 <= idx < len(vlist):
-                    vlist[idx] = tok["content"]
-            for field in ["bos_token", "eos_token", "unk_token", "pad_token"]:
-                val = tok_data.get(field)
-                if isinstance(val, str):
-                    vocabs["specials"][field] = val
-                elif isinstance(val, dict):
-                    vocabs["specials"][field] = val.get("content", "")
-            src_v = pyonmttok.build_vocab_from_tokens(vlist) if pyonmttok else None
-            return src_v, "tokenizer.json"
-
-        if hf_tok_path is not None and os.path.isfile(hf_tok_path):
-            import shutil
-
-            dest_tok = os.path.join(args.output, "tokenizer.json")
-            if os.path.normpath(hf_tok_path) != os.path.normpath(dest_tok):
-                shutil.copy2(hf_tok_path, dest_tok)
-            with open(dest_tok, encoding="utf-8") as fh:
-                tok_data = json.load(fh)
-            src_vocab, tok_basename = _vocab_from_hf_tok(tok_data, vocabs)
-            transforms = ["huggingface_tokenize"]
-            transforms_configs["huggingface_tokenize"] = {"path": dest_tok}
-
-        elif embedded_tokenizer is not None:
-            dest_tok = os.path.join(args.output, "tokenizer.json")
-            tok_data = json.loads(embedded_tokenizer)
-            with open(dest_tok, "w", encoding="utf-8") as fh:
-                json.dump(tok_data, fh, indent=2, ensure_ascii=False)
-            print(f"  Extracted embedded tokenizer.json → {dest_tok}")
-            src_vocab, tok_basename = _vocab_from_hf_tok(tok_data, vocabs)
-            transforms = ["huggingface_tokenize"]
-            transforms_configs["huggingface_tokenize"] = {"path": dest_tok}
-
-        else:
-            print("  Extracting tokenizer from GGUF …")
-            src_vocab, tok_basename, gpt2_pretok = _extract_vocab_from_gguf(meta, vocabs, args.output)
-            if args.tokenizer == "hf":
-                tok_path = os.path.join(args.output, "tokenizer.json")
-                if os.path.exists(tok_path):
-                    transforms = ["huggingface_tokenize"]
-                    transforms_configs["huggingface_tokenize"] = {"path": tok_path}
-                else:
-                    subword_type = "bpe" if gpt2_pretok else "sentencepiece"
-                    transforms = ["onmt_tokenize", "filtertoolong"]
-                    transforms_configs = {
-                        "filtertoolong": {"src_seq_length": 512, "tgt_seq_length": 512},
-                        "onmt_tokenize": {
-                            "src_subword_type": subword_type,
-                            "src_subword_model": os.path.join("${MODEL_PATH}", tok_basename),
-                            "gpt2_pretok": gpt2_pretok,
-                        },
-                    }
-            else:
-                subword_type = "bpe" if gpt2_pretok else "sentencepiece"
-                transforms = ["onmt_tokenize", "filtertoolong"]
-                transforms_configs = {
-                    "filtertoolong": {"src_seq_length": 512, "tgt_seq_length": 512},
-                    "onmt_tokenize": {
-                        "src_subword_type": subword_type,
-                        "src_subword_model": os.path.join("${MODEL_PATH}", tok_basename),
-                        "gpt2_pretok": gpt2_pretok,
-                    },
-                }
-
-        # Optional EOS tokens
-        eos_id = meta.eos_token_id
-        tokens = meta.tokens
-        for tid, ttype in enumerate(meta.token_types):
-            if ttype == _TOKEN_TYPE_CONTROL and tid != eos_id and tid < len(tokens):
-                optional_eos.append(tokens[tid])
-
-        # Fill any special tokens still missing from GGUF token-ID metadata.
-        # This is needed when the tokenizer came from a HF tokenizer.json that
-        # stores specials only in tokenizer_config.json (not in tokenizer.json).
-        _special_id_props = {
-            "bos_token": meta.bos_token_id,
-            "eos_token": meta.eos_token_id,
-            "unk_token": meta.unk_token_id,
-            "pad_token": meta.pad_token_id,
-        }
-        for field, tok_id in _special_id_props.items():
-            if field not in vocabs["specials"] and tok_id is not None and tok_id < len(tokens):
-                vocabs["specials"][field] = tokens[tok_id]
-
-        # Decoder start token
-        if meta.add_bos_token and "bos_token" in vocabs["specials"]:
-            vocabs["decoder_start_token"] = vocabs["specials"]["bos_token"]
-        else:
-            vocabs["decoder_start_token"] = ""
-
-        _set_qwen_tokenizer_specials(meta, vocabs)
-        if meta.arch in ("qwen35", "qwen35moe"):
-            optional_eos = []  # Other control tokens are not end-of-generation markers.
-
-        # Write vocab files
-        if src_vocab is not None:
-            vocabs["src"] = src_vocab
-            vocabs["tgt"] = src_vocab
-            vocab_dict = vocabs_to_dict(vocabs)
-            with open(os.path.join(args.output, "vocab.json"), "w", encoding="utf-8") as fh:
-                json.dump(vocab_dict, fh, indent=2, ensure_ascii=False)
-            with open(os.path.join(args.output, "vocab.txt"), "w", encoding="utf-8") as fh:
-                for tok in vocab_dict["src"]:
-                    fh.write(tok.replace("\n", DefaultTokens.SEP) + "\n")
-
-        # ------------------------------------------------------------------
-        # Detect hybrid-model block layout (linear vs. full attention)
-        # ------------------------------------------------------------------
+        # Hybrid models mix linear-attention (SSM) and full-attention blocks.
         linear_blocks = _detect_linear_attention_blocks(meta.tensors)
-        if linear_blocks:
-            shown = sorted(linear_blocks)[:5]
-            suffix = "…" if len(linear_blocks) > 5 else ""
-            print(f"  Linear-attention blocks: {shown}{suffix}  ({len(linear_blocks)} total)")
+        _print_linear_blocks(linear_blocks)
 
-        # ------------------------------------------------------------------
-        # Convert tensors (keep quantised as uint8, cast floats to target_dtype)
-        # ------------------------------------------------------------------
         print("Converting tensors …")
         written, quant_layers = build_safetensors(
             meta,
@@ -2056,65 +2205,16 @@ class GGUFConverter(BaseBin):
             has_vision_encoder=(clip_meta is not None),
         )
 
-        # ------------------------------------------------------------------
-        # Build EOLE config
-        # ------------------------------------------------------------------
-        model_config_dict = build_model_config(meta, linear_blocks)
-        model_config_dict["share_decoder_embeddings"] = share_decoder_embeddings
-
-        # When a vision encoder was provided, inject the encoder config and
-        # adapter type so that VisionTransformerLMModelConfig is produced.
-        if clip_meta is not None:
-            model_config_dict["encoder"] = build_vision_encoder_config(clip_meta, meta)
-            model_config_dict["adapter"] = "qwen3_5vl"
-            # spatial_merge_size controls how many vision patches are grouped
-            # before projection.  Qwen3.5 VL uses spatial_merge_size=2, giving
-            # merged_size = hidden_size * 4.  ModelConfig defaults to 1 which
-            # would create linear_fc1 of shape (hidden_size, hidden_size) instead
-            # of the correct (4*hidden_size, 4*hidden_size), causing a shape
-            # mismatch when loading the adapter weights.
-            model_config_dict["spatial_merge_size"] = clip_meta.vision_spatial_merge_size
-
-        quant_layers_all = sorted(name.removesuffix(".gguf_qtype") for name in written if name.endswith(".gguf_qtype"))
-
-        training_config_dict: dict = {
-            "quant_type": "gguf" if quant_layers_all else "",
-            "quant_layers": quant_layers_all,
-            "w_bit": 0,
-            "group_size": 0,
-            "compute_dtype": args.dtype,
-        }
-
-        print("Building config.json …")
-        config_dict = build_eole_config(
-            meta=meta,
-            vocabs=vocabs,
-            src_vocab=src_vocab,
-            model_config_dict=model_config_dict,
-            training_config_dict=training_config_dict,
-            transforms=transforms,
-            transforms_configs=transforms_configs,
-            optional_eos=optional_eos,
+        model_config_dict = _model_config_dict(meta, linear_blocks, clip_meta, share_decoder_embeddings)
+        _write_config(
+            args.output,
+            meta,
+            vocabs,
+            src_vocab,
+            model_config_dict,
+            _training_config_dict(written, args.dtype),
+            transforms,
+            transforms_configs,
+            optional_eos,
         )
-
-        config_path = os.path.join(args.output, "config.json")
-        with open(config_path, "w", encoding="utf-8") as fh:
-            json.dump(config_dict, fh, indent=2, ensure_ascii=False)
-
-        # Safetensors entry breakdown: weight + gguf_qtype scalars + vision
-        n_qtype_scalars = sum(1 for k in written if k.endswith(".gguf_qtype"))
-        n_vision_entries = len(mmproj_tensors) if mmproj_tensors else 0
-        n_decoder_entries = len(written) - n_vision_entries
-        print(f"\nConversion complete → {args.output}")
-        print("  config.json")
-        if src_vocab is not None:
-            print("  vocab.json / vocab.txt")
-        print(f"  model.00.safetensors  ({len(written)} total entries):")
-        print(
-            f"    {n_decoder_entries} decoder entries "
-            f"(includes {n_qtype_scalars} gguf_qtype scalars for quantized layers)"
-        )
-        if n_vision_entries:
-            print(f"    {n_vision_entries} vision encoder entries")
-        if quant_layers:
-            print(f"  Quantized layers ({len(quant_layers)}): {', '.join(quant_layers)}")
+        _report_conversion(args.output, written, quant_layers, mmproj_tensors, src_vocab)
