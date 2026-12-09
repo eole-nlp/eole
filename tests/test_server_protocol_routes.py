@@ -1,5 +1,6 @@
 """Protocol registration preserves public aliases and response contracts."""
 
+import asyncio
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -8,6 +9,11 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from eole.server.app import AppRoutes, create_app, register_app_routes
+from eole.server.ui import UIRoutes, register_ui
+from eole.server.ui_documents import import_document
+from eole.server.ui_knowledge import KnowledgeRoutes
+from eole.server.ui_ocr import OCRRoutes
+from eole.server.ui_translation import TranslationRoutes
 from eole.server.openai_chat import OpenAIChatRoutes, register_openai_chat
 
 
@@ -120,3 +126,39 @@ class TestProtocolRoutes(unittest.TestCase):
             endpoint = endpoints[path]
             self.assertNotIn("<locals>", endpoint.__qualname__)
             self.assertIsInstance(endpoint.__self__, AppRoutes)
+
+    def test_ui_routes_point_at_importable_handlers(self):
+        server = SimpleNamespace(
+            models={},
+            knowledge_config={},
+            model_policy=None,
+            model_lock=asyncio.Lock(),
+            workspace={},
+            model_activity=None,
+        )
+        app = FastAPI()
+        register_ui(app, server)
+        endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
+        handlers = {
+            "/": UIRoutes,
+            "/ui/state": UIRoutes,
+            "/ui/cancel/{request_id}": UIRoutes,
+            "/ui/chat": UIRoutes,
+            "/ui/knowledge/info": KnowledgeRoutes,
+            "/ui/knowledge/embedding-device": KnowledgeRoutes,
+            "/ui/knowledge/session": KnowledgeRoutes,
+            "/ui/knowledge/collections": KnowledgeRoutes,
+            "/ui/knowledge/collections/{collection_id}": KnowledgeRoutes,
+            "/ui/knowledge/collections/{collection_id}/documents/{document_id}": KnowledgeRoutes,
+            "/ui/knowledge/collections/{collection_id}/import": KnowledgeRoutes,
+            "/ui/knowledge/collections/{collection_id}/ask": KnowledgeRoutes,
+            "/ui/ocr/import": OCRRoutes,
+            "/ui/ocr/page": OCRRoutes,
+            "/ui/translate": TranslationRoutes,
+        }
+        self.assertTrue(set(handlers) <= set(endpoints))
+        for path, expected in handlers.items():
+            endpoint = endpoints[path]
+            self.assertNotIn("<locals>", endpoint.__qualname__)
+            self.assertIsInstance(endpoint.__self__, expected)
+        self.assertIs(endpoints["/ui/translation/import"], import_document)

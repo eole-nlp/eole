@@ -65,11 +65,13 @@ def extract_document(name, data, max_chars=80000):
     return text
 
 
+def import_document(request: ImportDocument):
+    try:
+        text = extract_document(request.name, request.data)
+    except Exception as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return {"text": text, "format": "text", "name": Path(request.name).stem + ".txt"}
+
+
 def register_document_import(app):
-    @app.post("/ui/translation/import")
-    def import_document(request: ImportDocument):
-        try:
-            text = extract_document(request.name, request.data)
-        except Exception as exc:
-            raise HTTPException(422, str(exc)) from exc
-        return {"text": text, "format": "text", "name": Path(request.name).stem + ".txt"}
+    app.post("/ui/translation/import")(import_document)
