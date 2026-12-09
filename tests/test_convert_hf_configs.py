@@ -12,7 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from eole.bin.convert.convert_HF import HuggingfaceFiles, build_config_dict
+from eole.bin.convert.HF_mappings import KEY_MAPS
+from eole.bin.convert.convert_HF import HuggingfaceFiles, _hf_to_eole_module_map, build_config_dict
 
 LLAMA = {
     "architectures": ["LlamaForCausalLM"],
@@ -410,13 +411,91 @@ EXPECTED_MODEL_CONFIG = {
 # What the plain (unquantized) path adds to the training config.
 PLAIN_TRAINING = {"quant_type": "", "w_bit": 0, "group_size": 0, "quant_layers": []}
 
+ATTENTION_QUANT_LAYERS = [
+    "gate_up_proj",
+    "down_proj",
+    "up_proj",
+    "linear_values",
+    "linear_query",
+    "linear_keys",
+    "final_linear",
+]
+
+LINEAR_ATTENTION_QUANT_LAYERS = ATTENTION_QUANT_LAYERS + [
+    "in_proj_qkv",
+    "in_proj_z",
+    "in_proj_b",
+    "in_proj_a",
+    "out_proj",
+]
+
+QUANT_CONFIGS = {
+    "awq": dict(
+        LLAMA,
+        quantization_config={
+            "quant_method": "awq",
+            "backend": "autoawq",
+            "version": "gemm",
+            "bits": 4,
+            "group_size": 128,
+        },
+    ),
+    "autoround": dict(
+        LLAMA,
+        quantization_config={
+            "quant_method": "intel/auto-round",
+            "bits": 4,
+            "group_size": 128,
+            "extra_config": {"model.layers.1.self_attn.q_proj": {"bits": 16, "data_type": "fp16"}},
+        },
+    ),
+    "gptq": dict(
+        LLAMA,
+        quantization_config={
+            "quant_method": "gptq",
+            "bits": 4,
+            "group_size": 128,
+            "dynamic": {"-:.*self_attn.*": {}},
+        },
+    ),
+}
+
+EXPECTED_QUANT_TRAINING = {
+    "awq": {
+        "quant_type": "awq_gemm",
+        "w_bit": 4,
+        "group_size": 128,
+        "quant_layers": ATTENTION_QUANT_LAYERS,
+    },
+    "autoround": {
+        "quant_type": "autoround",
+        "w_bit": 4,
+        "group_size": 128,
+        "autoround_packing_format": "auto_round:auto_gptq",
+        "autoround_sym": True,
+        "quant_layers": LINEAR_ATTENTION_QUANT_LAYERS,
+        "quant_exclude_modules": ["linear_query"],
+    },
+    "gptq": {
+        "quant_type": "autoround",
+        "w_bit": 4,
+        "group_size": 128,
+        "autoround_packing_format": "auto_round:auto_gptq",
+        "autoround_sym": True,
+        "quant_layers": LINEAR_ATTENTION_QUANT_LAYERS,
+        "quant_exclude_modules": ["self_attn"],
+    },
+}
+
+QUANT_PARAMS = ["qweight", "qzeros", "scales", "weight", "bias"]
+
 
 class ConvertHFConfigTest(unittest.TestCase):
-    def convert(self, name):
-        """Run build_config_dict on CONFIGS[name] in a temporary directory."""
+    def convert(self, config):
+        """Run build_config_dict on ``config`` in a temporary directory."""
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "config.json").write_text(json.dumps(CONFIGS[name]))
+            (root / "config.json").write_text(json.dumps(config))
             hf = HuggingfaceFiles(
                 token=None,
                 tokenizer_config_json=None,
@@ -427,14 +506,35 @@ class ConvertHFConfigTest(unittest.TestCase):
 
     def test_expected_configs_are_pinned(self):
         self.assertEqual(sorted(EXPECTED_MODEL_CONFIG), sorted(CONFIGS))
+        self.assertEqual(sorted(EXPECTED_QUANT_TRAINING), sorted(QUANT_CONFIGS))
 
     def test_architectures_convert_to_pinned_configs(self):
         for name in CONFIGS:
             with self.subTest(architecture=name):
-                model_config, training, params = self.convert(name)
+                model_config, training, params = self.convert(CONFIGS[name])
                 self.assertEqual(model_config, EXPECTED_MODEL_CONFIG[name])
                 self.assertEqual(training, PLAIN_TRAINING)
                 self.assertEqual(params, ["weight", "bias"])
+
+    def test_quantized_configs_pin_their_training_config(self):
+        # A real conversion has already loaded the architecture's key map.
+        KEY_MAPS["LlamaForCausalLM"]
+        for name in QUANT_CONFIGS:
+            with self.subTest(quant_method=name):
+                model_config, training, params = self.convert(QUANT_CONFIGS[name])
+                self.assertEqual(model_config, EXPECTED_MODEL_CONFIG["llama"])
+                self.assertEqual(training, EXPECTED_QUANT_TRAINING[name])
+                self.assertEqual(params, QUANT_PARAMS)
+
+    def test_hf_to_eole_module_map_names_the_llama_projections(self):
+        KEY_MAPS["LlamaForCausalLM"]
+
+        module_map = _hf_to_eole_module_map("LlamaForCausalLM")
+
+        self.assertEqual(module_map["q_proj"], "linear_query")
+        self.assertEqual(module_map["k_proj"], "linear_keys")
+        self.assertEqual(module_map["gate_proj"], "gate_up_proj")
+        self.assertEqual(module_map["o_proj"], "final_linear")
 
 
 if __name__ == "__main__":
