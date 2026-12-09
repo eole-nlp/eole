@@ -428,7 +428,7 @@ class GeneratorLM(Inference):
                 "and a model with loaded MTP heads; using normal decoding"
             )
 
-        fast_greedy = self._fast_greedy_eligible(decode_strategy, batch_size, parallel_paths)
+        fast_greedy = self._fast_greedy_eligible(decode_strategy, batch_size, parallel_paths, use_spec_decoding)
         graph_greedy = (
             getattr(self, "extended_greedy_cuda_graph", True)
             and getattr(self.model.decoder, "extended_decode_cuda_graph", False)
@@ -478,9 +478,16 @@ class GeneratorLM(Inference):
             return False
         return block_drafter is not None or len(getattr(self.model, "mtp_heads", [])) > 0
 
-    def _fast_greedy_eligible(self, decode_strategy, batch_size, parallel_paths):
-        """Return True when the looped decoder can take its fast greedy path."""
+    def _fast_greedy_eligible(self, decode_strategy, batch_size, parallel_paths, use_spec_decoding):
+        """Return True when the looped decoder can take its fast greedy path.
+
+        Verification chunks are appended with ``advance_speculative``, which does
+        not write the fast-greedy history buffer; the tail step would rebuild
+        ``alive_seq`` from that stale buffer and drop the accepted tokens.
+        """
         if not isinstance(decode_strategy, GreedySearchLM):
+            return False
+        if use_spec_decoding:
             return False
         if batch_size != 1 or parallel_paths != 1 or getattr(self, "parallel_gpu", 1) != 1:
             return False
