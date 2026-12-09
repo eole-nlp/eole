@@ -1,12 +1,10 @@
 """Batched MTP CUDA numerics: row-specific commits, native drafting and lifecycle."""
 
 import unittest
-from types import MethodType
 
 import torch
 
 from eole.modules.gdn.gated_delta_net import GatedDeltaNet
-from eole.models.model import MTPDraftingMixin
 from tests import test_continuous_gpu as gpu_helpers
 
 
@@ -68,8 +66,6 @@ class ContinuousMTPGpuTests(unittest.TestCase):
     @torch.inference_mode()
     def test_native_recurrent_drafts_match_standalone_mtp(self):
         model, runner = self.tools.fixture(gdn=True, mtp=True)
-        for name in ("init_mtp_cache", "clear_mtp_cache", "draft_mtp_tokens"):
-            setattr(model, name, MethodType(getattr(MTPDraftingMixin, name), model))
         try:
             runner.prefill_idle_chunk_size = 64
             ids = [3, 4, 5, 6, 7]
