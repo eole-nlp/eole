@@ -1,8 +1,16 @@
 """Anthropic request conversion must handle Claude Code message layouts."""
 
 import unittest
+from types import SimpleNamespace
 
-from eole.server.anthropic import AnthropicMessagesRequest, _anthropic_messages_to_openai
+from fastapi import FastAPI
+
+from eole.server.anthropic import (
+    AnthropicMessagesRequest,
+    AnthropicRoutes,
+    _anthropic_messages_to_openai,
+    register_anthropic,
+)
 
 
 class TestServerAnthropicMessages(unittest.TestCase):
@@ -68,6 +76,43 @@ class TestServerAnthropicMessages(unittest.TestCase):
                 {"role": "user", "content": "Question"},
             ],
         )
+
+
+class TestAnthropicRouteWiring(unittest.TestCase):
+    def test_every_route_points_at_an_importable_method(self):
+        """Not closures inside register_anthropic()."""
+
+        app = FastAPI()
+        register_anthropic(app, SimpleNamespace(models={}))
+        endpoints = {
+            route.path: route.endpoint
+            for route in app.routes
+            if hasattr(route, "endpoint") and "/messages" in route.path
+        }
+        self.assertEqual(
+            set(endpoints),
+            {
+                "/v1/messages",
+                "/anthropic/v1/messages",
+                "/v1/messages/count_tokens",
+                "/anthropic/v1/messages/count_tokens",
+            },
+        )
+        for endpoint in endpoints.values():
+            self.assertNotIn("<locals>", endpoint.__qualname__)
+            self.assertIsInstance(endpoint.__self__, AnthropicRoutes)
+
+    def test_model_routes_share_the_class(self):
+        app = FastAPI()
+        register_anthropic(app, SimpleNamespace(models={}))
+        models = [
+            route.endpoint
+            for route in app.routes
+            if getattr(route, "path", "") in ("/v1/models", "/anthropic/v1/models")
+        ]
+
+        self.assertEqual(len(models), 2)
+        self.assertTrue(all(isinstance(endpoint.__self__, AnthropicRoutes) for endpoint in models))
 
 
 if __name__ == "__main__":
