@@ -102,6 +102,63 @@ class Embedding(nn.Embedding, LoRALayer):
         return result.to(r_dtype)
 
 
+def import_bitsandbytes():
+    """Import bitsandbytes quietly, or say what to install when it is missing."""
+    os.environ["BITSANDBYTES_NOWELCOME"] = "1"
+    try:
+        import bitsandbytes as bnb
+    except ImportError:
+        raise ImportError("Install bitsandbytes to use 4/8bit compression")
+    return bnb
+
+
+def quantized_layer_class(quant_type, bnb=None):
+    """Return the linear class a given ``quant_type`` builds on."""
+    if quant_type == "bnb_8bit":
+        return bnb.nn.Linear8bitLt
+    if quant_type in ["bnb_FP4", "bnb_NF4"]:
+        return bnb.nn.Linear4bit
+    return nn.Linear
+
+
+def init_quantized_base(layer, quant_type, *args, bias, threshold, compute_dtype, bnb=None):
+    """Run the underlying quantized ``nn.Linear`` constructor for ``quant_type``."""
+    if quant_type == "bnb_8bit":
+        bnb.nn.Linear8bitLt.__init__(
+            layer,
+            *args,
+            bias=bias,
+            has_fp16_weights=False,
+            threshold=threshold,
+        )
+    elif quant_type in ["bnb_FP4", "bnb_NF4"]:
+        bnb.nn.Linear4bit.__init__(
+            layer,
+            *args,
+            bias=bias,
+            compute_dtype=compute_dtype,
+            quant_type=quant_type[-3:].lower(),
+        )
+    else:
+        nn.Linear.__init__(layer, *args, bias=bias)
+
+
+def merge_lora_weight(layer):
+    """Fold ``lora_B @ lora_A`` into the frozen weight of a dense layer."""
+    if layer.merge_weights and not layer.merged:
+        if layer.r > 0:
+            layer.weight.data += (layer.lora_B @ layer.lora_A) * layer.scaling
+        layer.merged = True
+
+
+def unmerge_lora_weight(layer):
+    """Undo :func:`merge_lora_weight` before training resumes."""
+    if layer.merge_weights and layer.merged:
+        if layer.r > 0:
+            layer.weight.data -= (layer.lora_B @ layer.lora_A) * layer.scaling
+        layer.merged = False
+
+
 class QLinear(type):
     def __call__(cls, *args, **kwargs):
         quant_type = kwargs.get("quant_type", None)
@@ -114,33 +171,20 @@ class QLinear(type):
         threshold = kwargs.get("threshold", 6.0)
         compute_dtype = kwargs.get("compute_dtype", torch.float16)
 
-        if quant_type in ["bnb_8bit", "bnb_FP4", "bnb_NF4"]:
-            try:
-                os.environ["BITSANDBYTES_NOWELCOME"] = "1"
-                import bitsandbytes as bnb
-            except ImportError:
-                raise ImportError("Install bitsandbytes to use 4/8bit compression")
-
-        if quant_type == "bnb_8bit":
-            layer_class = bnb.nn.Linear8bitLt
-        elif quant_type in ["bnb_FP4", "bnb_NF4"]:
-            layer_class = bnb.nn.Linear4bit
-        else:
-            layer_class = nn.Linear
+        bnb = import_bitsandbytes() if quant_type in ["bnb_8bit", "bnb_FP4", "bnb_NF4"] else None
+        layer_class = quantized_layer_class(quant_type, bnb)
 
         class QLoraLinear_cls(layer_class, LoRALayer):
             def __init__(self, *args, **kwargs):
-                if quant_type == "bnb_8bit":
-                    super(QLoraLinear_cls, self).__init__(*args, bias=bias, has_fp16_weights=False, threshold=threshold)
-                elif quant_type in ["bnb_FP4", "bnb_NF4"]:
-                    super(QLoraLinear_cls, self).__init__(
-                        *args,
-                        bias=bias,
-                        compute_dtype=compute_dtype,
-                        quant_type=quant_type[-3:].lower(),
-                    )
-                else:
-                    super(QLoraLinear_cls, self).__init__(*args, bias=bias)
+                init_quantized_base(
+                    self,
+                    quant_type,
+                    *args,
+                    bias=bias,
+                    threshold=threshold,
+                    compute_dtype=compute_dtype,
+                    bnb=bnb,
+                )
                 self.quant_type = quant_type
                 LoRALayer.__init__(self, r, lora_alpha, lora_dropout, merge_weights)
                 # Actual trainable parameters
@@ -162,23 +206,14 @@ class QLinear(type):
                     nn.init.zeros_(self.lora_B)
 
             def train(self, mode: bool = True):
-                if self.quant_type is None:
-                    super().train(mode)
-                    if mode:
-                        if self.merge_weights and self.merged:
-                            # Make sure that the weights are not merged
-                            if self.r > 0:
-                                self.weight.data -= (self.lora_B @ self.lora_A) * self.scaling
-                            self.merged = False
-                    else:
-                        if self.merge_weights and not self.merged:
-                            # Merge the weights and mark it
-                            if self.r > 0:
-                                self.weight.data += (self.lora_B @ self.lora_A) * self.scaling
-                            self.merged = True
-                else:
+                if self.quant_type is not None:
                     # cannot merge/unmerge quantized weigts with unquantized lora_X
-                    pass
+                    return
+                super().train(mode)
+                if mode:
+                    unmerge_lora_weight(self)
+                else:
+                    merge_lora_weight(self)
 
             def forward(self, x: torch.Tensor):
                 supx = self.maybe_ckpt(super().forward, x)
