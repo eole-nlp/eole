@@ -7,7 +7,7 @@ from unittest.mock import patch
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from eole.server.app import create_app
+from eole.server.app import AppRoutes, create_app, register_app_routes
 from eole.server.openai_chat import OpenAIChatRoutes, register_openai_chat
 
 
@@ -109,3 +109,14 @@ class TestProtocolRoutes(unittest.TestCase):
         for endpoint in endpoints.values():
             self.assertNotIn("<locals>", endpoint.__qualname__)
             self.assertIsInstance(endpoint.__self__, OpenAIChatRoutes)
+
+    def test_app_routes_point_at_importable_methods(self):
+        app = FastAPI()
+        register_app_routes(app, SimpleNamespace(models={}))
+        endpoints = {route.path: route.endpoint for route in app.routes if hasattr(route, "endpoint")}
+        expected = {"/models", "/unload_model", "/health", "/infer"}
+        self.assertTrue(expected <= set(endpoints))
+        for path in expected:
+            endpoint = endpoints[path]
+            self.assertNotIn("<locals>", endpoint.__qualname__)
+            self.assertIsInstance(endpoint.__self__, AppRoutes)
