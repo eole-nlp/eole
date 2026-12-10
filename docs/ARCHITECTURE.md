@@ -89,6 +89,8 @@ Rules worth preserving, because each one has a concrete cost when broken:
   `get_model_class()`, which maps a config to a class. `models/hf_loader.py`
   remaps Hugging Face tensors in memory. It shares the architecture, tensor,
   and tokenizer tables in `models/hf_mappings.py` with the HF converter.
+  `models/hf_config.py` translates HF model settings and quantization metadata
+  for both paths.
   `models/model_saver.py` writes checkpoints, and `models/hf_resolver.py`
   decides whether a repo ID is a pre-converted Eole repository.
 
@@ -280,8 +282,8 @@ all three.
 These are real today. Listing them keeps the rest of this page trustworthy.
 
 - `models/hf_loader.py` and `bin/convert/convert_COMET.py` still import
-  conversion helpers from `bin/convert/convert_HF.py`. Shared conversion logic
-  should live in the library, with command handling in `bin/`.
+  checkpoint or tokenizer helpers from `bin/convert/convert_HF.py`. Shared
+  conversion logic should live in the library, with command handling in `bin/`.
 - `utils/` imports `predict/` (via `distributed_workers.py`, `generate_utils.py`,
   `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
   if you add to it.

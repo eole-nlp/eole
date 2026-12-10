@@ -13,7 +13,8 @@ import unittest
 from pathlib import Path
 
 from eole.models.hf_mappings import KEY_MAPS
-from eole.bin.convert.convert_HF import HuggingfaceFiles, _hf_to_eole_module_map, build_config_dict
+from eole.bin.convert.convert_HF import HuggingfaceFiles
+from eole.models.hf_config import _hf_to_eole_module_map, build_config_dict
 
 LLAMA = {
     "architectures": ["LlamaForCausalLM"],

@@ -39,11 +39,11 @@ BASE_KEY_MAP = {
 #   • Flat string keys: tensor-name mappings merged into BASE_KEY_MAP.
 #   • Sub-dict keys ("decoder", "encoder", …): per-layer key maps.
 #   • "config_from_hf": callable(top, text_cfg, vis_cfg) -> dict
-#     Deep-merged into the model_config built by build_config_dict in convert_HF.py.
+#     Deep-merged into the model_config built by hf_config.build_config_dict.
 #
 # "config_from_hf" is NOT included in KEY_MAPS (filtered out in
 # _LazyKeyMaps.__missing__); it is accessed directly from MODEL_OVERRIDES in
-# convert_HF.py's build_config_dict.
+# hf_config.build_config_dict.
 #
 # For simple (single-expression) config overrides an inline lambda is used.
 # For complex multi-statement overrides a named function is defined immediately

@@ -6,34 +6,24 @@ compressed-tensors runtime dependency is needed for conversion.
 
 import torch
 
+from eole.models.hf_config import (
+    modelopt_fp8_targets,
+    validate_config,
+    validate_float_config,
+    validate_modelopt_config,
+)
 
-def validate_config(config):
-    groups = list(config.get("config_groups", {}).values())
-    if config.get("format") != "pack-quantized" or len(groups) != 1:
-        raise ValueError("compressed-tensors requires one pack-quantized configuration group")
-    group = groups[0]
-    weights = group.get("weights") or {}
-    if (
-        group.get("format", "pack-quantized") != "pack-quantized"
-        or group.get("targets") != ["Linear"]
-        or group.get("input_activations") is not None
-        or group.get("output_activations") is not None
-        or weights.get("num_bits") != 4
-        or weights.get("type") != "int"
-        or weights.get("symmetric") is not True
-        or weights.get("strategy") != "group"
-        or weights.get("group_size") not in (32, 64, 128)
-        or weights.get("block_structure") is not None
-        or weights.get("dynamic", False)
-        or weights.get("actorder") not in (None, "static")
-        or config.get("transform_config")
-        or config.get("sparsity_config")
-    ):
-        raise ValueError("Supported compressed-tensors scheme: symmetric static grouped W4A16 Linear weights")
-    cache = config.get("kv_cache_scheme")
-    if cache and not (cache.get("num_bits") == 8 and cache.get("type") == "float"):
-        raise ValueError("Unsupported compressed-tensors KV-cache scheme")
-    return weights["group_size"]
+__all__ = [
+    "CompressedCheckpoint",
+    "FloatCheckpoint",
+    "ModelOptCheckpoint",
+    "PackedCheckpoint",
+    "modelopt_fp8_targets",
+    "repack_int4",
+    "validate_config",
+    "validate_float_config",
+    "validate_modelopt_config",
+]
 
 
 def repack_int4(packed, scales, shape, group_size):
@@ -107,48 +97,6 @@ class PackedCheckpoint(CompressedCheckpoint):
         return self.read_tensor(key)
 
 
-def validate_float_config(config):
-    """Validate the static NVFP4 + per-channel FP8 mixed export we execute."""
-    if config.get("format") != "mixed-precision" or config.get("transform_config") or config.get("sparsity_config"):
-        raise ValueError("Unsupported compressed floating-point export")
-    formats = set()
-    for group in config.get("config_groups", {}).values():
-        w = group.get("weights") or {}
-        a = group.get("input_activations") or {}
-        fmt = group.get("format")
-        common = w.get("type") == "float" and w.get("symmetric") and not w.get("dynamic", False)
-        common = common and not w.get("block_structure") and w.get("actorder") in (None, "static")
-        common = common and not a.get("block_structure")
-        common = common and a.get("type") == "float" and a.get("symmetric") and not group.get("output_activations")
-        if fmt == "nvfp4-pack-quantized":
-            valid = (
-                w.get("num_bits") == 4
-                and w.get("group_size") == 16
-                and w.get("strategy") == "tensor_group"
-                and w.get("scale_dtype") == "torch.float8_e4m3fn"
-                and a.get("num_bits") == 4
-                and a.get("group_size") == 16
-                and a.get("strategy") == "tensor_group"
-                and a.get("dynamic") == "local"
-                and a.get("scale_dtype", "torch.float8_e4m3fn") == "torch.float8_e4m3fn"
-            )
-        elif fmt == "float-quantized":
-            valid = (
-                w.get("num_bits") == 8
-                and w.get("strategy") == "channel"
-                and a.get("num_bits") == 8
-                and a.get("strategy") == "token"
-                and a.get("dynamic") is True
-            )
-        else:
-            valid = False
-        if not common or not valid:
-            raise ValueError(f"Unsupported compressed floating-point group: {fmt}")
-        formats.add(fmt)
-    if "nvfp4-pack-quantized" not in formats:
-        raise ValueError("Expected an NVFP4 configuration group")
-
-
 class FloatCheckpoint(CompressedCheckpoint):
     """Alias compressed floating codes/scales without altering their bytes."""
 
@@ -190,89 +138,6 @@ class FloatCheckpoint(CompressedCheckpoint):
 
     def __getitem__(self, key):
         return self.read_tensor(self.aliases.get(key, key))
-
-
-def modelopt_fp8_targets(config):
-    """Return explicit per-tensor FP8 targets in a mixed ModelOpt export."""
-    return {
-        target
-        for group in config.get("config_groups", {}).values()
-        if (group.get("weights") or {}).get("num_bits") == 8
-        for target in group.get("targets", ())
-    }
-
-
-def _check_modelopt_header(config):
-    """Reject a ModelOpt export whose top-level scheme is not group-16 NVFP4."""
-    if (
-        config.get("quant_method") != "modelopt"
-        or config.get("quant_algo") not in ("NVFP4", "MIXED_PRECISION")
-        or config.get("transform_config")
-        or config.get("sparsity_config")
-    ):
-        raise ValueError("Unsupported ModelOpt NVFP4 quantization")
-
-
-def _is_modelopt_fp8_group(config, group):
-    """Tell whether one group is an explicit FP8 tensor list inside a mixed export."""
-    weights = group.get("weights") or {}
-    return bool(
-        config["quant_algo"] == "MIXED_PRECISION"
-        and weights.get("type") == "float"
-        and weights.get("num_bits") == 8
-        and not weights.get("dynamic")
-        and not weights.get("group_size")
-        and not weights.get("block_structure")
-        and weights.get("strategy") in (None, "tensor")
-        and all(
-            config.get("quantized_layers", {}).get(target, {}).get("quant_algo") == "FP8" for target in group["targets"]
-        )
-    )
-
-
-def _check_modelopt_groups(config, groups):
-    """Return the single NVFP4 group, validating every FP8 group on the way."""
-    linear_groups = []
-    for group in groups:
-        targets = group.get("targets") or []
-        if not targets or group.get("output_activations"):
-            raise ValueError("Unsupported ModelOpt targets or output quantization")
-        if (group.get("weights") or {}).get("num_bits") == 4:
-            linear_groups.append(group)
-        elif not _is_modelopt_fp8_group(config, group):
-            raise ValueError("Unsupported ModelOpt mixed-precision group")
-    if len(linear_groups) != 1:
-        raise ValueError("Expected one ModelOpt NVFP4 group")
-    return linear_groups[0]
-
-
-def _check_modelopt_nvfp4_group(config, group):
-    """Require static group-16 weights and calibrated activations on the NVFP4 group."""
-    if config["quant_algo"] == "NVFP4" and group["targets"] != ["Linear"]:
-        raise ValueError("Unsupported ModelOpt NVFP4 targets")
-    for name in ("weights", "input_activations"):
-        spec = group.get(name) or {}
-        if (
-            spec.get("type") != "float"
-            or spec.get("num_bits") != 4
-            or spec.get("group_size") != 16
-            or spec.get("dynamic", False)
-            or spec.get("block_structure")
-            or spec.get("symmetric", True) is not True
-            or spec.get("strategy") not in (None, "tensor_group")
-        ):
-            raise ValueError("ModelOpt NVFP4 requires static group-16 weights and calibrated activations")
-
-
-def validate_modelopt_config(config):
-    """Accept group-16 ModelOpt NVFP4 with optional explicit FP8 tensors."""
-    _check_modelopt_header(config)
-    group = _check_modelopt_groups(config, list(config.get("config_groups", {}).values()))
-    _check_modelopt_nvfp4_group(config, group)
-    cache = config.get("kv_cache_scheme")
-    if cache and not (cache.get("num_bits") == 8 and cache.get("type") == "float"):
-        raise ValueError("Unsupported ModelOpt KV-cache scheme")
-    return 16
 
 
 def _modelopt_sources(all_keys, fp8_targets):
