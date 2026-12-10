@@ -24,6 +24,8 @@ on:
       - eole/ops/**
       - eole/inference_engine.py
       - eole/server/*.py
+      - recipes/server/serve.example.yaml
+      - tests/smoke_chat_server.py
       - eole/config/**
       - eole/predict/continuous*.py
       - eole/predict/generator.py
@@ -163,6 +165,10 @@ jobs:
             tests/test_nvfp4_expert_gemv.py \
             tests/test_fused_gated_residual.py \
             tests/test_fused_decode_defaults.py
+      - name: Smoke-test the README chat server over HTTP
+        id: chat_smoke
+        timeout-minutes: 10
+        run: '"$TEST_PYTHON" tests/smoke_chat_server.py'
       - name: Summarize GPU validation
         if: always()
         env:
@@ -177,6 +183,7 @@ jobs:
           INSTALL_RESULT: ${{ steps.install.outcome }}
           DECODER_RESULT: ${{ steps.decoder_tests.outcome }}
           KERNEL_RESULT: ${{ steps.kernel_tests.outcome }}
+          CHAT_SMOKE_RESULT: ${{ steps.chat_smoke.outcome }}
         run: |
           {
             echo "## Continuous decoder GPU validation"
@@ -195,4 +202,5 @@ jobs:
             printf '| Native ops build | %s |\n' "$INSTALL_RESULT"
             printf '| Decoder and scheduler tests | %s |\n' "$DECODER_RESULT"
             printf '| Decode kernel tests | %s |\n' "$KERNEL_RESULT"
+            printf '| Chat server smoke test | %s |\n' "$CHAT_SMOKE_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"
