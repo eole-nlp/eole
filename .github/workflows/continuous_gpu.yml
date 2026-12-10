@@ -4,9 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       source_ref:
-        description: Reviewed repository ref or commit to test
+        description: Upstream ref or exact reviewed fork commit SHA
         default: main
         required: true
+        type: string
+      pull_request_number:
+        description: Upstream PR number for a reviewed fork commit
+        required: false
         type: string
       python:
         description: Python executable in a prepared Torch / FlashAttention / FLA environment
@@ -17,7 +21,9 @@ on:
     paths:
       - eole/decoders/**
       - eole/modules/**
-      - eole/ops.py
+      - eole/ops/**
+      - eole/inference_engine.py
+      - eole/server/*.py
       - eole/config/**
       - eole/predict/continuous*.py
       - eole/predict/generator.py
@@ -26,16 +32,13 @@ on:
       - eole/utils/request_cache.py
       - eole/utils/decoder_graph.py
       - eole/utils/verifier_cache.py
+      - eole/utils/inference_backends.py
+      - eole/utils/tensor_parallel.py
       - tests/test_continuous*gpu.py
       - tests/test_dflash2.py
       - tests/test_inkling2.py
       - tests/test_dspark.py
-      - eole/triton/nvfp4_moe.py
       - tests/test_native_fp4_moe.py
-      - eole/triton/looped_decode.py
-      - eole/triton/looped_decoder.py
-      - eole/triton/relative_attention.py
-      - eole/triton/block_float_moe.py
       - tests/test_qsa_and_gdn_fusions.py
       - eole/triton/**
       - tests/test_fused_decode_defaults.py
@@ -45,6 +48,8 @@ on:
       - tests/test_fp8_kv.py
       - tests/test_request_cache.py
       - csrc/**
+      - setup.py
+      - pyproject.toml
       - .github/workflows/continuous_gpu.yml
 
 permissions:
@@ -68,22 +73,75 @@ jobs:
       TRITON_DEFAULT_FP_FUSION: '1'
       MAX_JOBS: '2'
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.source_ref }}
-          persist-credentials: false
-      - name: Verify GPU environment and create isolated test environment
+      - name: Select test source
+        id: source
+        env:
+          EVENT_PR_SHA: ${{ github.event.pull_request.head.sha }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          REVIEWED_PR: ${{ inputs.pull_request_number }}
         run: |
-          "$GPU_PYTHON" -c 'import torch, flash_attn, fla; assert torch.cuda.is_available(), "CUDA GPU required"'
-          "$GPU_PYTHON" -m venv --system-site-packages "$RUNNER_TEMP/eole-gpu-tests"
-          echo "TEST_PYTHON=$RUNNER_TEMP/eole-gpu-tests/bin/python" >> "$GITHUB_ENV"
-          arch=$("$GPU_PYTHON" -c 'import torch; major, minor = torch.cuda.get_device_capability(); print(f"{major}.{minor}")')
-          echo "TORCH_CUDA_ARCH_LIST=$arch" >> "$GITHUB_ENV"
+          ref="${EVENT_PR_SHA:-$SOURCE_REF}"
+          expected_sha=""
+          if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
+            expected_sha="$ref"
+          fi
+          if [[ -n "$REVIEWED_PR" ]]; then
+            if [[ ! $REVIEWED_PR =~ ^[1-9][0-9]*$ || -z "$expected_sha" ]]; then
+              echo "::error::A fork run requires a PR number and the full reviewed commit SHA as source_ref."
+              exit 1
+            fi
+            ref="refs/pull/$REVIEWED_PR/head"
+          fi
+          printf 'ref=%s\nexpected_sha=%s\n' "$ref" "$expected_sha" >> "$GITHUB_OUTPUT"
+      - name: Checkout test source
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.ref }}
+          persist-credentials: false
+      - name: Verify the checked-out commit
+        id: commit
+        env:
+          EXPECTED_SHA: ${{ steps.source.outputs.expected_sha }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [[ -n "$EXPECTED_SHA" && "$sha" != "$EXPECTED_SHA" ]]; then
+            echo "::error::The checked-out commit $sha differs from the reviewed SHA $EXPECTED_SHA. Review the current PR head before dispatching again."
+            exit 1
+          fi
+      - name: Verify GPU environment and create isolated test environment
+        id: environment
+        run: |
+          "$GPU_PYTHON" - <<'PY'
+          import os
+          import torch
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as summary:
+              print(f"torch_version={torch.__version__}", file=summary)
+              print(f"cuda_version={torch.version.cuda}", file=summary)
+              assert torch.cuda.is_available(), "CUDA GPU required"
+              gpus = []
+              for i in range(torch.cuda.device_count()):
+                  major, minor = torch.cuda.get_device_capability(i)
+                  gpus.append(f"{i}: {torch.cuda.get_device_name(i)} (SM {major}.{minor})")
+              print("gpus=" + " / ".join(gpus), file=summary)
+
+          major, minor = torch.cuda.get_device_capability(0)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"TORCH_CUDA_ARCH_LIST={major}.{minor}", file=env)
+          PY
+          "$GPU_PYTHON" -c 'import flash_attn, fla'
+          venv="$(mktemp -d "$RUNNER_TEMP/eole-gpu-tests.XXXXXX")"
+          "$GPU_PYTHON" -m venv --system-site-packages "$venv"
+          echo "TEST_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
       - name: Install this checkout and build matching native ops
+        id: install
         run: |
           "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e .
           "$TEST_PYTHON" -m pip install pytest
       - name: Compare real decoder states, logits and scheduler output
+        id: decoder_tests
         run: |
           "$TEST_PYTHON" -m unittest -v \
             tests.test_continuous_gpu \
@@ -99,8 +157,42 @@ jobs:
             tests.test_request_cache.RequestRotaryCudaTests \
             tests.test_router_fusions
       - name: Compare the decode kernels with the aten expressions they replace
+        id: kernel_tests
         run: |
           "$TEST_PYTHON" -m pytest -q \
             tests/test_nvfp4_expert_gemv.py \
             tests/test_fused_gated_residual.py \
             tests/test_fused_decode_defaults.py
+      - name: Summarize GPU validation
+        if: always()
+        env:
+          REQUESTED_SHA: ${{ steps.source.outputs.expected_sha }}
+          CHECKED_OUT_SHA: ${{ steps.commit.outputs.sha }}
+          GPUS: ${{ steps.environment.outputs.gpus }}
+          TORCH_VERSION: ${{ steps.environment.outputs.torch_version }}
+          CUDA_VERSION: ${{ steps.environment.outputs.cuda_version }}
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+          COMMIT_RESULT: ${{ steps.commit.outcome }}
+          ENVIRONMENT_RESULT: ${{ steps.environment.outcome }}
+          INSTALL_RESULT: ${{ steps.install.outcome }}
+          DECODER_RESULT: ${{ steps.decoder_tests.outcome }}
+          KERNEL_RESULT: ${{ steps.kernel_tests.outcome }}
+        run: |
+          {
+            echo "## Continuous decoder GPU validation"
+            echo
+            printf -- '- Requested SHA: `%s`\n' "${REQUESTED_SHA:-not specified}"
+            printf -- '- Checked-out SHA: `%s`\n' "${CHECKED_OUT_SHA:-unavailable}"
+            printf -- '- Visible GPUs: %s\n' "${GPUS:-unavailable}"
+            printf -- '- PyTorch: %s\n' "${TORCH_VERSION:-unavailable}"
+            printf -- '- PyTorch CUDA build: %s\n' "${CUDA_VERSION:-unavailable}"
+            echo
+            echo '| Step | Result |'
+            echo '| --- | --- |'
+            printf '| Checkout | %s |\n' "$CHECKOUT_RESULT"
+            printf '| Commit verification | %s |\n' "$COMMIT_RESULT"
+            printf '| GPU environment | %s |\n' "$ENVIRONMENT_RESULT"
+            printf '| Native ops build | %s |\n' "$INSTALL_RESULT"
+            printf '| Decoder and scheduler tests | %s |\n' "$DECODER_RESULT"
+            printf '| Decode kernel tests | %s |\n' "$KERNEL_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"
