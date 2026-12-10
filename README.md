@@ -50,11 +50,13 @@ export EOLE_MODEL_DIR="$PWD/models"
 mkdir -p "$EOLE_MODEL_DIR"
 eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
   --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
+eole serve -c recipes/server/serve.example.yaml --check-config &&
 eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1
 ```
 
-In a second terminal, wait for the preloaded model to be ready and send a
-request:
+The configuration check verifies the checkpoint path and local runtime requirements
+without loading weights. In a second terminal, wait for the preloaded model and
+send a request.
 
 ```bash
 curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-connrefused \
@@ -66,7 +68,8 @@ curl --fail-with-body http://127.0.0.1:5000/v1/chat/completions \
 
 The response contains the generated text in `choices[0].message.content`.
 Interactive API documentation is available at `http://127.0.0.1:5000/docs`.
-The [server recipe](recipes/server/README.md) explains streaming and the supported API formats.
+See the server recipe for [quickstart troubleshooting](recipes/server/README.md#troubleshoot-the-quickstart)
+and [examples for the supported APIs](recipes/server/README.md#openai-style-chat).
 
 ## A local workspace, included
 
