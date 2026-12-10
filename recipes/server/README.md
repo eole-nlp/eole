@@ -20,6 +20,13 @@ latter is downloaded beneath `models_root`. A raw HF checkpoint is a different
 case: consult the supported-HF inference path or convert it explicitly first.
 Change both `id` and `path` in the YAML to serve another checkpoint.
 
+Before starting the server, check the recipe with
+`eole serve -c recipes/server/serve.example.yaml --check-config`.
+This reports the local checkpoint path, GPU ranks, dtype, attention backend,
+and Eole CUDA extension availability without loading the model or starting
+the server. For a Hugging Face model ID, the check skips remote metadata and
+weights.
+
 ## Browser workspace
 
 For text, terminology, subtitles and document translation, use the dedicated
