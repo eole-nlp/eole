@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "mode": "dflash2",
+  "target": {
+    "repo": "eole-nlp/Qwen3.8-27B-INT4-eole",
+    "revision": "d4a1a9ceefb98bf052a0055269655615b2426393",
+    "files_sha256": {
+      "bpe.model": "3be20cb72b2948160d9b2b3981b244d266c5331594dd1d33abeeee756d8fe221",
+      "config.json": "75201b4f9288d9df8bcff26611de6eacd39396e35e2aa919f152fcd903e7b33e",
+      "model.00.safetensors": "59da81f0c03e3f277dff3ef765d5245b90e6d03c2fd5159f1c9e31d6b41c6509",
+      "tokenizer.json": "06b9509352d2af50381ab2247e083b80d32d5c0aba91c272ca9ff729b6a0e523",
+      "tokenizer_config.json": "5f7aa0d810000c4a0940b35c8f16e56c3439260fccc13a321826ebc3ccf2501f",
+      "vocab.json": "5041453b3bc5ab8205d5cf64c5c3aa0b21f1a00c958c4f0610d1875494d34de9"
+    }
+  },
+  "drafter": {
+    "repo": "incoai/Qwen3.8-27B-DFlash2",
+    "revision": "015e795645c74b1a0eeef3b570031fb62e769bc5",
+    "files_sha256": {
+      "config.json": "873e3556509b0da06e29654ba00d4944888d4b5e8a33afde25f7eb27d321e980",
+      "model.safetensors": "67fc76d68dc5a9415511a4f394ef744d67510cd20e93b37cc2cc7d28e4bab65c"
+    },
+    "effective_config_sha256": "b75c106a7d99168813e76ca5bd42ea224e82053e866b7de98d930d36efed614f",
+    "block_size": 10,
+    "block_size_override": 10
+  },
+  "fixture": {
+    "name": "scenario_code_python",
+    "revision": "eole-v1",
+    "file_sha256": "d783c1f9658e9dbc1e162b81fcedb416ca2ddc07fc8f87132671ed510e5a83ca"
+  },
+  "prompt": "<|im_start|>system\nWrite practical Python software with clear interfaces and executable examples.<|im_end|>\n<|im_start|>user\nBuild a Python 3.11 command-line tool that inventories a photo archive. Traverse subdirectories, compute SHA-256 checksums to identify duplicate files, and store paths, sizes, and modification timestamps in SQLite. Support incremental rescans, a dry-run cleanup report, and CSV export. Never delete files automatically. Include error handling for unreadable files and paths containing Unicode, a small test suite using temporary directories, and installation instructions. Show the full contents of each file in labeled code blocks.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n",
+  "prompt_sha256": "dc85ea5d41efc73b48b18ea6d781a79e5ff33ecb45345d61c5e64e1f641012ec",
+  "settings": {
+    "compute_dtype": "bfloat16",
+    "gpu_ranks": [
+      0
+    ],
+    "world_size": 1,
+    "batch_size": 1,
+    "beam_size": 1,
+    "n_best": 1,
+    "top_k": 1,
+    "top_p": 0.0,
+    "temperature": 1.0,
+    "seed": 42,
+    "max_length": 2048,
+    "max_length_ratio": 0.0,
+    "context_length": 64000,
+    "prefill_cache_size": 0,
+    "prefill_chunk_size": 1024,
+    "self_attn_backend": "flash",
+    "kv_cache_dtype": "native",
+    "self_speculative_num_tokens": 3,
+    "dflash2_quantization": "int8",
+    "vocabulary_quantization": "int8",
+    "vocabulary_quantization_group_size": 128,
+    "fuse_kvq": true,
+    "fuse_gate": true,
+    "profile": false
+  },
+  "runtime": {
+    "eole_commit": "d6dd2cb050aa232e22e36d400b259f76df85a2c7",
+    "eole_runtime_modified": false,
+    "eole_version": "0.6.8",
+    "benchmark_script_sha256": "e2b58160cde4e51b54f504c1b1336bad2a87d2a24f6965eff368129dfabe32f5",
+    "gpu": "NVIDIA GeForce RTX 5090",
+    "gpu_memory_bytes": 33708376064,
+    "gpu_compute_capability": [
+      12,
+      0
+    ],
+    "torch": "2.15.0+cu132",
+    "cuda_build": "13.2",
+    "packages": {
+      "flash-attn": "2.8.3+cu132torch2.15",
+      "fla-core": "0.6.0",
+      "triton": "3.9.0"
+    },
+    "torch_compile": true,
+    "compile_mode": "0",
+    "triton_default_fp_fusion": "1"
+  },
+  "timing": {
+    "method": "Eole first-to-last-token decode timing; excludes prefill, first token, and warmup",
+    "warmup_runs": 1,
+    "warmup_max_tokens": 128,
+    "repetitions": [
+      {
+        "decode_tokens": 2047,
+        "decode_seconds": 8.29953129000205,
+        "decode_tokens_per_second": 246.6404340767892,
+        "wall_seconds": 8.56157879899547,
+        "speculation_mode": "dflash2",
+        "drafted_tokens": 3573,
+        "accepted_tokens": 1650
+      },
+      {
+        "decode_tokens": 2047,
+        "decode_seconds": 7.9287650890037185,
+        "decode_tokens_per_second": 258.17387411804555,
+        "wall_seconds": 8.19460008200258,
+        "speculation_mode": "dflash2",
+        "drafted_tokens": 3573,
+        "accepted_tokens": 1650
+      },
+      {
+        "decode_tokens": 2047,
+        "decode_seconds": 7.906150491995504,
+        "decode_tokens_per_second": 258.91234957802317,
+        "wall_seconds": 8.157574615004705,
+        "speculation_mode": "dflash2",
+        "drafted_tokens": 3573,
+        "accepted_tokens": 1650
+      }
+    ],
+    "median_decode_tokens_per_second": 258.17387411804555
+  },
+  "output_checks": {
+    "text_sha256": [
+      "44355eff6ed25234032ac9e7b9ead4720fc88a884e4998952ae2bccd0ff56e7a",
+      "44355eff6ed25234032ac9e7b9ead4720fc88a884e4998952ae2bccd0ff56e7a",
+      "44355eff6ed25234032ac9e7b9ead4720fc88a884e4998952ae2bccd0ff56e7a"
+    ],
+    "identical_text_across_repetitions": true
+  }
+}
