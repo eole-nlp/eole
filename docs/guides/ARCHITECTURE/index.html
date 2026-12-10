@@ -1,0 +1,440 @@
+<!doctype html>
+<html lang="en" dir="ltr" class="docs-wrapper plugin-docs plugin-id-default docs-version-current docs-doc-page docs-doc-id-guides/ARCHITECTURE" data-has-hydrated="false">
+<head>
+<meta charset="UTF-8">
+<meta name="generator" content="Docusaurus v3.10.2">
+<title data-rh="true">Architecture map | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Architecture map | Eole"><meta data-rh="true" name="description" content="Read this before the code. It answers three questions:"><meta data-rh="true" property="og:description" content="Read this before the code. It answers three questions:"><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Architecture map","item":"https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.aa073887.css">
+<script src="/eole/assets/js/runtime~main.fdb01a50.js" defer="defer"></script>
+<script src="/eole/assets/js/main.68411859.js" defer="defer"></script>
+</head>
+<body>
+<svg style="display: none;"><defs>
+<symbol id="theme-svg-external-link" viewBox="0 0 24 24"><path fill="currentColor" d="M21 13v10h-21v-19h12v2h-10v15h17v-8h2zm3-12h-10.988l4.035 4-6.977 7.07 2.828 2.828 6.977-7.07 4.125 4.172v-11z"/></symbol>
+</defs></svg>
+<script>!function(){var t=function(){try{return new URLSearchParams(window.location.search).get("docusaurus-theme")}catch(t){}}()||function(){try{return window.localStorage.getItem("theme")}catch(t){}}();document.documentElement.setAttribute("data-theme",t||(window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light")),document.documentElement.setAttribute("data-theme-choice",t||"system")}(),function(){try{const c=new URLSearchParams(window.location.search).entries();for(var[t,e]of c)if(t.startsWith("docusaurus-data-")){var a=t.replace("docusaurus-data-","data-");document.documentElement.setAttribute(a,e)}}catch(t){}}()</script><div id="__docusaurus"><link rel="preload" as="image" href="/eole/img/eole-logo.png"><div role="region" aria-label="Skip to main content"><a class="skipToContent_fXgn" href="#__docusaurus_skipToContent_fallback">Skip to main content</a></div><nav aria-label="Main" class="theme-layout-navbar navbar navbar--fixed-top"><div class="navbar__inner"><div class="theme-layout-navbar-left navbar__items"><button aria-label="Toggle navigation bar" aria-expanded="false" class="navbar__toggle clean-btn" type="button"><svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true"><path stroke="currentColor" stroke-linecap="round" stroke-miterlimit="10" stroke-width="2" d="M4 7h22M4 15h22M4 23h22"></path></svg></button><a class="navbar__brand" href="/eole/"><div class="navbar__logo"><img src="/eole/img/eole-logo.png" alt="" class="themedComponent_mlkZ themedComponent--light_NVdE"><img src="/eole/img/eole-logo.png" alt="" class="themedComponent_mlkZ themedComponent--dark_xIcU"></div><b class="navbar__title text--truncate">Eole</b></a><a class="navbar__item navbar__link" href="/eole/docs/quickstart">Quickstart</a><a class="navbar__item navbar__link" href="/eole/docs/workspace">Workspace</a><a class="navbar__item navbar__link" href="/eole/docs/recipes/">Recipes</a><a class="navbar__item navbar__link" href="/eole/docs/reference/index">Reference</a></div><div class="theme-layout-navbar-right navbar__items navbar__items--right"><a class="navbar__item navbar__link" href="/eole/docs/contributing">Contribute</a><a href="https://github.com/eole-nlp/eole" target="_blank" rel="noopener noreferrer" class="navbar__item navbar__link">GitHub<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a><div class="toggle_vylO colorModeToggle_DEke"><button class="clean-btn toggleButton_gllP toggleButtonDisabled_aARS" type="button" disabled="" title="system mode" aria-label="Switch between dark and light mode (currently system mode)"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP lightToggleIcon_pyhR"><path fill="currentColor" d="M12,9c1.65,0,3,1.35,3,3s-1.35,3-3,3s-3-1.35-3-3S10.35,9,12,9 M12,7c-2.76,0-5,2.24-5,5s2.24,5,5,5s5-2.24,5-5 S14.76,7,12,7L12,7z M2,13l2,0c0.55,0,1-0.45,1-1s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S1.45,13,2,13z M20,13l2,0c0.55,0,1-0.45,1-1 s-0.45-1-1-1l-2,0c-0.55,0-1,0.45-1,1S19.45,13,20,13z M11,2v2c0,0.55,0.45,1,1,1s1-0.45,1-1V2c0-0.55-0.45-1-1-1S11,1.45,11,2z M11,20v2c0,0.55,0.45,1,1,1s1-0.45,1-1v-2c0-0.55-0.45-1-1-1C11.45,19,11,19.45,11,20z M5.99,4.58c-0.39-0.39-1.03-0.39-1.41,0 c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0s0.39-1.03,0-1.41L5.99,4.58z M18.36,16.95 c-0.39-0.39-1.03-0.39-1.41,0c-0.39,0.39-0.39,1.03,0,1.41l1.06,1.06c0.39,0.39,1.03,0.39,1.41,0c0.39-0.39,0.39-1.03,0-1.41 L18.36,16.95z M19.42,5.99c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06c-0.39,0.39-0.39,1.03,0,1.41 s1.03,0.39,1.41,0L19.42,5.99z M7.05,18.36c0.39-0.39,0.39-1.03,0-1.41c-0.39-0.39-1.03-0.39-1.41,0l-1.06,1.06 c-0.39,0.39-0.39,1.03,0,1.41s1.03,0.39,1.41,0L7.05,18.36z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP darkToggleIcon_wfgR"><path fill="currentColor" d="M9.37,5.51C9.19,6.15,9.1,6.82,9.1,7.5c0,4.08,3.32,7.4,7.4,7.4c0.68,0,1.35-0.09,1.99-0.27C17.45,17.19,14.93,19,12,19 c-3.86,0-7-3.14-7-7C5,9.07,6.81,6.55,9.37,5.51z M12,3c-4.97,0-9,4.03-9,9s4.03,9,9,9s9-4.03,9-9c0-0.46-0.04-0.92-0.1-1.36 c-0.98,1.37-2.58,2.26-4.4,2.26c-2.98,0-5.4-2.42-5.4-5.4c0-1.81,0.89-3.42,2.26-4.4C12.92,3.04,12.46,3,12,3L12,3z"></path></svg><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" class="toggleIcon_g3eP systemToggleIcon_QzmC"><path fill="currentColor" d="m12 21c4.971 0 9-4.029 9-9s-4.029-9-9-9-9 4.029-9 9 4.029 9 9 9zm4.95-13.95c1.313 1.313 2.05 3.093 2.05 4.95s-0.738 3.637-2.05 4.95c-1.313 1.313-3.093 2.05-4.95 2.05v-14c1.857 0 3.637 0.737 4.95 2.05z"></path></svg></button></div><div class="navbarSearchContainer_Bca1"><div class="navbar__search"><span aria-label="expand searchbar" role="button" class="search-icon" tabindex="0"></span><input id="search_input_react" type="search" placeholder="Loading..." aria-label="Search" class="navbar__search-input search-bar" disabled=""></div></div></div></div><div role="presentation" class="navbar-sidebar__backdrop"></div></nav><div id="__docusaurus_skipToContent_fallback" class="theme-layout-main main-wrapper mainWrapper_z2l0"><div class="docsWrapper_hBAB"><button aria-label="Scroll back to top" class="clean-btn theme-back-to-top-button backToTopButton_sjWU" type="button"></button><div class="docRoot_UBD9"><aside class="theme-doc-sidebar-container docSidebarContainer_YfHR"><div class="sidebarViewport_aRkj"><div class="sidebar_njMd"><nav aria-label="Docs sidebar" class="menu thin-scrollbar menu_SIkG"><ul class="theme-doc-sidebar-menu menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class="menu__link" href="/eole/docs/quickstart"><span class="linkLabel_WmDU">Quickstart</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class="menu__link" href="/eole/docs/workspace"><span class="linkLabel_WmDU">Eole Workspace</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class="menu__link" href="/eole/docs/"><span class="linkLabel_WmDU">Installation and project README</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class="menu__link" href="/eole/docs/main"><span class="linkLabel_WmDU">Toolkit overview</span></a></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist" href="/eole/docs/category/recipes"><span class="categoryLinkLabel_W154">Recipes</span></a><button aria-label="Expand sidebar category &#x27;Recipes&#x27;" aria-expanded="false" type="button" class="clean-btn menu__caret"></button></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist menu__link--sublist-caret menu__link--active" role="button" aria-expanded="true" href="/eole/docs/guides/ARCHITECTURE"><span class="categoryLinkLabel_W154">Guides and validation</span></a></div><ul class="menu__list"><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link menu__link--active" aria-current="page" tabindex="0" href="/eole/docs/guides/ARCHITECTURE"><span class="linkLabel_WmDU">Architecture map</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/eole/docs/guides/"><span class="linkLabel_WmDU">Build and maintain the documentation</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/eole/docs/guides/docker"><span class="linkLabel_WmDU">Using Eole with Docker</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/eole/docs/guides/model-compatibility"><span class="linkLabel_WmDU">Model and hardware guide</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/eole/docs/guides/mtp-inference-review"><span class="linkLabel_WmDU">MTP inference: review and commit structure</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/eole/docs/guides/recipe-audit"><span class="linkLabel_WmDU">README recipe audit — 2026-10-07</span></a></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-2 menu__list-item"><a class="menu__link" tabindex="0" href="/eole/docs/guides/training-precision"><span class="linkLabel_WmDU">Training precision</span></a></li></ul></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist" href="/eole/docs/category/key-concepts"><span class="categoryLinkLabel_W154">Concepts</span></a><button aria-label="Expand sidebar category &#x27;Concepts&#x27;" aria-expanded="false" type="button" class="clean-btn menu__caret"></button></div></li><li class="theme-doc-sidebar-item-category theme-doc-sidebar-item-category-level-1 menu__list-item menu__list-item--collapsed"><div class="menu__list-item-collapsible"><a class="categoryLink_byQd menu__link menu__link--sublist" href="/eole/docs/category/frequently-asked-questions"><span class="categoryLinkLabel_W154">Frequently asked questions</span></a><button aria-label="Expand sidebar category &#x27;Frequently asked questions&#x27;" aria-expanded="false" type="button" class="clean-btn menu__caret"></button></div></li><li class="theme-doc-sidebar-item-link theme-doc-sidebar-item-link-level-1 menu__list-item"><a class="menu__link" href="/eole/docs/contributing"><span class="linkLabel_WmDU">Contributors</span></a></li></ul></nav></div></div></aside><main class="docMainContainer_TBSr"><div class="container padding-top--md padding-bottom--lg"><div class="row"><div class="col docItemCol_VOVn"><div class="docItemContainer_Djhp"><article><nav class="theme-doc-breadcrumbs breadcrumbsContainer_Z_bl" aria-label="Breadcrumbs"><ul class="breadcrumbs"><li class="breadcrumbs__item"><a aria-label="Home page" class="breadcrumbs__link" href="/eole/"><svg viewBox="0 0 24 24" class="breadcrumbHomeIcon_YNFT"><path d="M10 19v-5h4v5c0 .55.45 1 1 1h3c.55 0 1-.45 1-1v-7h1.7c.46 0 .68-.57.33-.87L12.67 3.6c-.38-.34-.96-.34-1.34 0l-8.36 7.53c-.34.3-.13.87.33.87H5v7c0 .55.45 1 1 1h3c.55 0 1-.45 1-1z" fill="currentColor"></path></svg></a></li><li class="breadcrumbs__item"><span class="breadcrumbs__link">Guides and validation</span></li><li class="breadcrumbs__item breadcrumbs__item--active"><span class="breadcrumbs__link">Architecture map</span></li></ul></nav><div class="tocCollapsible_ETCw theme-doc-toc-mobile tocMobile_ITEo"><button type="button" class="clean-btn tocCollapsibleButton_TO0P">On this page</button></div><div class="theme-doc-markdown markdown"><header><h1>Architecture map</h1></header>
+<p>Read this before the code. It answers three questions:</p>
+<ul>
+<li class="">What are the layers, and which direction may an import flow?</li>
+<li class="">Which package owns the behaviour I am looking for?</li>
+<li class="">How do I add a model, a backend or an endpoint without touching dispatch code?</li>
+</ul>
+<p>This page describes the intended structure and, where reality differs, says so
+under <a href="#known-deviations-from-the-layering" class="">Known deviations</a>. Nothing here is
+generated: edit it when the layout changes, the same way you would edit
+<code>eole/modules/README.md</code>.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="the-layers">The layers<a href="#the-layers" class="hash-link" aria-label="Direct link to The layers" title="Direct link to The layers" translate="no">​</a></h2>
+<p>Eole is a training and inference toolkit that runs the same model definitions in
+three very different hosts: a CLI training loop, a CLI inference loop, and a
+FastAPI server. The layering exists so those three hosts share model code without
+sharing control flow.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>#</th><th>Layer</th><th>Packages</th><th>Owns</th></tr></thead><tbody><tr><td>1</td><td>Schema</td><td><code>eole/config/</code>, <code>eole/constants.py</code></td><td>Pydantic config classes and enums. The single source of defaults.</td></tr><tr><td>2</td><td>Blocks</td><td><code>eole/modules/</code>, <code>eole/decoders/</code>, <code>eole/encoders/</code>, <code>eole/adapters/</code></td><td><code>nn.Module</code>s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors.</td></tr><tr><td>3</td><td>Model</td><td><code>eole/models/</code></td><td>Assembles blocks into a model, loads checkpoints, exposes <code>for_training</code> / <code>for_inference</code>.</td></tr><tr><td>4</td><td>Data and metrics</td><td><code>eole/inputters/</code>, <code>eole/transforms/</code>, <code>eole/scorers/</code></td><td>Corpora → transform pipe → numericalized batches; metric adapters.</td></tr><tr><td>5</td><td>Decoding</td><td><code>eole/predict/</code>, <code>eole/inference_engine.py</code></td><td>Search strategies, batching, streaming, the two engine façades.</td></tr><tr><td>6</td><td>Hosts</td><td><code>eole/trainer.py</code>, <code>eole/train_single.py</code>, <code>eole/trainer_rl.py</code>, <code>eole/comet_training.py</code>, <code>eole/bin/</code>, <code>eole/server/</code></td><td>Training loop; CLI; HTTP server.</td></tr><tr><td>—</td><td>Kernels</td><td><code>eole/ops/</code>, <code>eole/triton/</code>, <code>csrc/</code></td><td>CUDA/Triton entry points called from layer 2.</td></tr><tr><td>—</td><td>Cross-cutting</td><td><code>eole/utils/</code></td><td>Logging, distributed, CUDA-graph capture, caches, loss and optimizers.</td></tr></tbody></table>
+<p>Layers 1 → 6 are a stack: an import points downward. Kernels are called by layer
+2 and depend on nothing above it. <code>eole/utils/</code> is cross-cutting by design, which
+is exactly why it is the hardest package to keep honest — see the deviations.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="import-direction">Import direction<a href="#import-direction" class="hash-link" aria-label="Direct link to Import direction" title="Direct link to Import direction" translate="no">​</a></h2>
+<div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">   eole/bin/        eole/server/        trainer*.py       layer 6 - hosts</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">          \             /                   /</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">           v           v                   v</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">        eole/inference_engine.py ---&gt; eole/predict/      layer 5 - decoding</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                       \                  /</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                        v                v</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                        eole/models/                    layer 3 - assembly</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                          /        \</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                         v          v</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">              eole/decoders/      eole/encoders/        layer 2 - blocks</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">              eole/adapters/ &lt;--- eole/modules/</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                         \          /</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                          v        v</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                     eole/ops/   eole/triton/           kernels</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain" style="display:inline-block"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">   eole/config/, eole/constants.py                       layer 1 - imported by all</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">   eole/utils/                                           cross-cutting</span><br></div></code></pre></div></div>
+<p>Rules worth preserving, because each one has a concrete cost when broken:</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Rule</th><th>Why</th><th>Status</th></tr></thead><tbody><tr><td><code>config/</code> imports nothing from <code>predict</code>, <code>server</code> or <code>bin</code></td><td>Config must be usable by tests, docs and tools without pulling in torch model code</td><td>Holds</td></tr><tr><td><code>predict/</code> never imports <code>server/</code></td><td>Decoding must be reusable outside HTTP</td><td>Holds</td></tr><tr><td><code>server/</code> and <code>bin/</code> own process lifecycle and host-specific I/O</td><td>Keeps the model library reusable across hosts</td><td>Partly — see deviations</td></tr><tr><td><code>models/</code> never imports <code>bin/</code></td><td>A library must not depend on its CLI</td><td>Holds</td></tr><tr><td><code>utils/</code> imports only stdlib + <code>config</code> + <code>constants</code></td><td>Everything imports <code>utils/</code>; upward imports there create cycles</td><td><strong>Violated</strong> in several modules</td></tr></tbody></table>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="package-by-package">Package by package<a href="#package-by-package" class="hash-link" aria-label="Direct link to Package by package" title="Direct link to Package by package" translate="no">​</a></h2>
+<p><code>eole/config/</code>
+: Pydantic v2 models, all inheriting <code>Config</code> (<code>config/config.py</code>), which pins
+<code>extra=&quot;forbid&quot;</code> and <code>validate_assignment=True</code>. One class per bin —
+<code>TrainConfig</code>, <code>PredictConfig</code>, <code>BuildVocabConfig</code> in <code>config/run.py</code> — composed
+by multiple inheritance from smaller mixins (<code>RunningConfig</code>, <code>DecodingConfig</code>,
+<code>LoRAConfig</code>, <code>QuantizeConfig</code>, <code>LoggingConfig</code>). Model architectures are
+subclasses in <code>config/models.py</code>, collected into a discriminated union
+<code>ModelConfig</code> keyed on the <code>architecture</code> field; <code>build_model_config</code> is that
+union&#x27;s validator. <code>config/cli.py</code> turns a config class into argparse flags.
+Precedence, weakest to strongest: pydantic defaults, then the checkpoint&#x27;s
+<code>config.json</code> (which only fills fields you did not set), then YAML, then a flag
+passed explicitly on the command line. Nested fields cannot be overridden from
+the CLI; <code>docs/source/Config/config.md</code> covers which ones can.</p>
+<p><code>eole/models/</code>
+: The assembly layer. <code>models/model.py</code> holds <code>BaseModel</code> plus one class per
+topology (<code>EncoderDecoderModel</code>, <code>DecoderModel</code>, <code>EncoderModel</code>,
+<code>EncoderDecoderScoringModel</code>, <code>EncoderScoringModel</code>, and the vision/audio
+variants), the <code>build_*</code> factories, the checkpoint loader, and
+<code>get_model_class()</code>, which maps a config to a class. <code>models/hf_loader.py</code>
+remaps Hugging Face tensors in memory. It shares the architecture, tensor,
+and tokenizer tables in <code>models/hf_mappings.py</code> with the HF converter.
+<code>models/hf_config.py</code> translates HF model settings and quantization metadata
+for both paths. <code>models/hf_tokenizer_assets.py</code> imports HF tokenizer metadata
+and builds tokenizer assets for direct loading and HF and COMET conversion.
+<code>models/hf_checkpoint.py</code> resolves and reads HF checkpoints with packed
+tensor adapters from <code>models/hf_compressed_checkpoint.py</code>. The HF converter
+uses these readers and writes the Eole output shards.
+<code>models/model_saver.py</code> writes checkpoints, and <code>models/hf_resolver.py</code>
+decides whether a repo ID is a pre-converted Eole repository.</p>
+<p><code>eole/decoders/</code> and <code>eole/encoders/</code>
+: The layer stacks. <code>decoders/transformer.py</code> is the main one: it owns the
+forward dispatch, the CUDA-graph replay and the looped-decoder schedule. The
+rest of the decoder is one concern per file: <code>transformer_layer.py</code> is the
+layer that gets stacked (the MTP head reuses it too), <code>attn_masks.py</code> builds
+the causal, image-aware and chunked-prefill masks, <code>kv_cache.py</code> allocates,
+grows and releases the per-layer caches, and <code>chunked_prefill.py</code> runs a long
+prefill in windows with the optional prefill cache. Those three are mixins, so
+their methods still read <code>self</code> exactly as they did inline.
+<code>encoders/vision.py</code>, <code>encoders/audio.py</code> and <code>encoders/deepseek_sam.py</code> are
+the multimodal encoders. <code>str2enc</code> and <code>str2dec</code> in the package <code>__init__.py</code>
+are the type → class tables used by the model builders.</p>
+<p><code>eole/adapters/</code>
+: Vision→text projectors feeding a text decoder, registered in <code>str2adapter</code>.</p>
+<p><code>eole/modules/</code>
+: The building blocks, split by concern. <strong>Start with
+<a href="https://github.com/eole-nlp/eole/blob/main/eole/modules/README.md" target="_blank" rel="noopener noreferrer" class=""><code>eole/modules/README.md</code></a></strong> — it documents the layout,
+the layering rules, and the <code>modules/</code> vs <code>utils/</code> boundary better than this page
+can. Three registries live here: <code>QUANT_BACKENDS</code> (<code>modules/quant/__init__.py</code>),
+<code>EXPERT_EXECUTORS</code> (<code>modules/moe/expert_execution.py</code>), and the kernel dispatch
+in <code>modules/gdn/kernels.py</code>.</p>
+<p><code>eole/ops/</code> and <code>eole/triton/</code> and <code>csrc/</code>
+: Kernel surfaces. <code>csrc/</code> builds the <code>eole._ops</code> extension (RMSNorm, rotary,
+fused activations, Marlin GEMMs); <code>eole/ops/__init__.py</code> is the Python facade
+that resolves each op to the extension, a torch fallback, or a <code>custom_op</code>
+registration needed by <code>torch.compile</code>; <code>eole/triton/</code> holds the Triton kernels.
+Layer 2 code imports from <code>eole.ops</code>, never from <code>csrc/</code> directly.</p>
+<p><code>eole/inputters/</code>
+: Everything between a file on disk and a batch tensor: corpus readers
+(<code>text_corpus.py</code>, <code>audio_corpus.py</code>, <code>image_utils.py</code>), tokenization helpers
+(<code>text_utils.py</code>), vocabulary construction (<code>inputter.py</code>), vocabulary I/O
+(<code>vocab_io.py</code>), and the dynamic batch iterator (<code>dynamic_iterator.py</code>). The
+package name is inherited from OpenNMT-py
+and no longer describes it well: nothing here &quot;inputs&quot;.</p>
+<p><code>eole/transforms/</code>
+: Corpus-level text pre/post-processing. Each transform registers itself with
+<code>@register_transform(&quot;name&quot;)</code> into <code>AVAILABLE_TRANSFORMS</code>; the configured list
+runs through <code>TransformPipe</code>. Order matters and is currently enforced by
+per-transform assertions.</p>
+<p><code>eole/scorers/</code>
+: Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
+<code>@register_scorer</code> into <code>AVAILABLE_SCORERS</code>, so a metric can be used both for
+validation and for scoring models.</p>
+<p><code>eole/utils/</code>
+: Cross-cutting runtime: <code>logging.py</code>, <code>misc.py</code> (device/dtype/path helpers),
+<code>distributed*.py</code>, <code>decoder_graph.py</code> (CUDA-graph capture for the decoder),
+the caches (<code>request_cache.py</code>, <code>verifier_cache.py</code>), plus training-side pieces
+(<code>loss.py</code>, <code>optimizers.py</code>, <code>earlystopping.py</code>, <code>statistics.py</code>,
+<code>report_manager.py</code>, <code>rl_loss.py</code>) and scorer plumbing (<code>scorer.py</code>,
+<code>comet_scorer.py</code>, <code>scoring_utils.py</code>). Treat additions here with suspicion: a
+new module in <code>utils/</code> is usually a module that should live in a layer.</p>
+<p><code>eole/predict/</code>
+: Decoding. <code>decode_strategy.py</code> + <code>greedy_search.py</code> + <code>beam_search.py</code> implement
+search; <code>prediction.py</code> holds the batched result type; <code>generator.py</code>,
+<code>translator.py</code>, <code>encoder.py</code>, <code>audio_predictor.py</code> and the two scorer
+predictors are the per-task drivers; <code>continuous*.py</code> are the continuous-batching
+runners; <code>streamer.py</code> pushes tokens out while decoding.</p>
+<p><code>eole/inference_engine.py</code>
+: The façade the hosts actually call. <code>InferenceEnginePY</code> drives <code>eole/predict/</code>;
+<code>InferenceEngineCT2</code> drives the optional CTranslate2 backend
+(<code>--engine ct2</code>). The CLI <code>predict</code>, the server, and the <code>eole/bin/tools/*</code>
+evaluation scripts all go through here.</p>
+<p><code>eole/server/</code>
+: FastAPI application. <code>app.py::create_app</code> builds the app and calls the
+<code>register_*</code> functions, one per protocol or workspace page
+(<code>openai_chat.py</code>, <code>anthropic.py</code>, <code>responses.py</code>, <code>ui*.py</code>). <code>model.py</code> owns
+model lifecycle and the request queue, and exposes <code>require_model()</code>, the one
+404 every route raises for an unknown model; <code>continuous.py</code> runs the
+continuous batching loop; <code>output_parser.py</code> holds the incremental scanner
+shared by the chat and Responses streamers (one loop, two policies);
+<code>streaming.py</code>, <code>lifecycle.py</code>, <code>tool_parsing.py</code>, <code>utils.py</code> are the shared
+helpers.</p>
+<p><code>eole/bin/</code>
+: The CLI. Each command family declares its commands in its own manifest,
+<code>eole/bin/&lt;group&gt;/__init__.py</code>: the name typed on the command line, the module
+and class that implement it, and its one-line help. <code>eole/bin/__init__.py</code>
+concatenates the manifests into <code>COMMANDS</code>, <code>main.py</code> builds the argparse tree
+from it, and <code>tests/test_bin_registry.py</code> keeps the manifests in sync with
+the modules on disk. Name and help live in the manifest rather than on the
+class because importing a command module costs seconds, and <code>main.py</code> imports
+only the selected one — that is what keeps <code>eole --help</code> free of torch. <code>run/</code>
+holds the four user-facing verbs (<code>train</code>, <code>predict</code>, <code>build_vocab</code>, <code>serve</code>);
+<code>convert/</code> holds the HF/GGUF/COMET/MetricX checkpoint converters; <code>model/</code> holds
+checkpoint utilities; <code>tools/</code> holds standalone evaluation scripts. <strong>Note:</strong>
+despite the name, <code>bin/convert/</code> and <code>bin/tools/</code> also contain reusable library
+code — see the deviations.</p>
+<p><code>tests/</code>
+: The test suite, run with <code>pytest</code> from the repository root. It sits beside
+<code>eole/</code> rather than inside it: <code>find_packages()</code> excludes it and <code>MANIFEST.in</code>
+prunes it, so neither the wheel nor the sdist ships test code or fixtures.
+It keeps an <code>__init__.py</code> on purpose — the GPU workflow selects tests as
+<code>python -m unittest tests.test_x</code>, and a namespace package would lose that
+selector to any installed <code>tests</code> package. Module paths are one level
+shallower than they look — <code>Path(__file__).parents[1]</code> is the repository root,
+<code>parents[0]</code> is <code>tests/</code>.</p>
+<p>Root modules
+: <code>eole/__init__.py</code> reads the <code>EOLE_*</code> environment switches and sets the Triton
+cache directory; <code>constants.py</code> holds the enums and token defaults;
+<code>trainer.py</code> is the training loop; <code>train_single.py</code> is one process&#x27;s
+initialisation; <code>trainer_rl.py</code> subclasses <code>Trainer</code> for REINFORCE;
+<code>comet_training.py</code> fits a native COMET scoring head.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="registries-how-to-extend-without-editing-dispatch">Registries: how to extend without editing dispatch<a href="#registries-how-to-extend-without-editing-dispatch" class="hash-link" aria-label="Direct link to Registries: how to extend without editing dispatch" title="Direct link to Registries: how to extend without editing dispatch" translate="no">​</a></h2>
+<p>Every extensible axis is a dict or a decorator, not an <code>if/elif</code>. Use the same
+pattern for anything new.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>To extend</th><th>Register in</th><th>Symbol</th></tr></thead><tbody><tr><td>Encoder type</td><td><code>eole/encoders/__init__.py</code></td><td><code>str2enc</code></td></tr><tr><td>Decoder type</td><td><code>eole/decoders/__init__.py</code></td><td><code>str2dec</code></td></tr><tr><td>Vision→text projector</td><td><code>eole/adapters/__init__.py</code></td><td><code>str2adapter</code></td></tr><tr><td>Model architecture</td><td><code>eole/config/models.py</code></td><td><code>ModelConfig</code> union + <code>build_model_config</code></td></tr><tr><td>CLI command</td><td><code>eole/bin/&lt;group&gt;/__init__.py</code></td><td><code>COMMANDS</code></td></tr><tr><td>Text transform</td><td><code>eole/transforms/&lt;file&gt;.py</code></td><td><code>@register_transform(&quot;name&quot;)</code></td></tr><tr><td>Metric</td><td><code>eole/scorers/&lt;file&gt;.py</code></td><td><code>@register_scorer(&quot;name&quot;)</code></td></tr><tr><td>Quantized weight format</td><td><code>eole/modules/quant/__init__.py</code></td><td><code>QUANT_BACKENDS</code> / <code>register_quant_backend</code></td></tr><tr><td>MoE expert execution backend</td><td><code>eole/modules/moe/expert_execution.py</code></td><td><code>EXPERT_EXECUTORS</code></td></tr><tr><td>Fused activation</td><td><code>eole/constants.py</code></td><td><code>ACTIVATION_FUNCTIONS</code></td></tr></tbody></table>
+<p><code>EXPERT_EXECUTORS</code> is the reference implementation of the pattern: a factory dict,
+a lookup in <code>build_expert_executor</code>, and an error message that lists the valid
+keys. Copy that shape.</p>
+<p>Adding an architecture is the one case that still needs several edits, because
+per-architecture knowledge is spread over <code>config/models.py</code>,
+<code>models/hf_mappings.py</code> and <code>bin/convert/convert_gguf.py</code>. Expect to touch
+all three.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="two-traces">Two traces<a href="#two-traces" class="hash-link" aria-label="Direct link to Two traces" title="Direct link to Two traces" translate="no">​</a></h2>
+<p><strong>Training, <code>eole train -config recipe.yaml</code></strong></p>
+<ol>
+<li class=""><code>eole/bin/main.py</code> dispatches to <code>bin/run/train.py::Train.run</code>.</li>
+<li class=""><code>RunBin.build_config</code> merges YAML, non-default CLI flags, and the checkpoint&#x27;s
+<code>config.json</code> into a <code>TrainConfig</code>.</li>
+<li class=""><code>TrainingOrchestrator</code> picks single-GPU / multi-process / CPU and calls
+<code>train(config)</code>.</li>
+<li class=""><code>train_single.py::main</code> initialises the process: logging, seeds, metadata,
+vocabs, transform pipe, then <code>BaseModel.for_training</code> and the batch iterators.</li>
+<li class=""><code>trainer.py::Trainer.train</code> runs the loop: forward → <code>utils/loss.py</code> →
+optimiser/AMP → validation → <code>ModelSaver</code>.</li>
+</ol>
+<p><strong>Serving, <code>POST /v1/chat/completions</code></strong></p>
+<ol>
+<li class=""><code>eole serve -c server_conf.yaml</code> → <code>bin/run/serve.py::Serve.run</code> →
+<code>server/app.py::create_app</code>, which loads the configured models and calls
+<code>register_openai_chat</code> (and the other protocol registrars).</li>
+<li class="">The route resolves the model on <code>server/model.py::Server</code>, which owns the
+request queue.</li>
+<li class=""><code>server/continuous.py</code> batches requests and calls
+<code>inference_engine.py::InferenceEnginePY</code>.</li>
+<li class="">That builds a batch through <code>eole/inputters/</code>, applies the chat template, and
+hands off to <code>eole/predict/generator.py::GeneratorLM</code>.</li>
+<li class="">Tokens stream back through <code>predict/streamer.py</code> into the protocol adapter,
+which re-serialises them in OpenAI (or Anthropic, or Responses) shape.</li>
+</ol>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="where-do-i-add">Where do I add…<a href="#where-do-i-add" class="hash-link" aria-label="Direct link to Where do I add…" title="Direct link to Where do I add…" translate="no">​</a></h2>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Task</th><th>Start here</th></tr></thead><tbody><tr><td>A new model architecture</td><td><code>config/models.py</code> (new config + add to <code>ModelConfig</code>), <code>models/model.py</code> (<code>get_model_class</code> + a model class if the topology is new), <code>models/hf_mappings.py</code></td></tr><tr><td>A new attention variant</td><td><code>modules/attention/</code>, then the dispatch in <code>decoders/transformer.py</code></td></tr><tr><td>A new quantization format</td><td><code>modules/quant/</code> (<code>QUANT_BACKENDS</code>) plus a kernel in <code>csrc/quantization/</code> or <code>eole/triton/</code></td></tr><tr><td>A new MoE execution backend</td><td><code>modules/moe/expert_execution.py</code> (<code>EXPERT_EXECUTORS</code>)</td></tr><tr><td>A new search strategy</td><td><code>predict/decode_strategy.py</code> subclass, then the branch that builds it in <code>build_decode_strategy()</code></td></tr><tr><td>A new protocol endpoint</td><td><code>server/&lt;protocol&gt;.py</code> with a <code>register_&lt;protocol&gt;(app, server)</code> function, wired in <code>server/app.py::create_app</code></td></tr><tr><td>A new CLI command</td><td>a module under <code>eole/bin/&lt;group&gt;/</code> with <code>add_args</code> and <code>run</code>, plus an entry in that family&#x27;s <code>COMMANDS</code> manifest</td></tr><tr><td>A new text transform</td><td><code>transforms/&lt;name&gt;.py</code> with <code>@register_transform</code>, then document it in <code>docs/source/Config/transforms.rst</code></td></tr><tr><td>A new metric</td><td><code>scorers/&lt;name&gt;.py</code> with <code>@register_scorer</code></td></tr></tbody></table>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="known-deviations-from-the-layering">Known deviations from the layering<a href="#known-deviations-from-the-layering" class="hash-link" aria-label="Direct link to Known deviations from the layering" title="Direct link to Known deviations from the layering" translate="no">​</a></h2>
+<p>These are real today. Listing them keeps the rest of this page trustworthy.</p>
+<ul>
+<li class=""><code>utils/</code> imports <code>predict/</code> (via <code>distributed_workers.py</code>, <code>generate_utils.py</code>,
+<code>scoring_utils.py</code> and others), so <code>utils/</code> is not a leaf. Expect import cycles
+if you add to it.</li>
+<li class=""><code>decoders/ensemble.py</code> contains <code>EnsembleModel</code>, which is a <em>model</em>, not a
+decoder, and is not reachable from <code>str2dec</code>.</li>
+<li class=""><code>inference_engine.py</code> imports <code>server/continuous.py</code> lazily, so the layer-5
+façade depends on a layer-6 host.</li>
+<li class=""><code>eole/models/__init__.py</code> is empty, so <code>get_model_class</code> and the model classes
+must be imported from <code>eole.models.model</code>.</li>
+<li class=""><code>modules/legacy/</code> is not uniformly legacy: <code>stacked_rnn.py</code> backs the default
+RNN path and <code>sparse_activations.py</code> is used by live attention code.</li>
+<li class=""><code>ops/__init__.py</code> resolves one name across several implementations at import
+time, and <code>_CPP_OPS_AVAILABLE</code> means &quot;extension imported <strong>and</strong> CUDA present&quot;.</li>
+</ul>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="further-reading">Further reading<a href="#further-reading" class="hash-link" aria-label="Direct link to Further reading" title="Direct link to Further reading" translate="no">​</a></h2>
+<ul>
+<li class=""><a href="https://github.com/eole-nlp/eole/blob/main/eole/modules/README.md" target="_blank" rel="noopener noreferrer" class=""><code>eole/modules/README.md</code></a> — block layout and
+layering rules for <code>modules/</code>.</li>
+<li class=""><a href="https://github.com/eole-nlp/eole/blob/main/docs/source/Config/config.md" target="_blank" rel="noopener noreferrer" class=""><code>docs/source/Config/config.md</code></a> — config precedence.</li>
+<li class=""><a href="https://github.com/eole-nlp/eole/blob/main/docs/source/Config/transforms.rst" target="_blank" rel="noopener noreferrer" class=""><code>docs/source/Config/transforms.rst</code></a> —
+auto-generated field reference for the transform <em>config</em> classes. The registry
+names you write in YAML (<code>bart</code>, <code>switchout</code>, <code>onmt_tokenize</code>, …) are declared
+with <code>@register_transform</code> in <code>eole/transforms/</code>.</li>
+<li class=""><a class="" href="/eole/docs/contributing"><code>CONTRIBUTING.md</code></a> — docstring conventions and the
+pre-PR checklist.</li>
+<li class=""><a class="" href="/eole/docs/recipes/"><code>recipes/README.md</code></a> — task-oriented, end-to-end
+examples.</li>
+</ul></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/eole-nlp/eole/edit/main/docs/ARCHITECTURE.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/eole/docs/recipes/wmt17/"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Train a Transformer for English–German translation</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/eole/docs/guides/"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Build and maintain the documentation</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#the-layers" class="table-of-contents__link toc-highlight">The layers</a></li><li><a href="#import-direction" class="table-of-contents__link toc-highlight">Import direction</a></li><li><a href="#package-by-package" class="table-of-contents__link toc-highlight">Package by package</a></li><li><a href="#registries-how-to-extend-without-editing-dispatch" class="table-of-contents__link toc-highlight">Registries: how to extend without editing dispatch</a></li><li><a href="#two-traces" class="table-of-contents__link toc-highlight">Two traces</a></li><li><a href="#where-do-i-add" class="table-of-contents__link toc-highlight">Where do I add…</a></li><li><a href="#known-deviations-from-the-layering" class="table-of-contents__link toc-highlight">Known deviations from the layering</a></li><li><a href="#further-reading" class="table-of-contents__link toc-highlight">Further reading</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Use Eole</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/eole/docs/quickstart">Quickstart</a></li><li class="footer__item"><a class="footer__link-item" href="/eole/docs/workspace">Workspace</a></li><li class="footer__item"><a class="footer__link-item" href="/eole/docs/recipes/">Recipes</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Build with Eole</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/eole/docs/contributing">Contributor guide</a></li><li class="footer__item"><a href="https://github.com/eole-nlp/eole/discussions" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub discussions<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://github.com/eole-nlp/eole" target="_blank" rel="noopener noreferrer" class="footer__link-item">Source code<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Eole is open source under the MIT license.</div></div></div></footer></div>
+</body>
+</html>
