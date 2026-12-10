@@ -1,11 +1,21 @@
 # Contributors
 
-EOLE is a community developed project and we love developer contributions.
+You can contribute a recipe, report a model compatibility issue, improve the
+docs, or change the toolkit. For a question about setup or usage, start a
+[discussion](https://github.com/eole-nlp/eole/discussions). For a reproducible
+bug, [open an issue](https://github.com/eole-nlp/eole/issues/new/choose) with
+the Eole version, command or config, and error output.
+
+## Your first pull request
+
+- **Docs or recipes** · Update the Markdown beside the config or example it
+  describes. Follow the [documentation build guide](docs/README.md)
+  to preview the site and check links.
+- **Toolkit or workspace code** · Use the [architecture map](docs/ARCHITECTURE.md)
+  to find where a model, backend, or endpoint belongs. Run the contributor checks
+  below before opening your PR.
 
 ## Guidelines
-Start with the [architecture map](docs/ARCHITECTURE.md): it describes the package
-layout, the import direction each layer may use, and where a new model, backend or
-endpoint belongs.
 
 ### Run the contributor checks
 
