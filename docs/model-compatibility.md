@@ -1,0 +1,20 @@
+# Model and hardware guide
+
+Choose a checkpoint for the task you want to run. The settings below describe
+the linked examples. A tested GPU identifies the setup used for the reported
+result. Weight sizes describe checkpoint storage, and inference also needs
+memory for activations, caches, and backend workspaces.
+
+| Task | Checkpoint and loading path | Runtime setup | Verification and recipe |
+| --- | --- | --- | --- |
+| Small chat model | `Qwen/Qwen3.5-0.8B`. Use the HF ID directly for CLI prediction, or convert it to Eole for the server quickstart. | NVIDIA GPU with BF16 support and PyTorch attention. | Example configs checked in the [recipe audit](recipe-audit.md). [Direct HF prediction](../recipes/hf/README.md) · [Serve the converted checkpoint](../README.md#quickstart-serve-a-small-chat-model) |
+| High-throughput chat and text generation | `eole-nlp/Qwen3.8-27B-INT4-eole` is the pre-converted package for `RedHatAI/Qwen3.8-27B-INT4`. | Eole's Marlin CUDA extension, FlashAttention and hybrid-attention kernels as configured in the recipe. DFlash2 also loads a drafter. | DFlash2 decode benchmark on an RTX 5090 (32 GB), batch one, with 64,000-token context capacity. [Model setup](../recipes/qwen38/README.md#hardware-and-checkpoint) · [Benchmark](../recipes/qwen38/dflash2/README.md) |
+| Translate text and documents | Download `eole-nlp/Hy-MT2-7B-eole`, or convert `tencent/Hy-MT2-7B`. | BF16, FlashAttention, packed projections, and a 16,384-token context in the workspace recipe. About 14 GB of weights. | Workspace translation tested on one RTX 5090. [Translation setup](../recipes/translation/README.md#showcase-hy-mt2-7b) |
+| Estimate translation quality without references | Use `eole-nlp/wmt26-cometkiwi-eole-fp16` directly with the native Eole scorer. | Source and translation inputs. The example uses FP16 and PyTorch attention on one NVIDIA GPU. | Held-out WMT26 News and Software evaluation and native score checks. [Scoring command](../recipes/scoring/comet26/README.md#score-translations-with-native-eole) · [Results](../recipes/scoring/comet26/RESULTS.md) |
+| Score translations with optional human references | Use [`eole-nlp/xcomet26-xxl-eole-fp16`](https://huggingface.co/eole-nlp/xcomet26-xxl-eole-fp16) directly with the native Eole scorer. | FP16 and PyTorch attention on one NVIDIA GPU in the example, with batch size one. About 21.4 GB of weights on disk. | Both reference-free and reference-based scoring evaluated on the WMT26 holdouts, with native score checks. [Scoring command](../recipes/scoring/comet26/README.md#score-translations-with-native-eole) · [Results](../recipes/scoring/comet26/RESULTS.md) |
+| Extract text from images or PDFs | Download `eole-nlp/DeepSeek-OCR-eole`, or convert `deepseek-ai/DeepSeek-OCR`. | BF16 on NVIDIA with FlashAttention in the example. PDF handling also needs PyMuPDF and img2pdf for the CLI helper. | Documents (OCR) tested as part of the [RTX 5090 workspace showcase](../recipes/ui/README.md#combined-showcase-chat-translate-documents-ocr-and-knowledge-rag). [Standalone image and PDF commands](../recipes/deepseekocr/README.md) |
+| Transcribe English audio | Convert `openai/whisper-base.en` to Eole and point the prediction YAML at the converted directory. | One NVIDIA GPU and FFmpeg libraries for audio decoding with TorchCodec. | Prediction config checked in the [recipe audit](recipe-audit.md). [Whisper recipe](../recipes/whisper/README.md#quick-start) |
+
+For a browser setup, use the [local workspace](../recipes/ui/README.md) or
+the [RunPod deployment](../recipes/runpod/README.md). For other supported
+checkpoints and configurations, browse the [recipe index](../recipes/README.md).
