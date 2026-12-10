@@ -10,7 +10,7 @@ import eole
 from eole.config.inference import DecodingConfig
 from eole.constants import DefaultTokens
 from eole.server.ui import register_ui
-from eole.server.model import Server
+from eole.server.model import Server, require_model
 from eole.server.lifecycle import ModelLifecycleMiddleware
 from eole.server.openai_chat import register_openai_chat
 from eole.server.anthropic import register_anthropic
@@ -151,6 +151,7 @@ class AppRoutes:
         """
         Unload a specific model.
         """
+        require_model(self.server, model_id)
         await self.server.unload_model(model_id)
 
     def health(self):
@@ -193,6 +194,7 @@ class AppRoutes:
         else:  # ChatRequest
             inputs = request.messages
         model_id = request.model
+        require_model(self.server, model_id)
         # automatically grab anything that is not model/inputs
         # (we could probably rely on pydantic model once properly implemented)
         non_settings_keys = ["inputs", "messages", "model"]
