@@ -71,6 +71,16 @@ jobs:
                 if path.is_file() and path.as_posix() not in names:
                     raise SystemExit(f"Missing CUDA build source: {path}")
         PY
+    - name: Smoke-test the wheel outside the checkout
+      run: |
+        wheel=( "$PWD"/dist/*.whl )
+        smoke_dir="$(mktemp -d "$RUNNER_TEMP/eole-wheel.XXXXXX")"
+        python -m venv "$smoke_dir/venv"
+        cd "$smoke_dir"
+        "$smoke_dir/venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16"
+        "$smoke_dir/venv/bin/python" -m pip install "${wheel[0]}"
+        "$smoke_dir/venv/bin/eole" --help
+        "$smoke_dir/venv/bin/eole" predict --help
     - name: Publish release to PyPi
       uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
       with:

@@ -42,6 +42,23 @@ jobs:
     - name: Recipes config check
       run: |
         python tests/test_recipes.py recipes
+    - name: Run the CPU translation quickstart
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+        EOLE_TORCH_COMPILE: "0"
+        OMP_NUM_THREADS: "4"
+      run: |
+        export WMT17_RUN="$(mktemp -d "$RUNNER_TEMP/wmt17-smoke.XXXXXX")"
+        cat recipes/wmt17/smoke/train.en recipes/wmt17/smoke/train.de \
+          | subword-nmt learn-bpe -s 64 > "$WMT17_RUN/codes"
+        eole build_vocab -c recipes/wmt17/smoke.yaml --n_sample -1 --num_threads 1
+        eole train -c recipes/wmt17/smoke.yaml
+        eole predict --model_path "$WMT17_RUN/model/step_600" \
+          --src recipes/wmt17/smoke/test.en --output "$WMT17_RUN/test.hyp.de" \
+          --beam_size 2 --max_length 20 --compute_dtype fp32
+        test "$(wc -l < "$WMT17_RUN/test.hyp.de")" -eq "$(wc -l < recipes/wmt17/smoke/test.en)"
+        sacrebleu recipes/wmt17/smoke/test.de --input "$WMT17_RUN/test.hyp.de" \
+          --tokenize none --metrics bleu chrf
     - name: Test vocabulary build
       run: |
         python eole/bin/main.py build_vocab \
