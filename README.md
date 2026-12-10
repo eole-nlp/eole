@@ -118,7 +118,8 @@ acceptance and workload. See the [recipe](recipes/qwen38/dflash2/README.md) for
 settings, supported scope and numerical limitations. All rows were rerun with
 PyTorch 2.15.0 / Triton 3.9.0 and `TRITON_DEFAULT_FP_FUSION=1`.
 See the [block-size sweep](recipes/qwen38/dflash2/README.md#block-size-sweep)
-for the comparison of six through ten draft tokens.
+for the comparison of six through ten draft tokens. The recipe includes
+[commands and JSON reports for a pinned code comparison](recipes/qwen38/dflash2/README.md#reproduce-the-pinned-code-comparison).
 
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.

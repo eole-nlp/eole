@@ -137,6 +137,47 @@ Compilation and kernel substitutions can change rounding, proposal acceptance
 and generated sequences. These are observed end-to-end results, not isolated
 kernel speedups. No quality evaluation was performed.
 
+## Reproduce the pinned code comparison
+
+From the repository root, use an Eole installation with DFlash2 CUDA support.
+The commands use the same Python fixture, INT8 vocabulary head, context
+capacity and output cap as the code column above. Set aside GPU 0 for both runs.
+
+```bash
+target=eole-nlp/Qwen3.8-27B-INT4-eole
+target_rev=d4a1a9ceefb98bf052a0055269655615b2426393
+drafter=incoai/Qwen3.8-27B-DFlash2
+drafter_rev=015e795645c74b1a0eeef3b570031fb62e769bc5
+
+hf download "$target" --revision "$target_rev" --local-dir checkpoints/qwen38-int4
+hf download "$drafter" config.json model.safetensors --revision "$drafter_rev" \
+  --local-dir checkpoints/qwen38-dflash2
+
+export EOLE_TORCH_COMPILE=1 EOLE_COMPILE_MODE=0 TRITON_DEFAULT_FP_FUSION=1
+common=(--model checkpoints/qwen38-int4 --target-origin "$target@$target_rev"
+        --fixture scenario_code_python --vocabulary-quantization int8
+        --context-length 64000 --max-tokens 2048 --warmup-tokens 128 --repeats 3)
+
+python recipes/qwen38/dflash2.py "${common[@]}" --mode none \
+  --output runs/dflash2-code-baseline.json
+python recipes/qwen38/dflash2.py "${common[@]}" --mode dflash2 \
+  --drafter checkpoints/qwen38-dflash2 --drafter-origin "$drafter@$drafter_rev" \
+  --drafter-quantization int8 --block-size 10 --output runs/dflash2-code-block10.json
+```
+
+The block-size override uses a temporary configuration and leaves the checkpoint
+as downloaded. Each JSON report records the supplied source revisions, local
+artifact hashes, runtime and per-run timing. Decode throughput starts after the
+first token and excludes the separate warmup request. Output hashes let you check
+whether repeated runs produced the same text. These runs use Eole's built-in
+timing, which also collects speculative phase timings in DFlash2 mode.
+
+On an RTX 5090 at Eole commit `d6dd2cb0`, the [greedy baseline](code-baseline-result.json)
+measured **75.5 tokens/s** and [DFlash2 block 10](code-block10-result.json) measured
+**258.2 tokens/s** (3.42×). Each mode repeated its own output across all three runs,
+and the two modes generated different continuations. The matched table above
+records the earlier run from #505.
+
 ## Historical PyTorch 2.14.1 / Triton 3.8 results
 
 The tables below predate the full PyTorch 2.15 rerun above. They are retained
