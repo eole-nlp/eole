@@ -90,7 +90,8 @@ Rules worth preserving, because each one has a concrete cost when broken:
   remaps Hugging Face tensors in memory. It shares the architecture, tensor,
   and tokenizer tables in `models/hf_mappings.py` with the HF converter.
   `models/hf_config.py` translates HF model settings and quantization metadata
-  for both paths.
+  for both paths. `models/hf_tokenizer_assets.py` imports HF tokenizer metadata
+  and builds tokenizer assets for direct loading and HF and COMET conversion.
   `models/model_saver.py` writes checkpoints, and `models/hf_resolver.py`
   decides whether a repo ID is a pre-converted Eole repository.
 
@@ -128,8 +129,9 @@ Rules worth preserving, because each one has a concrete cost when broken:
 `eole/inputters/`
 : Everything between a file on disk and a batch tensor: corpus readers
   (`text_corpus.py`, `audio_corpus.py`, `image_utils.py`), tokenization helpers
-  (`text_utils.py`), vocab file I/O (`inputter.py`), and the dynamic batch
-  iterator (`dynamic_iterator.py`). The package name is inherited from OpenNMT-py
+  (`text_utils.py`), vocabulary construction (`inputter.py`), vocabulary I/O
+  (`vocab_io.py`), and the dynamic batch iterator (`dynamic_iterator.py`). The
+  package name is inherited from OpenNMT-py
   and no longer describes it well: nothing here "inputs".
 
 `eole/transforms/`
@@ -281,9 +283,9 @@ all three.
 
 These are real today. Listing them keeps the rest of this page trustworthy.
 
-- `models/hf_loader.py` and `bin/convert/convert_COMET.py` still import
-  checkpoint or tokenizer helpers from `bin/convert/convert_HF.py`. Shared
-  conversion logic should live in the library, with command handling in `bin/`.
+- `models/hf_loader.py` still imports checkpoint helpers and generation
+  defaults from `bin/convert/convert_HF.py`. Shared conversion logic should
+  live in the library, with command handling in `bin/`.
 - `utils/` imports `predict/` (via `distributed_workers.py`, `generate_utils.py`,
   `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
   if you add to it.

@@ -4,6 +4,10 @@ from math import ceil
 import codecs
 import pyonmttok
 from eole.constants import DefaultTokens
+from eole.inputters.vocab_io import dict_to_vocabs, vocabs_to_dict
+
+
+__all__ = ["build_vocab", "dict_to_vocabs", "vocabs_to_dict"]
 
 
 def build_vocab(config, specials):
@@ -125,46 +129,3 @@ def _read_vocab_file(vocab_path, min_count):
         if count >= min_count:
             vocab.append(token)
     return vocab
-
-
-def vocabs_to_dict(vocabs):
-    """
-    Convert a dict of pyonmttok vocabs
-    into a plain text dict to be saved in the checkpoint
-    """
-    vocabs_dict = {}
-    vocabs_dict["src"] = vocabs["src"].ids_to_tokens
-    vocabs_dict["tgt"] = vocabs["tgt"].ids_to_tokens
-
-    if "decoder_start_token" in vocabs.keys():
-        vocabs_dict["decoder_start_token"] = vocabs["decoder_start_token"]
-    else:
-        vocabs_dict["decoder_start_token"] = DefaultTokens.BOS
-    if "specials" in vocabs.keys():
-        vocabs_dict["specials"] = vocabs["specials"]
-    return vocabs_dict
-
-
-def dict_to_vocabs(vocabs_dict):
-    """
-    Convert a dict formatted vocabs (as stored in a checkpoint)
-    into a dict of pyonmttok vocabs objects.
-    """
-    vocabs = {}
-    if "decoder_start_token" in vocabs_dict.keys():
-        vocabs["decoder_start_token"] = vocabs_dict["decoder_start_token"]
-    else:
-        vocabs["decoder_start_token"] = DefaultTokens.BOS
-    vocabs["src"] = pyonmttok.build_vocab_from_tokens(vocabs_dict["src"])
-    if vocabs["src"].default_id >= len(vocabs["src"]):
-        vocabs["src"].default_id = 0  # patch that assigns OOV to id=0
-    if vocabs_dict["src"] == vocabs_dict["tgt"]:
-        vocabs["tgt"] = vocabs["src"]
-    else:
-        vocabs["tgt"] = pyonmttok.build_vocab_from_tokens(vocabs_dict["tgt"])
-        if vocabs["tgt"].default_id >= len(vocabs["src"]):
-            vocabs["tgt"].default_id = 0  # patch that assigns OOV to id=0
-    if "specials" in vocabs_dict.keys():
-        vocabs["specials"] = vocabs_dict["specials"]
-
-    return vocabs
