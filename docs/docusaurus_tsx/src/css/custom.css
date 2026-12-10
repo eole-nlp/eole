@@ -1,58 +1,42 @@
-/**
- * Any CSS included here will be global. The classic template
- * bundles Infima by default. Infima is a CSS framework designed to
- * work well for content-centric websites.
- */
-
-/* You can override the default Infima variables here. */
 :root {
-  /* --ifm-color-primary: #2e8555;
-  --ifm-color-primary-dark: #29784c;
-  --ifm-color-primary-darker: #277148;
-  --ifm-color-primary-darkest: #205d3b;
-  --ifm-color-primary-light: #33925d;
-  --ifm-color-primary-lighter: #359962;
-  --ifm-color-primary-lightest: #3cad6e; */
-  --ifm-color-primary: #446170;
-  --ifm-color-primary-dark: #3d5765;
-  --ifm-color-primary-darker: #3a525f;
-  --ifm-color-primary-darkest: #30444e;
-  --ifm-color-primary-light: #476676;
-  --ifm-color-primary-lighter: #4b6b7b;
-  --ifm-color-primary-lightest: #4e7081;
+  --ifm-color-primary: #22624f;
+  --ifm-color-primary-dark: #1f5847;
+  --ifm-color-primary-darker: #1d5343;
+  --ifm-color-primary-darkest: #184537;
+  --ifm-color-primary-light: #256c57;
+  --ifm-color-primary-lighter: #27715b;
+  --ifm-color-primary-lightest: #2c8067;
+  --ifm-navbar-background-color: #fff;
+  --ifm-footer-background-color: #eef4ed;
   --ifm-code-font-size: 95%;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+  --docusaurus-highlighted-code-line-bg: #16413018;
 }
 
-/* #27292E */
-/*#ffc71e;*/
-
-/* For readability concerns, you should choose a lighter palette in dark mode. */
 [data-theme='dark'] {
-  /* --ifm-color-primary: #ffb668; 
-  --ifm-color-primary-dark: #21af90;
-  --ifm-color-primary-darker: #1fa588;
-  --ifm-color-primary-darkest: #1a8870;
-  --ifm-color-primary-light: #29d5b0;
-  --ifm-color-primary-lighter: #32d8b4;
-  --ifm-color-primary-lightest: #4fddbf;
-  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.3);
-  --ifm-background-color: #27292E; */
-  --ifm-color-primary: #87a7b7;
-  --ifm-color-primary-dark: #7da0b1;
-  --ifm-color-primary-darker: #7398ab;
-  --ifm-color-primary-darkest: #6991a5;
-  --ifm-color-primary-light: #9bb6c3;
-  --ifm-color-primary-lighter: #a5bdc9;
-  --ifm-color-primary-lightest: #c3d3db;
-  --ifm-background-color: #27292e;
-  --ifm-footer-background-color: #27292e;
-  --ifm-navbar-background-color: #27292e;
+  --ifm-color-primary: #a7d7bf;
+  --ifm-color-primary-dark: #90cdaf;
+  --ifm-color-primary-darker: #84c8a7;
+  --ifm-color-primary-darkest: #61b98e;
+  --ifm-color-primary-light: #bee1cf;
+  --ifm-color-primary-lighter: #cae7d8;
+  --ifm-color-primary-lightest: #edf6f1;
+  --ifm-background-color: #14221e;
+  --ifm-navbar-background-color: #182923;
+  --ifm-footer-background-color: #182923;
+  --docusaurus-highlighted-code-line-bg: #d7ffe026;
+}
 
+.navbar__logo {
+  height: 1.65rem;
 }
 
 .navbar__logo img {
-  height: 200%;
-  margin-top: -20%;
-  margin-left: 10px;
+  display: block;
+  width: auto;
+  max-width: 6rem;
+  object-fit: contain;
+}
+
+.navbar__title {
+  letter-spacing: -0.035em;
 }

@@ -1,6 +1,6 @@
 # EOLE
 
-[![Documentation](https://img.shields.io/badge/docs-latest-blue.svg)](https://eole-nlp.github.io/eole)
+[![Documentation](https://img.shields.io/badge/docs-latest-blue.svg)](https://eole-nlp.github.io/eole/)
 
 Eole is an open language modeling toolkit built on PyTorch, originally spun off
 from OpenNMT-py. Train, fine-tune, evaluate, and serve encoder, decoder, and
@@ -11,6 +11,8 @@ vision and OCR, and speech recognition. Bring supported Hugging Face checkpoints
 or train your own architecture.
 
 ## Start here
+
+Browse the [documentation website](https://eole-nlp.github.io/eole/) or pick a workflow below.
 
 ### Choose your workflow
 

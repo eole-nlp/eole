@@ -1,31 +1,199 @@
-/**
- * CSS files with the .module.css suffix will be treated as CSS modules
- * and scoped locally.
- */
-
-.heroBanner {
-  padding: 4rem 0;
-  text-align: center;
-  position: relative;
-  overflow: hidden;
+.home {
+  --surface: #f7f8f2;
+  --panel: #e8efe7;
+  --border: #cdd9d0;
+  --ink: #172f27;
+  --muted: #456157;
+  --action: #17604b;
+  --action-text: #fff;
+  background: var(--surface);
+  color: var(--ink);
 }
 
-@media screen and (max-width: 996px) {
-  .heroBanner {
-    padding: 2rem;
-  }
+:global([data-theme='dark']) .home {
+  --surface: #14221e;
+  --panel: #1d3129;
+  --border: #40574d;
+  --ink: #edf4ee;
+  --muted: #bbccc2;
+  --action: #addec7;
+  --action-text: #112d22;
 }
 
-.buttons {
-  display: flex;
+.wrap {
+  width: min(100% - 3rem, 76rem);
+  margin-inline: auto;
+}
+
+.hero {
+  background: linear-gradient(120deg, var(--panel), var(--surface) 85%);
+  border-bottom: 1px solid var(--border);
+  padding-block: clamp(2.75rem, 6vw, 6rem);
+}
+
+.heroGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.2fr);
   align-items: center;
-  justify-content: center;
+  gap: clamp(2rem, 4vw, 4rem);
 }
 
-.mybutton {
-  margin: 20px 36px;
+.eyebrow {
+  color: var(--action);
+  font-size: 0.8rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 1rem;
 }
 
-.indexCtasGitHubButtonWrapper {
+.intro h1 {
+  font-size: clamp(2.75rem, 5vw, 5rem);
+  line-height: 0.99;
+  letter-spacing: -0.06em;
+  margin-bottom: 1.25rem;
+  text-wrap: balance;
+}
+
+.lead {
+  max-width: 39ch;
+  font-size: clamp(1.05rem, 1.5vw, 1.22rem);
+  line-height: 1.6;
+  color: var(--muted);
+  margin-bottom: 1.5rem;
+}
+
+.actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+}
+
+.primary,
+.secondary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.85rem;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+  font-weight: 700;
+}
+
+.primary,
+.primary:hover {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--action-text);
+}
+
+.secondary,
+.secondary:hover {
+  color: var(--ink);
+  background: var(--surface);
+}
+
+.preview {
+  margin: 0;
+  min-width: 0;
+}
+
+.preview img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.85rem;
+  border: 1px solid var(--border);
+  box-shadow: 0 1.2rem 2.7rem #10291d25;
+}
+
+.preview figcaption {
+  font-size: 0.85rem;
+  color: var(--muted);
+  margin-top: 0.9rem;
+}
+
+.preview a {
+  color: var(--action);
+  text-decoration: underline;
+}
+
+.workflows {
+  padding-block: clamp(2.5rem, 4vw, 4rem);
+}
+
+.home h2 {
+  font-size: clamp(1.7rem, 2.7vw, 2.6rem);
+  letter-spacing: -0.04em;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.9rem;
+}
+
+.card,
+.card:hover {
+  color: var(--ink);
+  text-decoration: none;
+  border: 1px solid var(--border);
+  border-radius: 0.7rem;
+  background: var(--surface);
+  padding: 1.2rem;
+}
+
+.card:hover {
+  border-color: var(--action);
+  background: var(--panel);
+}
+
+.card h3 {
+  margin: 0 0 0.45rem;
+  display: flex;
+  gap: 0.6rem;
+  justify-content: space-between;
+}
+
+.card h3 span {
+  color: var(--action);
+}
+
+.card p,
+.community p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.community {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.25rem;
+  padding: clamp(1.25rem, 3vw, 2.5rem);
+  margin-bottom: clamp(2.5rem, 5vw, 4.5rem);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 0.85rem;
+}
+
+.community p {
+  max-width: 62ch;
+}
+
+.home a:focus-visible {
+  outline: 2px solid var(--action);
+  outline-offset: 3px;
+}
+
+@media (max-width: 820px) {
+  .heroGrid,
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .wrap {
+    width: calc(100% - 2rem);
+  }
 }

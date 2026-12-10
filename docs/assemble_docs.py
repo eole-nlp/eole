@@ -74,10 +74,21 @@ def main():
                 return f"[{label}]({GITHUB}{resolved.relative_to(ROOT).as_posix()}{separator}{anchor})"
             return match.group(0)
 
+        def rewrite_image(match):
+            label, href = match.groups()
+            resolved = (source.parent / unquote(href)).resolve()
+            if resolved.is_relative_to(ROOT):
+                staged = DEST / resolved.relative_to(ROOT)
+                if staged.is_file():
+                    path = Path(os.path.relpath(staged, target.parent)).as_posix()
+                    return f"![{label}]({path})"
+            return match.group(0)
+
         # Preserve generated API HTML while putting block boundaries on new lines.
         text = text.replace("</summary>", "</summary>\n").replace("</p>", "</p>\n")
         text = text.replace("<s>", "&lt;s&gt;").replace("</s>", "&lt;/s&gt;")
         text = re.sub(r"(?<!!)\[([^\]]+)\]\(([^)]+)\)", rewrite, text)
+        text = re.sub(r"!\[([^\]]*)\]\(([^)]+)\)", rewrite_image, text)
         original = originals[source]
         if original.exists() and original.is_relative_to(ROOT):
             edit_url = GITHUB.replace("/blob/", "/edit/") + original.relative_to(ROOT).as_posix()

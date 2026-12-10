@@ -1,51 +1,81 @@
-import clsx from 'clsx';
 import Link from '@docusaurus/Link';
-import useDocusaurusContext from '@docusaurus/useDocusaurusContext';
-import Layout from '@theme/Layout';
-import HomepageFeatures from '@site/src/components/HomepageFeatures';
 import Heading from '@theme/Heading';
+import Layout from '@theme/Layout';
 
 import styles from './index.module.css';
 
-function HomepageHeader() {
-  const {siteConfig} = useDocusaurusContext();
-  return (
-    <header className={clsx('hero hero--primary', styles.heroBanner)}>
-      <div className="container">
-        <Heading as="h1" className="hero__title">
-          {siteConfig.title}
-        </Heading>
-        <p className="hero__subtitle">{siteConfig.tagline}</p>
-        <div className={styles.buttons}>
-          <Link
-            className={`button button--secondary button--lg ${styles.mybutton}`}
-            to="/docs/quickstart">
-            Get started
-          </Link>
-          <span className={styles.indexCtasGitHubButtonWrapper}>
-            <iframe
-              className={styles.indexCtasGitHubButton}
-              src="https://ghbtns.com/github-btn.html?user=eole-nlp&repo=eole&type=star&count=true&size=large"
-              width={160}
-              height={30}
-              title="GitHub Stars"
-            />
-          </span>
-        </div>
-      </div>
-    </header>
-  );
-}
+const workspaceImage: string = require('../../../../recipes/ui/images/workspace.jpg').default;
 
-export default function Home(): JSX.Element {
-  const {siteConfig} = useDocusaurusContext();
+const workflows = [
+  {
+    title: 'Run a model',
+    description: 'Generate from a supported Hugging Face checkpoint or serve an OpenAI-compatible chat API.',
+    to: '/docs/quickstart#generate-with-a-supported-hugging-face-model',
+  },
+  {
+    title: 'Train or fine-tune',
+    description: 'Train a small translation model on CPU or fine-tune Qwen with LoRA on one GPU.',
+    to: '/docs/quickstart#train-a-small-translation-model',
+  },
+  {
+    title: 'Score translations',
+    description: 'Estimate translation quality with native COMET, including XCOMET-XXL and COMET-KIWI.',
+    to: '/docs/quickstart#score-translations',
+  },
+];
+
+export default function Home() {
   return (
     <Layout
-      title={`${siteConfig.title}`}
-      description="Train, fine-tune, evaluate, and serve language, translation, vision, and speech models with Eole.">
-      <HomepageHeader />
-      <main>
-        <HomepageFeatures />
+      title="Open language modeling toolkit"
+      description="Run, train, evaluate, and serve language models with Eole. Use the browser workspace or build on the PyTorch toolkit.">
+      <main className={styles.home}>
+        <section className={styles.hero} aria-labelledby="hero-title">
+          <div className={styles.wrap + ' ' + styles.heroGrid}>
+            <div className={styles.intro}>
+              <p className={styles.eyebrow}>Open-source PyTorch toolkit</p>
+              <Heading as="h1" id="hero-title">Run and build with Eole</Heading>
+              <p className={styles.lead}>
+                Chat with your models, translate documents, and extract text in the browser.
+                Use the same toolkit to train, evaluate, and serve models from Python or the CLI.
+              </p>
+              <div className={styles.actions}>
+                <Link className={styles.primary} to="/docs/workspace">Set up the workspace</Link>
+                <Link className={styles.secondary} to="/docs/quickstart">Read the quickstart</Link>
+              </div>
+            </div>
+            <figure className={styles.preview}>
+              <img src={workspaceImage} alt="Eole workspace showing model chat and navigation for translation, OCR, document search, and benchmarks" width="1280" height="720" />
+              <figcaption>
+                Eole Workspace · <Link to="/docs/workspace#on-your-own-gpu">Run locally</Link>
+                {' · '}<Link to="/docs/workspace#on-runpod">Deploy on RunPod</Link>
+              </figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <section className={styles.wrap + ' ' + styles.workflows} aria-labelledby="workflows-title">
+          <Heading as="h2" id="workflows-title">Choose your workflow</Heading>
+          <div className={styles.cards}>
+            {workflows.map(({title, description, to}) => (
+              <Link className={styles.card} key={title} to={to}>
+                <Heading as="h3">{title} <span aria-hidden="true">↗</span></Heading>
+                <p>{description}</p>
+              </Link>
+            ))}
+          </div>
+        </section>
+
+        <section className={styles.wrap + ' ' + styles.community} aria-labelledby="contribute-title">
+          <div>
+            <Heading as="h2" id="contribute-title">Make your first contribution</Heading>
+            <p>Improve a recipe, report a model compatibility issue, or work on the toolkit. Start with the architecture map and run the same checks as CI.</p>
+          </div>
+          <div className={styles.actions}>
+            <Link className={styles.primary} to="/docs/contributing">Contributor guide</Link>
+            <Link className={styles.secondary} href="https://github.com/eole-nlp/eole/discussions">Join the discussion</Link>
+          </div>
+        </section>
       </main>
     </Layout>
   );
