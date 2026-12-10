@@ -51,7 +51,7 @@ below for the model, commands, and expected output.
 | Workflow | Recipe |
 |---|---|
 | Native COMET, KIWI, XCOMET, MetricX; training validation and custom scorers | [Scoring overview](scoring/README.md) |
-| Smoke-test conversion and generation at a pinned checkpoint revision | [Model validator](model-validator/README.md) |
+| Smoke-test generation or native COMET scoring at a pinned checkpoint revision | [Model validator](model-validator/README.md) |
 | Python code generation graded by executable tests | [LiveCodeBench](livecodebench/README.md) |
 | Knowledge benchmark with a small Qwen model | [MMLU](mmlu/README.md) |
 | GPT-2 inference and HellaSwag reference results | [GPT-2](gpt2/README.md) |

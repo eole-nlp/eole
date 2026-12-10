@@ -1,9 +1,10 @@
-# Checkpoint conversion and generation smoke test
+# Checkpoint smoke tests
 
-Run this opt-in check for one Hugging Face text-generation checkpoint from a
-source checkout with Eole installed. It resolves the requested revision to a
-commit SHA, downloads that snapshot, converts it to Eole, and checks for a
-nonempty continuation from a short prediction.
+Run this opt-in check from a source checkout with Eole installed. It resolves
+the requested Hugging Face revision to a commit SHA and downloads that
+snapshot. The default task converts a text-generation model and checks for a
+nonempty continuation. The scoring task checks an existing native Eole COMET
+checkpoint against two bundled translation pairs.
 
 ## Try a verified checkpoint
 
@@ -26,7 +27,29 @@ Use a new output directory for each run. Allow disk space for both the Hub
 cache and the converted checkpoint. For gated checkpoints, authenticate with
 `hf auth login` or set `HF_TOKEN` in the environment. If you omit
 `--revision`, the runner resolves the current `main` to a SHA and records it.
-CPU defaults to FP32 and CUDA to BF16. Use `--dtype` to override the precision.
+CPU defaults to FP32. On CUDA, generation defaults to BF16 and scoring to
+FP16. Use `--dtype` to override the precision.
+
+## Score two translations with native COMET
+
+Use the pinned WMT26 COMET-KIWI checkpoint to check reference-free translation
+quality estimation. The runner loads the Eole-format snapshot directly and
+scores the two English–German pairs from the bundled WMT17 fixtures.
+
+```bash
+bash recipes/model-validator/run.sh eole-nlp/wmt26-cometkiwi-eole-fp16 \
+  --task score \
+  --revision 83da8ac8b3898bad89d833b5192ed653b0f1e12b \
+  --device cuda:0 \
+  --output-dir runs/comet-kiwi-smoke
+```
+
+This revision produced two finite segment scores on an RTX 5090 using FP16,
+PyTorch 2.15.0 with CUDA 13.2, and the PyTorch attention backend. A repeat
+with batch size one reserved a peak of 1.10 GiB through PyTorch's CUDA
+allocator. The score stage checks the number and validity of the scores. For
+custom inputs and optional references with XCOMET, see the
+[native scoring recipe](../scoring/comet26/README.md#score-translations-with-native-eole).
 
 ## Read the result
 
@@ -35,6 +58,8 @@ CPU defaults to FP32 and CUDA to BF16. Use `--dtype` to override the precision.
   and duration.
 - `convert.log`, `generate.log`, and `prediction.txt` provide the evidence for
   conversion and generation. The converted model is under `checkpoint/`.
+- `score.log` and `scores.txt` provide the scoring evidence. The score stage
+  records the number of input pairs.
 - Add `--mmlu` to run a separate, longer evaluation after generation. Its stage
   records the path to the MMLU result. See the [MMLU recipe](../mmlu/README.md)
   for the evaluation method.
