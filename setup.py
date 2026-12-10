@@ -106,6 +106,7 @@ setup(
         "fastapi",
         "fasttext-wheel",
         "huggingface_hub",
+        "httpx>=0.27,<1",
         "datasets",
         "numpy>=2.0",
         "pandas",
