@@ -35,7 +35,18 @@ class Predict(RunBin):
     require_config = False
 
     @classmethod
+    def add_args(cls, parser):
+        from eole.bin.preflight import add_check_config_arg
+
+        super().add_args(parser)
+        add_check_config_arg(parser)
+
+    @classmethod
     def run(cls, args):
+        if getattr(args, "check_config", False):
+            from eole.bin.preflight import check_predict, run_preflight
+
+            return run_preflight(check_predict, cls.build_config, args)
         config = cls.build_config(args)
 
         if config.profile:

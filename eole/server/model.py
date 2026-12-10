@@ -45,7 +45,7 @@ class Server(object):
         self.model_lock = asyncio.Lock()
         self.model_activity = None
 
-    def start(self, server_config_path):
+    def start(self, server_config_path, *, load_preloaded=True):
         """
         Initialize the server with the given configuration.
         """
@@ -83,7 +83,7 @@ class Server(object):
                 dflash2_config=model.get("dflash2", {}),
                 continuous_config=model.get("continuous"),
             )
-            if model.get("preload", False):
+            if load_preloaded and model.get("preload", False):
                 self.models[model_id].load()
 
     def available_models(self):
@@ -229,13 +229,13 @@ class Model(object):
         self.processing_task = None
 
     def get_config(self):
-        """
-        Instanciate the configuration for the model.
-        """
-        # transforms and inference settings are retrieved from the model config for now
-        self.config = PredictConfig(
+        self.config = self.build_config(self.local_path)
+
+    def build_config(self, model_path):
+        """Apply server defaults and checkpoint metadata without loading weights."""
+        return PredictConfig(
             src="dummy",
-            model_path=self.local_path,
+            model_path=model_path,
             # TODO improve this
             gpu_ranks=[0],
             world_size=1,

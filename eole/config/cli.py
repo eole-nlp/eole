@@ -25,7 +25,7 @@ import yaml
 SCALAR_TYPES = (int, float, str)
 
 # Namespace keys argparse adds for command dispatch; they are not config fields.
-NON_CONFIG_KEYS = ("bin", "sub_bin", "config")
+NON_CONFIG_KEYS = ("bin", "sub_bin", "config", "check_config")
 
 
 def _unwrap_optional(annotation):
