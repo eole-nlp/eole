@@ -9,6 +9,8 @@ case.
 
 import json
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -151,6 +153,18 @@ class ConvertHFWeightsTest(unittest.TestCase):
                 self.assertEqual(converted[target_key].shape, source[source_key].shape)
                 self.assertEqual(converted[target_key].dtype, torch.bfloat16)
                 torch.testing.assert_close(converted[target_key], source[source_key], rtol=0, atol=0)
+
+    def test_hf_loader_import_does_not_load_cli_conversion_modules(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import sys; import eole.models.hf_loader; "
+                "cli = [name for name in sys.modules if name.startswith('eole.bin.convert')]; "
+                "assert not cli, cli",
+            ],
+            check=True,
+        )
 
     def test_in_memory_loader_and_cli_conversion_agree(self):
         self.write_checkpoint(source_tensors())
