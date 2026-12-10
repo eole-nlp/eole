@@ -29,6 +29,29 @@ The [PR workflow](.github/workflows/push.yml) also runs the CPU translation
 quickstart and CLI integration checks. See
 [GPU CI](.github/workflows/continuous_gpu.yml) for CUDA-specific checks.
 
+### Run GPU checks for a reviewed PR
+
+The [Continuous decoder GPU tests workflow](.github/workflows/continuous_gpu.yml)
+requires a self-hosted Linux x64 runner labelled `gpu`, a CUDA toolkit, and a
+Python environment with matching PyTorch, FlashAttention and FLA. Set the
+repository variable `EOLE_GPU_CI=true` to enable automatic runs for eligible
+same-repository PRs. Fork PRs use manual dispatch after maintainer review.
+
+From the upstream repository's **Actions** tab, choose **Continuous decoder GPU
+tests**, select **Run workflow** on the default branch, and enter the upstream
+PR number and the exact 40-character SHA you reviewed. With GitHub CLI, use
+`--ref main` for the workflow definition and `source_ref` for the code to test:
+
+```bash
+gh workflow run continuous_gpu.yml --repo eole-nlp/eole --ref main \
+  -f pull_request_number="$pr_number" -f source_ref="$reviewed_sha"
+```
+
+The workflow checks the PR head against the reviewed SHA before building native
+ops or running tests. If the PR head changed, review the new commit before
+dispatching again. The run summary records the checked-out SHA, visible GPUs,
+PyTorch and CUDA build versions, and both test group outcomes.
+
 ### Code changes
 
 - When adding/modifying class constructor, please make the arguments as same naming style as its superclass in PyTorch.
