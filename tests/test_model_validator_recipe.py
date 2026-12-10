@@ -20,6 +20,7 @@ spec.loader.exec_module(recipe)
 def validation(tmp_path, monkeypatch):
     args = Namespace(
         model_id="org/model",
+        task="generate",
         revision="main",
         output_dir=tmp_path / "run",
         device="cuda:0",
@@ -120,3 +121,53 @@ def test_mmlu_is_reported_as_a_separate_stage(validation, monkeypatch):
     assert report["stages"]["generate"]["status"] == "passed"
     assert report["stages"]["mmlu"]["status"] == "passed"
     assert report["stages"]["mmlu"]["results"] == "checkpoint/mmlu_results.json"
+
+
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        ("0.8\n0.9\n", None),
+        ("0.8\n", "Expected 2 segment scores, got 1"),
+        ("0.8\nNaN\n", "Expected finite segment scores"),
+        ("0.8\nnot a score\n", "Expected one numeric score per segment"),
+    ],
+)
+def test_native_comet_checks_one_finite_score_per_pair(validation, monkeypatch, payload, error):
+    args, _, download = validation
+    args.task = "score"
+    snapshot = Path(download.return_value)
+    snapshot.mkdir()
+    (snapshot / "config.json").write_text(
+        json.dumps({"model": {"architecture": "transformer_encoder_scorer", "scoring_type": "comet"}})
+    )
+    commands = []
+
+    def run(directory, stage, command):
+        commands.append(stage)
+        assert command[0] == "predict"
+        assert command[command.index("--model_path") + 1] == str(snapshot)
+        assert command[command.index("--compute_dtype") + 1] == "fp16"
+        assert command[command.index("--score_level") + 1] == "segment"
+        assert Path(command[command.index("--src") + 1]).name == "test.en"
+        assert Path(command[command.index("--tgt") + 1]).name == "test.de"
+        assert "--with_score" in command
+        (directory / "scores.txt").write_text(payload)
+        return {"log": "score.log"}
+
+    monkeypatch.setattr(recipe, "run_cli", run)
+    if error:
+        with pytest.raises(ValueError, match=error):
+            recipe.validate(args)
+    else:
+        recipe.validate(args)
+    report = json.loads((args.output_dir / "report.json").read_text())
+    assert commands == ["score"]
+    assert report["task"] == "score"
+    assert report["stages"]["convert"]["status"] == "skipped"
+    assert report["stages"]["mmlu"]["status"] == "skipped"
+    if error:
+        assert report["stages"]["score"]["status"] == "failed"
+    else:
+        assert report["stages"]["score"]["status"] == "passed"
+        assert report["stages"]["score"]["pairs"] == 2
+        assert report["stages"]["score"]["scores"] == "scores.txt"
