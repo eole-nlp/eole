@@ -21,7 +21,6 @@ import torch
 
 from eole.bin.convert.convert_HF import (
     HuggingfaceFiles,
-    build_config_dict,
     check_tokenizer_config,
     check_special_tokens,
     check_sentencepiece_tokenizer,
@@ -36,6 +35,7 @@ from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
 from eole.inputters.inputter import vocabs_to_dict, dict_to_vocabs
 from eole.models.checkpoint_io import CheckpointLoader
+from eole.models.hf_config import build_config_dict
 from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
 from eole.utils.logging import logger
 
@@ -107,7 +107,7 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
         * *params* – list of HF parameter suffixes to extract
           (``["weight", "bias"]`` or quantised equivalents).
         * *model_config* – raw ``dict`` produced by
-          :func:`~eole.bin.convert.convert_HF.build_config_dict`; needed
+          :func:`~eole.models.hf_config.build_config_dict`; needed
           by :func:`~eole.bin.convert.convert_HF.build_shards` and by
           :meth:`HFLoader._build_tensors`.
         * *inference_dict* – ``dict`` of inference-related settings
