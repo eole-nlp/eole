@@ -10,8 +10,8 @@ from huggingface_hub import snapshot_download
 from safetensors.torch import save_file
 
 from eole.bin import BaseBin
-from eole.bin.convert.convert_HF import check_sentencepiece_tokenizer, check_special_tokens, save_vocab
 from eole.constants import TORCH_DTYPES
+from eole.models.hf_tokenizer import check_sentencepiece_tokenizer, check_special_tokens, save_vocab
 
 
 SUPPORTED_ENCODERS = {"XLMRobertaForMaskedLM", "XLMRobertaXLForMaskedLM"}

@@ -21,10 +21,6 @@ import torch
 
 from eole.bin.convert.convert_HF import (
     HuggingfaceFiles,
-    check_tokenizer_config,
-    check_special_tokens,
-    check_sentencepiece_tokenizer,
-    check_bpe_tokenizer,
     check_generation_config,
     compressed_vocabulary_tensors,
     get_weight,
@@ -37,6 +33,12 @@ from eole.inputters.inputter import vocabs_to_dict, dict_to_vocabs
 from eole.models.checkpoint_io import CheckpointLoader
 from eole.models.hf_config import build_config_dict
 from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
+from eole.models.hf_tokenizer import (
+    check_bpe_tokenizer,
+    check_sentencepiece_tokenizer,
+    check_special_tokens,
+    check_tokenizer_config,
+)
 from eole.utils.logging import logger
 
 

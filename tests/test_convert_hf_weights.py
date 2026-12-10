@@ -154,12 +154,17 @@ class ConvertHFWeightsTest(unittest.TestCase):
 
     def test_in_memory_loader_and_cli_conversion_agree(self):
         self.write_checkpoint(source_tensors())
-        tokens = ["<unk>", "<pad>", "<s>", "</s>"] + [f"token{i}" for i in range(VOCAB - 4)]
-        tokenizer = Tokenizer(BPE(vocab={token: i for i, token in enumerate(tokens)}, merges=[], unk_token="<unk>"))
+        tokens = ["<unk>", "<pad>", "<s>", "</s>", "a", "b", "ab"]
+        tokens += [f"token{i}" for i in range(VOCAB - len(tokens))]
+        tokenizer = Tokenizer(
+            BPE(vocab={token: i for i, token in enumerate(tokens)}, merges=[("a", "b")], unk_token="<unk>")
+        )
         tokenizer.save(str(self.root / "tokenizer.json"))
         (self.root / "tokenizer_config.json").write_text(
             json.dumps(dict(unk_token="<unk>", pad_token="<pad>", bos_token="<s>", eos_token="</s>"))
         )
+        chat_template = "{{ messages[0]['content'] }}"
+        (self.root / "chat_template.jinja").write_text(chat_template)
 
         with patch("eole.models.hf_loader._hf_cache_dir", return_value=str(self.root / "cache")):
             direct_config, direct_vocab, (store,), keys = HFLoader.load(str(self.root))
@@ -176,6 +181,18 @@ class ConvertHFWeightsTest(unittest.TestCase):
         self.assertEqual(direct_config.training.compute_dtype, converted_config.training.compute_dtype)
         self.assertEqual(direct_config.transforms, converted_config.transforms)
         self.assertEqual(direct_vocab, json.loads((output / "vocab.json").read_text()))
+
+        direct_tokenizer = Tokenizer.from_file(direct_config.transforms_configs.huggingface_tokenize.path)
+        serialized_tokenizer_path = converted_config.transforms_configs.huggingface_tokenize.path
+        converted_tokenizer = Tokenizer.from_file(serialized_tokenizer_path.replace("${MODEL_PATH}", str(output)))
+        self.assertEqual(direct_tokenizer.encode("ab").ids, [6])
+        self.assertEqual(converted_tokenizer.encode("ab").ids, [6])
+        for token_id, token in enumerate(tokens[:4]):
+            self.assertEqual(direct_tokenizer.token_to_id(token), token_id)
+            self.assertEqual(converted_tokenizer.token_to_id(token), token_id)
+        self.assertEqual(direct_config._hf_inference_dict["chat_template"], chat_template)
+        self.assertEqual(converted_config.inference.chat_template, chat_template)
+        self.assertEqual((output / "chat_template.jinja").read_text(), chat_template)
 
         converted = load_file(str(output / "model.00.safetensors"))
         self.assertEqual(set(keys), set(converted))
