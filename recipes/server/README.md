@@ -42,8 +42,19 @@ benchmark. The UI comes with the server. See the
 
 ```bash
 curl --fail-with-body http://127.0.0.1:5000/health
+curl --fail-with-body http://127.0.0.1:5000/ready
 curl --fail-with-body http://127.0.0.1:5000/models
 ```
+
+`/health` checks liveness. Use `/ready` before sending inference requests. It
+returns HTTP 200 when ready and HTTP 503 when a required model is unavailable.
+Startup loads and configured warmups finish before the server starts listening.
+Once it is listening, `/ready` reports each model's status without loading weights.
+
+A preload is required on a single-model server or under `model_policy: keep_loaded`.
+A workspace that switches between models can evict a startup preload and report
+it as `on_demand`. Configured on-demand models allow the server to be ready
+while their weights are still unloaded.
 
 Open `http://127.0.0.1:5000/docs` for interactive API documentation.
 

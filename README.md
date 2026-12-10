@@ -53,10 +53,12 @@ eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
 eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1
 ```
 
-When Uvicorn reports that it is listening on port 5000, send a request from a
-second terminal:
+In a second terminal, wait for the preloaded model to be ready and send a
+request:
 
 ```bash
+curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-connrefused \
+  http://127.0.0.1:5000/ready &&
 curl --fail-with-body http://127.0.0.1:5000/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"qwen3.5-0.8B","messages":[{"role":"user","content":"Explain machine translation in one sentence."}],"max_tokens":128,"temperature":0}'

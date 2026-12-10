@@ -3,7 +3,7 @@
 from typing import List, Union
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Body
+from fastapi import FastAPI, Body, Response, status
 from pydantic import BaseModel, Field, model_validator
 
 import eole
@@ -134,7 +134,7 @@ def create_app(config_file):
 
 
 class AppRoutes:
-    """The app's own routes: model listing, unloading, health and native inference."""
+    """The app's own routes for models, health, readiness, and native inference."""
 
     def __init__(self, server):
         self.server = server
@@ -160,6 +160,13 @@ class AppRoutes:
         out = {}
         out["status"] = STATUS_OK
         return out
+
+    async def ready(self, response: Response):
+        """Report whether required models are available to serve requests."""
+        ready, models = self.server.readiness()
+        if not ready:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "ready" if ready else "not_ready", "models": models}
 
     async def infer(
         self,
@@ -207,4 +214,5 @@ def register_app_routes(app, server):
     app.get("/models")(routes.models)
     app.post("/unload_model")(routes.unload_model)
     app.get("/health")(routes.health)
+    app.get("/ready", responses={503: {"description": "Required inference resources are unavailable"}})(routes.ready)
     app.post("/infer", response_model=TextResponse)(routes.infer)
