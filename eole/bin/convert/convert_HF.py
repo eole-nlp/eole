@@ -31,9 +31,7 @@ from eole.bin.convert.compressed_tensors import (
 from eole.bin import BaseBin
 from eole.config import recursive_model_fields_set
 from eole.constants import TORCH_DTYPES
-
-# Keep the former import path available for callers of the conversion helper.
-from eole.models.hf_config import build_config_dict  # noqa: F401
+from eole.inputters.vocab_io import save_vocab
 from eole.models.hf_config import (
     modelopt_fp8_targets,
     validate_config,
@@ -41,15 +39,15 @@ from eole.models.hf_config import (
     validate_modelopt_config,
 )
 from eole.models.hf_mappings import KEY_MAPS
-from eole.models.hf_tokenizer import save_vocab
 
 # Keep the former import paths available for callers of the conversion helpers.
-from eole.models.hf_tokenizer import (  # noqa: F401
+from eole.inputters.vocab_io import get_sentencepiece_vocab  # noqa: F401
+from eole.models.hf_config import build_config_dict  # noqa: F401
+from eole.models.hf_tokenizer_assets import (  # noqa: F401
     check_bpe_tokenizer,
     check_sentencepiece_tokenizer,
     check_special_tokens,
     check_tokenizer_config,
-    get_sentencepiece_vocab,
 )
 
 

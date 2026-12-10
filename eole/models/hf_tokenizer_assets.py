@@ -1,28 +1,12 @@
-"""Shared Hugging Face tokenizer metadata and Eole vocabulary artifacts."""
+"""Import tokenizer metadata and BPE assets from Hugging Face checkpoints."""
 
-import json
 import os
 import re
 
 import pyonmttok
-from sentencepiece import SentencePieceProcessor
 
 from eole.constants import DefaultTokens
-from eole.inputters.inputter import vocabs_to_dict
-
-
-def get_sentencepiece_vocab(model_path):
-    """Get the vocabulary from a SentencePiece model.
-
-    Args:
-        model_path (str): Path to the SentencePiece model file
-
-    Returns:
-        list: The vocabulary as a list of strings
-    """
-    sp_model = SentencePieceProcessor(model_file=model_path)
-    n_words = sp_model.vocab_size()
-    return [sp_model.id_to_piece(i) for i in range(n_words)]
+from eole.inputters.vocab_io import get_sentencepiece_vocab
 
 
 def check_tokenizer_config(hf):
@@ -148,15 +132,3 @@ def check_bpe_tokenizer(hf, vocabs, directory_path):
             else:
                 raise NotImplementedError(f"Type {type(merge)} is not supported for BPE merges.")
     return src_vocab, tokenizer_basename, vocabs, gpt2_pretok
-
-
-def save_vocab(vocabs, src_vocab, directory_path):
-    vocabs["src"] = src_vocab
-    vocabs["tgt"] = src_vocab
-    vocab_dict = vocabs_to_dict(vocabs)
-    with open(os.path.join(directory_path, "vocab.json"), "w", encoding="utf-8") as f:
-        json.dump(vocab_dict, f, indent=2, ensure_ascii=False)
-
-    with open(os.path.join(directory_path, "vocab.txt"), "w", encoding="utf-8") as vocabfile:
-        for tok in vocab_dict["src"]:
-            vocabfile.write(tok.replace("\n", DefaultTokens.SEP) + "\n")

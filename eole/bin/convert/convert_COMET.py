@@ -11,7 +11,8 @@ from safetensors.torch import save_file
 
 from eole.bin import BaseBin
 from eole.constants import TORCH_DTYPES
-from eole.models.hf_tokenizer import check_sentencepiece_tokenizer, check_special_tokens, save_vocab
+from eole.inputters.vocab_io import save_vocab
+from eole.models.hf_tokenizer_assets import check_sentencepiece_tokenizer, check_special_tokens
 
 
 SUPPORTED_ENCODERS = {"XLMRobertaForMaskedLM", "XLMRobertaXLForMaskedLM"}

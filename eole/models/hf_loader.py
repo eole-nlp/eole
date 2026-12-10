@@ -29,11 +29,11 @@ from eole.bin.convert.convert_HF import (
 )
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
-from eole.inputters.inputter import vocabs_to_dict, dict_to_vocabs
+from eole.inputters.vocab_io import vocabs_to_dict, dict_to_vocabs
 from eole.models.checkpoint_io import CheckpointLoader
 from eole.models.hf_config import build_config_dict
 from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
-from eole.models.hf_tokenizer import (
+from eole.models.hf_tokenizer_assets import (
     check_bpe_tokenizer,
     check_sentencepiece_tokenizer,
     check_special_tokens,
