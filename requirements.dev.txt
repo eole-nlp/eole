@@ -1,0 +1,7 @@
+-r requirements.opt.txt
+black==24.10.0
+flake8<7.1
+pyproject-flake8
+pytest
+# Continuous DFlash2 tests import Triton even when no GPU is visible.
+triton>=3.8,<3.10; sys_platform == "linux" and platform_machine == "x86_64"

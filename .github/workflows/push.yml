@@ -21,27 +21,9 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        pip install --upgrade setuptools
-        pip install --no-cache-dir -e .
-        pip install -r requirements.opt.txt
-        pip install sacrebleu
-        pip install flake8
-        pip install rich
-        python -m pip install "black==24.10.0" "flake8<7.1" pyproject-flake8 pytest
-        pip cache purge
-        if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-    - name: Check code with Black
-      run: |
-        black --check .
-    - name: Lint with flake8
-      run: |
-        pflake8 .
-    - name: Unit tests
-      run: |
-        python -m pytest tests --ignore=tests/test_recipes.py
-    - name: Recipes config check
-      run: |
-        python tests/test_recipes.py recipes
+        EOLE_SKIP_CUDA_BUILD=1 python -m pip install --no-cache-dir -e . -r requirements.dev.txt
+    - name: Run contributor checks
+      run: bash tests/check.sh
     - name: Run the CPU translation quickstart
       env:
         CUDA_VISIBLE_DEVICES: ""
