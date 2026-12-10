@@ -60,6 +60,65 @@ class TestGdnFusions(unittest.TestCase):
         torch.testing.assert_close(g, expected, rtol=0.0, atol=0.0)
         torch.testing.assert_close(beta, torch.sigmoid(b), rtol=0.0, atol=0.0)
 
+    def test_gates_follow_weight_swap(self):
+        """Swapping a parameter's storage must change the decay scale.
+
+        The eole loader assigns ``param.data = ...`` (see ``models/checkpoint_io.py``),
+        which replaces the storage without bumping ``_version`` or changing the
+        object, so anything derived from ``A_log`` and kept across calls would
+        silently decay with the previous checkpoint's time constant.
+        """
+        from eole.triton.gdn_fused import gdn_gates
+
+        heads = 8
+        torch.manual_seed(7)
+        a = torch.randn(2, heads, dtype=torch.bfloat16, device="cuda")
+        b = torch.randn(2, heads, dtype=torch.bfloat16, device="cuda")
+        dt_bias = torch.randn(heads, dtype=torch.float32, device="cuda")
+        a_log = torch.nn.Parameter(torch.log(torch.rand(heads, dtype=torch.float32, device="cuda") * 16 + 0.5))
+
+        def expected(log):
+            return -log.float().exp() * torch.nn.functional.softplus(a.float() + dt_bias)
+
+        version = a_log._version
+        first, _ = gdn_gates(a, b, dt_bias, a_log)
+        self.assertTrue(torch.equal(first, expected(a_log)))
+
+        with torch.no_grad():
+            a_log.data = torch.log(torch.rand(heads, dtype=torch.float32, device="cuda") * 16 + 0.5)
+        self.assertEqual(a_log._version, version, "the swap must not look like an in-place update")
+
+        second, _ = gdn_gates(a, b, dt_bias, a_log)
+        self.assertTrue(torch.equal(second, expected(a_log)))
+        self.assertFalse(torch.equal(first, second))
+
+    def test_gates_follow_inference_tensor_mutation(self):
+        """Inference tensors track no version, so nothing derived may be reused."""
+        from eole.triton.gdn_fused import gdn_gates
+
+        heads = 8
+        with torch.inference_mode():
+            torch.manual_seed(11)
+            a = torch.randn(2, heads, dtype=torch.bfloat16, device="cuda")
+            b = torch.randn(2, heads, dtype=torch.bfloat16, device="cuda")
+            dt_bias = torch.randn(heads, dtype=torch.float32, device="cuda")
+            a_log = torch.log(torch.rand(heads, dtype=torch.float32, device="cuda") * 16 + 0.5)
+
+            def expected(log):
+                return -log.float().exp() * torch.nn.functional.softplus(a.float() + dt_bias)
+
+            self.assertTrue(torch.is_inference(a_log))
+            first, _ = gdn_gates(a, b, dt_bias, a_log)
+            self.assertTrue(torch.equal(first, expected(a_log)))
+
+            # Inference tensor: there is no version counter to detect this write.
+            with self.assertRaises(RuntimeError):
+                a_log._version
+            a_log.mul_(0.5)
+            second, _ = gdn_gates(a, b, dt_bias, a_log)
+            self.assertTrue(torch.equal(second, expected(a_log)))
+            self.assertFalse(torch.equal(first, second))
+
     @torch.inference_mode()
     def test_sigmoid_norm_matches_module(self):
         from eole.modules.gdn.kernels import SigmoidRMSNormGated
