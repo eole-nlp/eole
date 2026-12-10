@@ -12,9 +12,22 @@ or train your own architecture.
 
 ## Start here
 
-Both examples run from a source checkout because they use configs and fixtures
-under `recipes/`. If you already installed Eole from a wheel, clone or download
-the source for the same version to get those files.
+### Choose your workflow
+
+| I want to… | Start here |
+|---|---|
+| Use Eole in a browser | [Run the workspace locally or on RunPod](#a-local-workspace-included) |
+| Run a model from the CLI or serve an API | [Direct Hugging Face inference](recipes/hf/README.md) · [Small chat API](#quickstart-serve-a-small-chat-model) |
+| Train or fine-tune a model | [CPU translation tutorial](#try-eole-on-cpu) · [Qwen LoRA](recipes/finetuning/README.md) |
+| Estimate translation quality | [Native COMET and XCOMET-XXL](recipes/scoring/comet26/README.md#score-translations-with-native-eole) |
+
+Use the [model and hardware guide](docs/model-compatibility.md) to choose a
+checkpoint for chat, translation, scoring, OCR, or speech. The
+[recipe index](recipes/README.md) covers advanced serving, evaluation, and more
+models.
+
+The CPU and chat API quickstarts below use configs and fixtures from a source
+checkout. If you installed Eole from a wheel, get the source for that version.
 
 ### Try Eole on CPU
 
@@ -53,9 +66,34 @@ The response contains the generated text in `choices[0].message.content`.
 Interactive API documentation is available at `http://127.0.0.1:5000/docs`.
 The [server recipe](recipes/server/README.md) explains streaming and the supported API formats.
 
-[Open the browser workspace](recipes/ui/README.md) ·
-[Fine-tune Qwen with LoRA](recipes/finetuning/README.md) ·
-[Find a recipe](recipes/README.md)
+## A local workspace, included
+
+Chat with text and images, translate documents, extract OCR Markdown, and ask
+questions over a local document collection. Watch GPU usage and run a warmed
+benchmark from the bundled browser UI, with no frontend build step.
+
+- **On your own GPU:** [Run the workspace locally](recipes/ui/README.md)
+  or [start from Docker](docs/docker.md#quick-start-run-the-workspace-locally).
+- **On a rented GPU:** Follow the [RunPod quickstart](recipes/runpod/README.md)
+  to launch the authenticated workspace with Chat, Translate, and Documents
+  (OCR) preconfigured. Create the password secret and attach the required
+  250 GB model volume before deploying.
+
+[![Deploy on RunPod](https://img.shields.io/badge/RunPod-Deploy%20Eole-673AB7?style=for-the-badge)](https://console.runpod.io/deploy?template=e9e19ozt9c&type=gpu)
+
+![Eole workspace: Chat, Translate, Documents (OCR), Knowledge (RAG), Monitor and Benchmark](recipes/ui/images/showcase.gif)
+
+[Watch the 39-second MP4 tour](recipes/ui/images/showcase.mp4) ·
+[Chat workspace](recipes/ui/README.md) ·
+[Hy-MT2 translation workspace](recipes/translation/README.md) ·
+[Knowledge (RAG)](recipes/rag/README.md)
+
+The edited tour uses real local results: RedHat Qwen3.8-27B INT4 for visual chat,
+RAG answers and benchmarking, Hy-MT2-7B for translation, and DeepSeek-OCR for
+page extraction. The complete workspace menu stays visible. Model loading and
+compilation waits are omitted; the displayed generation measurements come from
+Eole's inference worker on an RTX 5090. Benchmark numbers measure post-first-token
+decode speed and depend on the prompt, settings and hardware.
 
 ## Qwen3.8-27B speculative decoding
 
@@ -83,26 +121,6 @@ for the comparison of six through ten draft tokens.
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
-## A local workspace, included
-
-Chat with text and images, translate documents, extract OCR Markdown, and ask
-questions over a local document collection. Watch GPU usage and run a warmed
-benchmark from the bundled browser UI, with no frontend build step.
-
-![Eole workspace: Chat, Translate, Documents (OCR), Knowledge (RAG), Monitor and Benchmark](recipes/ui/images/showcase.gif)
-
-[Watch the 39-second MP4 tour](recipes/ui/images/showcase.mp4) ·
-[Chat workspace](recipes/ui/README.md) ·
-[Hy-MT2 translation workspace](recipes/translation/README.md) ·
-[Knowledge (RAG)](recipes/rag/README.md)
-
-The edited tour uses real local results: RedHat Qwen3.8-27B INT4 for visual chat,
-RAG answers and benchmarking, Hy-MT2-7B for translation, and DeepSeek-OCR for
-page extraction. The complete workspace menu stays visible. Model loading and
-compilation waits are omitted; the displayed generation measurements come from
-Eole's inference worker on an RTX 5090. Benchmark numbers measure post-first-token
-decode speed and depend on the prompt, settings and hardware.
-
 ## Latest: 0.6.8
 
 - Serve concurrent text requests through the OpenAI Responses API with continuous batching, greedy decoding, MTP or DFlash2. Reuse matching prompt prefixes on subsequent requests.
@@ -114,46 +132,6 @@ Eole supports **PyTorch >= 2.14.1 and < 2.16**. The default Docker image uses
 PyTorch 2.15.0 with CUDA 13.2.1. Start with the [workspace UI](recipes/ui/README.md),
 [Qwen3.8 recipe](recipes/qwen38/README.md), or [Docker guide](docs/docker.md).
 See the [changelog](CHANGELOG.md#068) for release details.
-
-[![Deploy on RunPod](https://img.shields.io/badge/RunPod-Deploy%20Eole-673AB7?style=for-the-badge)](https://console.runpod.io/deploy?template=e9e19ozt9c&type=gpu)
-
-Browser-based Chat, translation and OCR on a rented GPU. See the
-[RunPod quick start](recipes/runpod/README.md) for password setup, GPU choices and
-the required persistent-volume attachment. The `0.6.8` deployment
-uses prebuilt GPU kernels and pre-converted public Eole checkpoints. Maintainers
-publish the new images and update the public template before the button selects
-this release.
-
-## Choose your workflow
-
-| I want to… | Start here |
-|---|---|
-| Run a supported HF model without a separate conversion step | [Direct HF inference](recipes/hf/README.md) |
-| Deploy an authenticated Chat, translation and OCR workspace on a rented GPU | [RunPod deployment recipe](recipes/runpod/README.md) |
-| Chat with a local LLM in your browser | [Local workspace UI](recipes/ui/README.md) |
-| Translate through a web interface: text, terminology, subtitles, and documents | [Hy-MT2 translation workspace](recipes/translation/README.md) |
-| Try Qwen3.8-27B with MTP speculative decoding | [Qwen3.8 and MTP](recipes/qwen38/README.md) |
-| Try DFlash2 speculative decoding with Qwen3.8-27B | [DFlash2 recipe](recipes/qwen38/dflash2/README.md) or [workspace controls](recipes/ui/README.md#choose-off-mtp-or-dflash2) |
-| Use Codex with a locally served Qwen model | [Codex Responses API](recipes/codex/README.md) |
-| Serve concurrent coding sessions and compare latency | [Continuous Responses serving](recipes/serving/README.md) |
-| Reduce KV-cache memory with FP8 | [Standalone inference](recipes/qwen38/README.md#fp8-kv-cache-for-standalone-inference), [continuous serving](recipes/serving/README.md#fp8-target-kv-cache) |
-| Use Claude Code with a locally served Qwen model | [Claude Code endpoint](recipes/claude-code/README.md) |
-| Ask questions about your documents with sources | [Local Knowledge / RAG workspace](recipes/rag/README.md) |
-| Chat with images in the browser | [Qwen vision Chat workspace](recipes/ui/README.md#images-in-chat) |
-| Try Qwen3.5 text and image inputs | [Qwen3.5](recipes/qwen35/README.md) |
-| Train an English–German Transformer from scratch | [Translation tutorial](recipes/wmt17/README.md) |
-| Translate with a pretrained multilingual model | [NLLB](recipes/nllb/README.md) |
-| Generate text with Mistral | [Mistral](recipes/mistral/README.md) |
-| Fine-tune a small chat model on one GPU | [Qwen LoRA](recipes/finetuning/README.md) |
-| Fine-tune with a scorer reward | [REINFORCE](recipes/rl/README.md) |
-| Score translations or use neural metrics during training | [COMET, KIWI, XCOMET, and MetricX](recipes/scoring/README.md) |
-| Extract scanned PDFs through a web interface | [DeepSeek-OCR / HunyuanOCR Documents workspace](recipes/ui/README.md#documents-pdf-and-image-ocr) |
-| Extract text from images and documents | [HunyuanOCR](recipes/hunyuanocr/README.md) or [DeepSeek-OCR](recipes/deepseekocr/README.md) |
-| Transcribe audio | [Whisper](recipes/whisper/README.md) |
-| Train a language model from scratch | [WikiText-103](recipes/wiki_103/README.md) or [FineWeb](recipes/fineweb10B/README.md) |
-| Evaluate model quality or inference speed | [LiveCodeBench coding](recipes/livecodebench/README.md), [MMLU](recipes/mmlu/README.md), [model validator](recipes/model-validator/README.md), or [benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) |
-
-Browse the [full recipe index](recipes/README.md) for more workflows.
 
 ## Features
 
@@ -177,6 +155,9 @@ Browse the [full recipe index](recipes/README.md) for more workflows.
   DPO, GRPO, and PPO are planned, not implemented.
 
 ## Supported Hugging Face model families
+
+See the [model and hardware guide](docs/model-compatibility.md) for exact
+checkpoint IDs, loading steps, and the evidence behind each example.
 
 | Family / task | Examples and notes |
 |---|---|
