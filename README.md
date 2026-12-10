@@ -10,12 +10,52 @@ Use it for language generation, machine translation, neural translation scoring,
 vision and OCR, and speech recognition. Bring supported Hugging Face checkpoints
 or train your own architecture.
 
-**Start here:** [Run a small Qwen model](#quickstart-serve-a-small-chat-model) ·
+## Start here
+
+Both examples run from a source checkout because they use configs and fixtures
+under `recipes/`. If you already installed Eole from a wheel, clone or download
+the source for the same version to get those files.
+
+### Try Eole on CPU
+
+Follow the [small translation tutorial](recipes/wmt17/README.md#run-the-small-example-on-cpu)
+to build a vocabulary, train a tiny English–German Transformer, and translate
+two sentences with the saved checkpoint. The example uses bundled data.
+
+### Quickstart: serve a small chat model
+
+Use an NVIDIA GPU and a Python environment with [compatible CUDA-enabled
+PyTorch](#installation). This example uses PyTorch attention and the Qwen3.5-0.8B checkpoint
+from Hugging Face. The first run downloads the weights and writes a converted
+checkpoint under `models/`.
+
+```bash
+git clone https://github.com/eole-nlp/eole
+cd eole
+EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e .
+export EOLE_MODEL_DIR="$PWD/models"
+mkdir -p "$EOLE_MODEL_DIR"
+eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
+  --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
+eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1
+```
+
+When Uvicorn reports that it is listening on port 5000, send a request from a
+second terminal:
+
+```bash
+curl --fail-with-body http://127.0.0.1:5000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.5-0.8B","messages":[{"role":"user","content":"Explain machine translation in one sentence."}],"max_tokens":128,"temperature":0}'
+```
+
+The response contains the generated text in `choices[0].message.content`.
+Interactive API documentation is available at `http://127.0.0.1:5000/docs`.
+The [server recipe](recipes/server/README.md) explains streaming and the supported API formats.
+
 [Open the browser workspace](recipes/ui/README.md) ·
-[Train a Transformer](recipes/wmt17/README.md) ·
 [Fine-tune Qwen with LoRA](recipes/finetuning/README.md) ·
-[Find a recipe](recipes/README.md) ·
-[See inference benchmarks](#qwen38-27b-speculative-decoding)
+[Find a recipe](recipes/README.md)
 
 ## Qwen3.8-27B speculative decoding
 
@@ -114,35 +154,6 @@ this release.
 | Evaluate model quality or inference speed | [LiveCodeBench coding](recipes/livecodebench/README.md), [MMLU](recipes/mmlu/README.md), [model validator](recipes/model-validator/README.md), or [benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) |
 
 Browse the [full recipe index](recipes/README.md) for more workflows.
-
-## Quickstart: serve a small chat model
-
-Run from the repository root in a Python environment with a compatible CUDA
-PyTorch installation and an NVIDIA GPU. See [installation](#installation) for
-requirements and optional kernels.
-
-```bash
-git clone https://github.com/eole-nlp/eole
-cd eole
-python -m pip install -e . --no-build-isolation
-export EOLE_MODEL_DIR="$PWD/models"
-mkdir -p "$EOLE_MODEL_DIR"
-eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
-  --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
-eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1
-```
-
-In a second terminal:
-
-```bash
-curl --fail-with-body http://127.0.0.1:5000/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"qwen3.5-0.8B","messages":[{"role":"user","content":"Explain machine translation in one sentence."}],"max_tokens":128,"temperature":0}'
-```
-
-The response contains the generated text in `choices[0].message.content`.
-Interactive API documentation is available at `http://127.0.0.1:5000/docs`.
-The [server recipe](recipes/server/README.md) explains streaming and the supported API formats.
 
 ## Features
 

@@ -12,12 +12,19 @@ corpus and evaluates on Newstest2016.
 
 ## Run the small example on CPU
 
-Run from the repository root with [Eole installed](../../README.md#installation).
-Install the BPE and evaluation tools in the same Python environment:
+In a fresh Python 3.12 environment, install a compatible CPU build of PyTorch
+(`>=2.14.1,<2.16`) using the [PyTorch installer](https://pytorch.org/get-started/locally/).
+Then clone Eole and install it from the repository root. The remaining commands
+also run from that directory.
 
 ```bash
-python -m pip install subword-nmt sacrebleu
+git clone https://github.com/eole-nlp/eole
+cd eole
+EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e .
 ```
+
+If you already installed Eole from a wheel, use the matching release of the
+source tree for the configs and fixtures and skip the editable install.
 
 Use a fresh output directory for each run. The bundled [English](smoke/train.en) and
 [German](smoke/train.de) data consists of short example sentences. Each line in an English file corresponds to the same
