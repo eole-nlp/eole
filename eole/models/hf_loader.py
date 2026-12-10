@@ -19,19 +19,18 @@ from types import SimpleNamespace
 import safetensors
 import torch
 
-from eole.bin.convert.convert_HF import (
-    HuggingfaceFiles,
-    check_generation_config,
-    compressed_vocabulary_tensors,
-    get_weight,
-    get_huggingface_model,
-    get_shards_map,
-)
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
 from eole.inputters.vocab_io import vocabs_to_dict, dict_to_vocabs
 from eole.models.checkpoint_io import CheckpointLoader
-from eole.models.hf_config import build_config_dict
+from eole.models.hf_checkpoint import (
+    HuggingfaceFiles,
+    compressed_vocabulary_tensors,
+    get_huggingface_model,
+    get_shards_map,
+    get_weight,
+)
+from eole.models.hf_config import build_config_dict, check_generation_config
 from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
 from eole.models.hf_tokenizer_assets import (
     check_bpe_tokenizer,
@@ -79,14 +78,14 @@ def _hf_cache_dir(model_id: str) -> str:
 
 def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_path=False):
     """Build the EOLE :class:`~eole.config.run.TrainConfig` and vocabulary from
-    a :class:`~eole.bin.convert.convert_HF.HuggingfaceFiles` instance.
+    a :class:`~eole.models.hf_checkpoint.HuggingfaceFiles` instance.
 
     This is the shared config-and-vocab building logic used by both the
     in-memory inference path (:class:`HFLoader`) and the disk-based conversion
     tool (:class:`~eole.bin.convert.convert_HF.LlamaHFConverter`).
 
     Args:
-        hf: :class:`~eole.bin.convert.convert_HF.HuggingfaceFiles` instance.
+        hf: :class:`~eole.models.hf_checkpoint.HuggingfaceFiles` instance.
         output_dir: Directory where tokenizer artifacts (e.g. BPE model file)
             are written.
         tokenizer_pref: ``"hf"`` to use the HuggingFace tokenizer transform;

@@ -61,7 +61,7 @@ class TestCompressedTensors(unittest.TestCase):
     def test_hub_weights_use_cache_instead_of_output_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             args = SimpleNamespace(model_dir="test/model", output=directory, token=None)
-            with patch("eole.bin.convert.convert_HF.hf_hub_download", return_value="/cached/file") as download:
+            with patch("eole.models.hf_checkpoint.hf_hub_download", return_value="/cached/file") as download:
                 HuggingfaceFiles.fetch(args)
             calls = {call.kwargs["filename"]: call.kwargs for call in download.call_args_list}
             for filename in ("model.safetensors", "model_extra_tensors.safetensors"):

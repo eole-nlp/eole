@@ -710,3 +710,13 @@ def _compressed_quantized_modules(hf, model_config):
     if any(key.endswith((".weight_g_idx", ".weight_zero_point")) for key in keys):
         raise ValueError("compressed-tensors activation-order indices and asymmetric zero points are unsupported")
     return sorted(modules.values())
+
+
+def check_generation_config(hf):
+    if hf.generation_config is None:
+        return {}
+    generation_config_dict = {}
+    # we probably need a better mapping at some point
+    keys = ["top_k", "top_p", "temperature", "max_length"]
+    generation_config_dict = {key: hf.generation_config[key] for key in keys if key in hf.generation_config}
+    return generation_config_dict
