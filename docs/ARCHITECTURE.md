@@ -62,7 +62,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
 | `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Holds |
 | `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Holds |
 | `server/` and `bin/` own all I/O and process lifecycle | Keeps the library importable without side effects | Partly — see deviations |
-| `models/` never imports `bin/` | A library must not depend on its CLI | **Violated**: `models/hf_loader.py` imports tensor-mapping tables from `bin/convert/` |
+| `models/` never imports `bin/` | A library must not depend on its CLI | **Violated**: `models/hf_loader.py` still imports conversion helpers from `bin/convert/convert_HF.py` |
 | `utils/` imports only stdlib + `config` + `constants` | Everything imports `utils/`; upward imports there create cycles | **Violated** in several modules |
 
 ## Package by package
@@ -87,9 +87,10 @@ Rules worth preserving, because each one has a concrete cost when broken:
   `EncoderDecoderScoringModel`, `EncoderScoringModel`, and the vision/audio
   variants), the `build_*` factories, the checkpoint loader, and
   `get_model_class()`, which maps a config to a class. `models/hf_loader.py`
-  remaps Hugging Face tensors in memory; `models/model_saver.py` writes
-  checkpoints; `models/hf_resolver.py` decides whether a repo ID is a pre-converted
-  Eole repository.
+  remaps Hugging Face tensors in memory. It shares the architecture, tensor,
+  and tokenizer tables in `models/hf_mappings.py` with the HF converter.
+  `models/model_saver.py` writes checkpoints, and `models/hf_resolver.py`
+  decides whether a repo ID is a pre-converted Eole repository.
 
 `eole/decoders/` and `eole/encoders/`
 : The layer stacks. `decoders/transformer.py` is the main one: it owns the
@@ -229,7 +230,7 @@ keys. Copy that shape.
 
 Adding an architecture is the one case that still needs several edits, because
 per-architecture knowledge is spread over `config/models.py`,
-`bin/convert/HF_mappings.py` and `bin/convert/convert_gguf.py`. Expect to touch
+`models/hf_mappings.py` and `bin/convert/convert_gguf.py`. Expect to touch
 all three.
 
 ## Two traces
@@ -264,7 +265,7 @@ all three.
 
 | Task | Start here |
 |---|---|
-| A new model architecture | `config/models.py` (new config + add to `ModelConfig`), `models/model.py` (`get_model_class` + a model class if the topology is new), `bin/convert/HF_mappings.py` |
+| A new model architecture | `config/models.py` (new config + add to `ModelConfig`), `models/model.py` (`get_model_class` + a model class if the topology is new), `models/hf_mappings.py` |
 | A new attention variant | `modules/attention/`, then the dispatch in `decoders/transformer.py` |
 | A new quantization format | `modules/quant/` (`QUANT_BACKENDS`) plus a kernel in `csrc/quantization/` or `eole/triton/` |
 | A new MoE execution backend | `modules/moe/expert_execution.py` (`EXPERT_EXECUTORS`) |
@@ -278,10 +279,9 @@ all three.
 
 These are real today. Listing them keeps the rest of this page trustworthy.
 
-- `models/hf_loader.py` imports tensor-mapping tables from
-  `bin/convert/convert_HF.py`, and `bin/convert/convert_COMET.py` imports helpers
-  from `convert_HF.py`. Converter *logic* should live outside `bin/`; only the
-  CLI shim belongs there.
+- `models/hf_loader.py` and `bin/convert/convert_COMET.py` still import
+  conversion helpers from `bin/convert/convert_HF.py`. Shared conversion logic
+  should live in the library, with command handling in `bin/`.
 - `utils/` imports `predict/` (via `distributed_workers.py`, `generate_utils.py`,
   `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
   if you add to it.

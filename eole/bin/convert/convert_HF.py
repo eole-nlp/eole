@@ -39,7 +39,7 @@ from eole.bin import BaseBin
 from eole.config import recursive_model_fields_set, recursive_update_dict
 from eole.constants import DefaultTokens, TORCH_DTYPES, PositionEncodingType
 from eole.inputters.inputter import vocabs_to_dict
-from eole.bin.convert.HF_mappings import (
+from eole.models.hf_mappings import (
     KEY_MAPS,
     MODEL_OVERRIDES,
     ACT_TABLE,

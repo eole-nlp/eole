@@ -13,16 +13,23 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import torch
 from safetensors.torch import load_file, save_file
+from tokenizers import Tokenizer
+from tokenizers.models import BPE
 
+from eole.bin import get_command
+from eole.bin.main import build_parser
 from eole.bin.convert.convert_HF import (
     HuggingfaceFiles,
     build_config_dict,
     build_shards,
     check_conversion_equality,
 )
+from eole.config.run import TrainConfig
+from eole.models.hf_loader import HFLoader
 
 HIDDEN, FFN, LAYERS, VOCAB, HEADS, KV_HEADS = 8, 16, 2, 16, 2, 1
 HEAD_DIM = HIDDEN // HEADS
@@ -144,6 +151,37 @@ class ConvertHFWeightsTest(unittest.TestCase):
                 self.assertEqual(converted[target_key].shape, source[source_key].shape)
                 self.assertEqual(converted[target_key].dtype, torch.bfloat16)
                 torch.testing.assert_close(converted[target_key], source[source_key], rtol=0, atol=0)
+
+    def test_in_memory_loader_and_cli_conversion_agree(self):
+        self.write_checkpoint(source_tensors())
+        tokens = ["<unk>", "<pad>", "<s>", "</s>"] + [f"token{i}" for i in range(VOCAB - 4)]
+        tokenizer = Tokenizer(BPE(vocab={token: i for i, token in enumerate(tokens)}, merges=[], unk_token="<unk>"))
+        tokenizer.save(str(self.root / "tokenizer.json"))
+        (self.root / "tokenizer_config.json").write_text(
+            json.dumps(dict(unk_token="<unk>", pad_token="<pad>", bos_token="<s>", eos_token="</s>"))
+        )
+
+        with patch("eole.models.hf_loader._hf_cache_dir", return_value=str(self.root / "cache")):
+            direct_config, direct_vocab, (store,), keys = HFLoader.load(str(self.root))
+
+        output = self.root / "converted"
+        command = get_command("convert", "HF")
+        args = build_parser(command).parse_args(
+            ["convert", "HF", "--model_dir", str(self.root), "--output", str(output)]
+        )
+        command.load().run(args)
+
+        converted_config = TrainConfig.model_validate_json((output / "config.json").read_text())
+        self.assertEqual(direct_config.model.model_dump(), converted_config.model.model_dump())
+        self.assertEqual(direct_config.training.compute_dtype, converted_config.training.compute_dtype)
+        self.assertEqual(direct_config.transforms, converted_config.transforms)
+        self.assertEqual(direct_vocab, json.loads((output / "vocab.json").read_text()))
+
+        converted = load_file(str(output / "model.00.safetensors"))
+        self.assertEqual(set(keys), set(converted))
+        for name, tensor in converted.items():
+            with self.subTest(tensor=name):
+                torch.testing.assert_close(store.get_tensor(name), tensor, rtol=0, atol=0)
 
     def test_two_shards_split_the_layers(self):
         _, _, (all_keys, consumed, _), shards = self.convert(nshards=2)

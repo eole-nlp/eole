@@ -32,11 +32,11 @@ from eole.bin.convert.convert_HF import (
     get_huggingface_model,
     get_shards_map,
 )
-from eole.bin.convert.HF_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
 from eole.inputters.inputter import vocabs_to_dict, dict_to_vocabs
 from eole.models.checkpoint_io import CheckpointLoader
+from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
 from eole.utils.logging import logger
 
 
