@@ -7,12 +7,30 @@ Start with the [architecture map](docs/ARCHITECTURE.md): it describes the packag
 layout, the import direction each layer may use, and where a new model, backend or
 endpoint belongs.
 
-Before sending a PR, please do this checklist first:
+### Run the contributor checks
 
-- Please run `tests/pull_request_check.sh` and fix any errors. When adding new functionality, also add tests to this script. Included checks:
-    1. black and flake8 check for coding style;
-    2. unittest;
-    3. continuous integration tests listed in `.github/workflows/push.yml`.
+The shared check uses the same Linux x86-64 and Python 3.12 setup as CI.
+Install FFmpeg first (for example, `sudo apt-get install ffmpeg` on Ubuntu).
+For a fresh CPU environment, run these commands from the repository root:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16" torchcodec
+EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e . -r requirements.dev.txt
+bash tests/check.sh
+```
+
+The same `bash tests/check.sh` command runs in CI. It checks formatting with Black, lints with
+flake8, runs pytest with GPUs hidden, and validates recipe configs. Add tests
+under `tests/` alongside changes to the behavior they cover.
+
+The [PR workflow](.github/workflows/push.yml) also runs the CPU translation
+quickstart and CLI integration checks. See
+[GPU CI](.github/workflows/continuous_gpu.yml) for CUDA-specific checks.
+
+### Code changes
+
 - When adding/modifying class constructor, please make the arguments as same naming style as its superclass in PyTorch.
 - If your change is based on a paper, please include a clear comment and reference in the code (more on that below).
 
