@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from eole.bin.convert.HF_mappings import KEY_MAPS
+from eole.models.hf_mappings import KEY_MAPS
 from eole.bin.convert.convert_HF import HuggingfaceFiles, _hf_to_eole_module_map, build_config_dict
 
 LLAMA = {
