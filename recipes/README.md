@@ -57,6 +57,19 @@ below for the model, commands, and expected output.
 | GPT-2 inference and HellaSwag reference results | [GPT-2](gpt2/README.md) |
 | Reproduce inference measurements | [Generation benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) |
 
+## Recipe validation
+
+Run `python tests/test_recipes.py recipes` from the repository root to check
+`.yaml` and `.yml` configs, including nested recipes. It reports each file
+as a server, training, prediction, benchmark, or fragment config. The
+`*-valid-metrics.yaml` files are tested as training overrides, and the Whisper
+evaluation config is tested with the inputs its runner supplies.
+
+This check validates configuration without downloading checkpoints or running
+inference. The PR workflow runs the WMT17 CPU recipe separately as a smoke
+test. See the [model and hardware guide](../docs/model-compatibility.md) for
+links to published checkpoint runs and evaluation results.
+
 ## Contributing a recipe
 
 Use a single `README.md` so the documentation build can include the recipe.

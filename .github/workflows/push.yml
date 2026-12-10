@@ -24,7 +24,7 @@ jobs:
         EOLE_SKIP_CUDA_BUILD=1 python -m pip install --no-cache-dir -e . -r requirements.dev.txt
     - name: Run contributor checks
       run: bash tests/check.sh
-    - name: Run the CPU translation quickstart
+    - name: Run WMT17 CPU recipe smoke
       env:
         CUDA_VISIBLE_DEVICES: ""
         EOLE_TORCH_COMPILE: "0"
