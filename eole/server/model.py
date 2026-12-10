@@ -75,6 +75,7 @@ class Server(object):
             self.models[model_id] = Model(
                 model_id=model_id,
                 model_path=model_path,
+                preload=bool(model.get("preload")),
                 models_root=self.models_root,
                 model_type=model.get("model_type", "default"),
                 pre_config=model.get("config", {}),
@@ -83,7 +84,7 @@ class Server(object):
                 dflash2_config=model.get("dflash2", {}),
                 continuous_config=model.get("continuous"),
             )
-            if load_preloaded and model.get("preload", False):
+            if load_preloaded and self.models[model_id].preload:
                 self.models[model_id].load()
 
     def available_models(self):
@@ -94,6 +95,29 @@ class Server(object):
         for model_id, model in self.models.items():
             models.append({"id": model_id})
         return models
+
+    def readiness(self):
+        """Describe request readiness without loading or warming a model."""
+        models = []
+        ready = bool(self.models)
+        # Servers that switch between models may evict a startup preload.
+        keep_preloaded = self.model_policy == "keep_loaded" or len(self.models) == 1
+        for model_id, model in self.models.items():
+            required = keep_preloaded and model.preload
+            engine = model.engine
+            available = model.loaded and engine is not None
+            continuous = getattr(engine, "continuous", None)
+            if continuous is not None:
+                available = available and continuous.error is None and not continuous.stopping.is_set()
+            if available:
+                status = "ready"
+            elif required or model.loaded:
+                status = "unavailable"
+            else:
+                status = "on_demand"
+            models.append({"id": model_id, "status": status, "required": required})
+            ready = ready and (available or not required)
+        return ready, models
 
     async def unload_model(self, model_id):
         model = self.models[model_id]

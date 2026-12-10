@@ -63,8 +63,15 @@ docker run --rm -it --name eole-local \
     -c recipes/ui/serve.yaml --host 0.0.0.0 --port 5000'
 ```
 
-Wait for loading and warmup to finish, then open
-**[http://127.0.0.1:5020/](http://127.0.0.1:5020/)**.
+With an image built from this checkout, poll readiness from another terminal:
+
+```bash
+curl --fail --silent --show-error --retry 180 --retry-delay 5 --retry-connrefused \
+  http://127.0.0.1:5020/ready
+```
+
+For earlier images, wait for the server to report startup completion in the
+container log. Then open **[http://127.0.0.1:5020/](http://127.0.0.1:5020/)**.
 The server is reachable only from your machine. Change `device=0` if you want
 another GPU; `nvidia-smi` shows the device indices.
 
@@ -201,11 +208,12 @@ EOLE_TORCH_COMPILE=1 EOLE_COMPILE_MODE=0 \
 ```
 
 The server must bind to `0.0.0.0` inside Docker for forwarding. The example only
-publishes to the host's loopback interface. From the host:
+publishes to the host's loopback interface. With an image built from this
+checkout, check readiness before listing models:
 
 ```bash
-curl http://127.0.0.1:5000/health
-curl http://127.0.0.1:5000/v1/models
+curl --fail http://127.0.0.1:5000/ready &&
+curl --fail http://127.0.0.1:5000/v1/models
 ```
 
 The Qwen server recipes use `preload: true` and `warmup: true`: preparation finishes
