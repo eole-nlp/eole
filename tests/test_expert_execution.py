@@ -65,7 +65,8 @@ class TestExpertExecution(unittest.TestCase):
         model = nn.Module()
         model.mlp = tiny_moe()
         config = SimpleNamespace(moe_expert_backend="hybrid_int8", moe_gpu_experts=1)
-        placement = ExpertWeightPlacement(model, config, torch.device("cuda"))
+        with patch("eole.EOLE_TORCH_COMPILE", False):
+            placement = ExpertWeightPlacement(model, config, torch.device("cuda"))
         self.assertEqual(placement.device_for("mlp.experts.0.gate_up_proj"), torch.device("cuda"))
         self.assertEqual(placement.device_for("mlp.experts.1.gate_up_proj"), torch.device("cpu"))
         self.assertEqual(placement.device_for("mlp.shared_experts.gate_up_proj"), torch.device("cuda"))
