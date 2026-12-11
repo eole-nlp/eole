@@ -17,6 +17,21 @@ from eole.utils.misc import get_device_type
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z_0-9]*)\}|\$([A-Za-z_][A-Za-z_0-9]*)")
 
 
+def visible_device_count():
+    """Number of CUDA devices CUDA advertises, 0 when unknown.
+
+    Only bounds the rank check: an advertised device is not necessarily an
+    openable one, which is what the per-rank open in ``_check_runtime`` is for.
+    Kept separate from ``torch.cuda`` so callers and tests can pin the count
+    without rewriting the torch module, which leaks into every later CUDA probe
+    in the process.
+    """
+    try:
+        return torch.cuda.device_count() if torch.cuda.is_available() else 0
+    except (RuntimeError, AssertionError):
+        return 0
+
+
 def add_check_config_arg(parser):
     parser.add_argument(
         "--check-config",
@@ -113,8 +128,26 @@ def _check_runtime(config, engine):
         raise ValueError(
             f"gpu_ranks={ranks} requests a GPU, but none is visible. Check the driver and device visibility."
         )
-    if device == "cuda" and any(rank < 0 or rank >= torch.cuda.device_count() for rank in ranks):
-        raise ValueError(f"gpu_ranks={ranks} is outside the visible CUDA device range.")
+    if device == "cuda":
+        # An advertised device is not an openable one: containers can expose a
+        # count while the driver refuses the device, and configuration
+        # validation deliberately tolerates that. The explicit check has to
+        # open what the run will open and say so.
+        requested = ranks or [0]
+        visible = visible_device_count()
+        if any(rank < 0 or rank >= visible for rank in requested):
+            raise ValueError(f"gpu_ranks={ranks} is outside the visible CUDA device range ({visible} visible).")
+        opened = []
+        for rank in requested:
+            try:
+                capability = torch.cuda.get_device_capability(rank)
+            except (RuntimeError, AssertionError) as error:
+                raise ValueError(
+                    f"gpu_ranks={ranks} requires CUDA device {rank}, but it cannot be opened: {error}. "
+                    "Check the driver, the container device permissions and CUDA_VISIBLE_DEVICES."
+                ) from None
+            opened.append(f"{rank}=sm{capability[0]}{capability[1]}")
+        print(f"  CUDA devices opened: {', '.join(opened)}")
 
 
 def check_predict(build_config, args):
