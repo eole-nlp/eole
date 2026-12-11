@@ -2,6 +2,32 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
+## 0.7.0
+
+### Getting started
+
+- Redesigned the [documentation](https://eole-nlp.github.io/eole/) around user workflows. Refreshed concepts, FAQs, and the generated API reference, with clearer paths for CPU and NVIDIA inference, the local workspace, RunPod, and contributors. ([#577](https://github.com/eole-nlp/eole/pull/577), [#580](https://github.com/eole-nlp/eole/pull/580), [#596](https://github.com/eole-nlp/eole/pull/596), [#597](https://github.com/eole-nlp/eole/pull/597))
+- Added offline configuration checks for `eole predict` and `eole serve`, validated nested recipe configs, and added a CPU quickstart and an HTTP chat smoke test. ([#578](https://github.com/eole-nlp/eole/pull/578), [#581](https://github.com/eole-nlp/eole/pull/581), [#582](https://github.com/eole-nlp/eole/pull/582), [#594](https://github.com/eole-nlp/eole/pull/594), [#595](https://github.com/eole-nlp/eole/pull/595))
+
+### Models, serving, and evaluation
+
+- Added [Qwen4 NVFP4 text conversion and inference](recipes/qwen4/README.md) and [Inkling 2 Mini text, vision, and DSpark inference](recipes/inkling2/README.md). ([#531](https://github.com/eole-nlp/eole/pull/531), [#542](https://github.com/eole-nlp/eole/pull/542))
+- Added native YAML-driven [COMET-26 adaptation and scoring](recipes/scoring/comet26/README.md), with published checkpoints including [XCOMET-XXL WMT26](https://huggingface.co/eole-nlp/xcomet26-xxl-eole-fp16) and pinned native scoring smoke tests. ([#541](https://github.com/eole-nlp/eole/pull/541), [#584](https://github.com/eole-nlp/eole/pull/584))
+- Exposed server readiness separately from liveness, fixed unknown-model responses on native routes, and published a tuned Codex serving profile with prefix-reuse measurements. ([#529](https://github.com/eole-nlp/eole/pull/529), [#530](https://github.com/eole-nlp/eole/pull/530), [#590](https://github.com/eole-nlp/eole/pull/590), [#592](https://github.com/eole-nlp/eole/pull/592))
+- Made the pinned DFlash2 comparison reproducible from archived results and added interleaved process repeats with min, median, and max throughput. ([#593](https://github.com/eole-nlp/eole/pull/593), [#598](https://github.com/eole-nlp/eole/pull/598), [#599](https://github.com/eole-nlp/eole/pull/599))
+
+### Reliability and development
+
+- Hardened config parsing, added deterministic Triton kernel parity coverage, and fixed GDN gate-softplus and resident FP16 MoE activation dispatch. CUDA preflight tolerates unavailable probes, and the Inductor cache defaults to a persistent cache location. ([#539](https://github.com/eole-nlp/eole/pull/539), [#573](https://github.com/eole-nlp/eole/pull/573), [#600](https://github.com/eole-nlp/eole/pull/600), [#601](https://github.com/eole-nlp/eole/pull/601), [#602](https://github.com/eole-nlp/eole/pull/602), [#604](https://github.com/eole-nlp/eole/pull/604))
+- Documented the architecture and reorganized internal module imports, CLI registration, model conversion and checkpoint loading, and server handlers. Downstream code importing internal modules should consult the [architecture map](docs/ARCHITECTURE.md) for the new locations. ([#533](https://github.com/eole-nlp/eole/pull/533), [#544](https://github.com/eole-nlp/eole/pull/544), [#545](https://github.com/eole-nlp/eole/pull/545), [#552](https://github.com/eole-nlp/eole/pull/552), [#555](https://github.com/eole-nlp/eole/pull/555), [#588](https://github.com/eole-nlp/eole/pull/588))
+- Added pinned checkpoint conversion and generation smoke tests and reproducible fork GPU validation. Patched `cross-spawn` and `websocket-driver` in the documentation build. ([#583](https://github.com/eole-nlp/eole/pull/583), [#589](https://github.com/eole-nlp/eole/pull/589), [#605](https://github.com/eole-nlp/eole/pull/605))
+
+Build the full Eole and RunPod images from the same `0.7.0` release commit.
+After GPU validation, update the existing public RunPod template using the
+[publishing checklist](recipes/runpod/MAINTAINERS.md#publish-070).
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.6.8...0.7.0)
+
 ## 0.6.8
 
 * Add continuous batching for the OpenAI Responses API with greedy, MTP and DFlash2 modes, batched DFlash2 drafting and reusable prompt prefixes ([#517](https://github.com/eole-nlp/eole/pull/517), [#519](https://github.com/eole-nlp/eole/pull/519), [#520](https://github.com/eole-nlp/eole/pull/520), [#521](https://github.com/eole-nlp/eole/pull/521), [#523](https://github.com/eole-nlp/eole/pull/523)).
@@ -14,7 +40,7 @@ This is just a centralised version of the Github automatically generated Release
 
 Build the full Eole and RunPod images from the same release commit. After GPU
 validation, update the existing public template to `eole-runpod:0.6.8` using the
-[publishing checklist](recipes/runpod/MAINTAINERS.md#publish-068).
+[publishing checklist](https://github.com/eole-nlp/eole/blob/0.6.8/recipes/runpod/MAINTAINERS.md#publish-068).
 
 [Full changelog](https://github.com/eole-nlp/eole/compare/0.6.7...0.6.8)
 
