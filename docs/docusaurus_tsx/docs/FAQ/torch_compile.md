@@ -28,33 +28,50 @@ the first decode adds:
 
 | State | First decode |
 |---|---:|
-| Both caches empty | ~50 s |
-| Caches warm, new process | ~14 s |
-| Same process, second request | ~0.8 s |
-| `EOLE_TORCH_COMPILE=0` (eager) | ~2 s |
+| `EOLE_TORCH_COMPILE=1`, both caches empty | ~89 s |
+| `EOLE_TORCH_COMPILE=1`, caches warm, new process | ~14 s |
+| `EOLE_TORCH_COMPILE=1`, same process, second request | ~0.8 s |
+| `EOLE_TORCH_COMPILE=0`, Triton cache empty | ~45 s |
+| `EOLE_TORCH_COMPILE=0`, Triton cache warm | ~2 s |
 
-Roughly 24 s of that is Inductor codegen and 30 s is Triton kernel compilation,
-so the caches matter more than the compiler settings. Eole keeps the Inductor
-cache in `$XDG_CACHE_HOME/eole/inductor/torch<version>` (`~/.cache/eole/...` when
-`XDG_CACHE_HOME` is unset) and the Triton cache in `~/.triton/cache`.
+Triton kernel compilation is the larger single share (about 42 s) and it is paid
+even with compilation turned off, so the cache location matters more than the
+compiler settings. Inductor adds about 44 s on a cold cache and about 12 s per
+process once warm.
 
-Torch's own default for the Inductor cache is `$TMPDIR/torchinductor_<user>`,
-which is tmpfs on most distributions: the 27B recipe leaves about 900 MB there,
-that memory counts as RAM while it is resident, and a reboot, a tmp cleanup or a
-new container discards it, so the next start pays the full compile again. Set
-`TORCHINDUCTOR_CACHE_DIR` or `TRITON_CACHE_DIR` yourself to override either
-location, or `EOLE_DISABLE_COMPILE_CACHE=1` to leave both at their defaults.
+Both caches live in one directory eole owns:
 
-In Docker, mount the directory so it survives the container:
+| Cache | Location |
+|---|---|
+| Inductor graphs | `$XDG_CACHE_HOME/eole/inductor/torch<version>` |
+| Triton kernels | `$XDG_CACHE_HOME/eole/triton/triton<version>` |
+
+`~/.cache/eole/...` when `XDG_CACHE_HOME` is unset. The library defaults are
+worse for a container: Triton uses `$TRITON_HOME/.triton`, and Inductor uses
+`$TMPDIR/torchinductor_<user>`, which is tmpfs on most distributions — the 27B
+recipe leaves about 900 MB there, that memory counts as RAM while it is
+resident, and a reboot, a tmp cleanup or a new container discards it.
+
+Because both caches sit under the same root, one mount keeps a container warm:
 
 ```bash
 docker run -v eole-cache:/root/.cache/eole ... eole predict -c inference.yaml
 ```
 
-The Inductor directory is keyed by the torch version, so upgrading torch
-recompiles once and never mixes artifacts from two compilers. Compilation is
-also worth skipping for one-shot short generations: `EOLE_TORCH_COMPILE=0` costs
-about 10 % of decode throughput and saves about 48 s of startup.
+`TRITON_HOME`, `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` still win when
+you set them yourself, and `EOLE_DISABLE_COMPILE_CACHE=1` leaves both libraries
+at their defaults. If the eole directory cannot be written — a read-only
+container, a cache root on a read-only mount — eole leaves the variables unset
+rather than pointing the compilers at an unusable path.
+
+The directories are keyed by the torch and Triton versions, so an upgrade
+recompiles once instead of mixing artifacts from two compilers. Moving Triton
+out of `~/.triton` costs one extra JIT pass the first time you upgrade to this
+behaviour.
+
+For one-shot short generations, `EOLE_TORCH_COMPILE=0` skips the per-process
+part of that: about 12 s of startup for about 10 % of decode throughput, on top
+of the Triton cache you want either way.
 
 ## Python inference API
 
