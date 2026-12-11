@@ -267,3 +267,29 @@ Unsupported requests are rejected explicitly rather than falling back with the
 external drafter still loaded. Disable `dflash2_model` for sampling, multiple
 sequences/hypotheses, image inputs, attention output, target prefixes or decode
 constraints. The normal native-MTP fallback behaviour is unchanged.
+
+## Measure variation across processes
+
+Repeated requests in one process share model state and warmed kernels. Use
+the sweep to measure how much warmed throughput changes across independent
+process launches. From the repository root, set the checkpoint paths,
+revisions, and compile environment as in the pinned comparison, then run:
+
+```bash
+python recipes/qwen38/dflash2_sweep.py \
+  --model checkpoints/qwen38-int4 --target-origin "$target@$target_rev" \
+  --drafter checkpoints/qwen38-dflash2 --drafter-origin "$drafter@$drafter_rev" \
+  --block-sizes 8 10 --processes 3 --repeats 3 --output-dir runs/dflash2-sweep
+```
+
+Each block size runs once per round and the starting block rotates between
+rounds. For blocks 8 and 10, the first two rounds run 8 → 10 and 10 → 8.
+Only one child uses the GPU at a time. Each process loads the model and
+warms up before measuring three requests. Processes inherit the environment
+and may reuse compiler caches.
+
+The sweep writes one full benchmark JSON per process. Its `summary.json`
+records launch order and the **min, median, and max of the process medians**
+for each block size. Use a new output directory for each sweep. If a
+process fails, the command exits and leaves any completed child reports
+for diagnosis.
