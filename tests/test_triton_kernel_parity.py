@@ -91,6 +91,32 @@ def test_fused_moe():
     check(fused_experts_impl(x, w1, w2, weights, ids), moe_reference(x, w1, w2, weights, ids), atol=2e-5)
 
 
+@pytest.mark.parametrize(
+    ("activation", "kernel_activation"),
+    [("gated-silu", "silu"), ("gated-gelu", "gelu"), ("gated-gelu-tanh", "gelu"), ("relu", "relu")],
+)
+def test_resident_moe_activation_dispatch(activation, kernel_activation):
+    from types import SimpleNamespace
+
+    from eole.modules.mlp.transformer_mlp import MLP
+    from eole.modules.moe.expert_execution import ResidentExpertExecutor
+
+    config = SimpleNamespace(hidden_size=64, transformer_ff=64, add_ffnbias=False, mlp_activation_fn=activation)
+    experts = torch.nn.ModuleList([MLP(config).cuda().half() for _ in range(2)]).eval()
+    for i, expert in enumerate(experts):
+        for j, param in enumerate(expert.parameters()):
+            param.copy_(grid(*param.shape).roll(7 * i + 11 * j, -1) / 512)
+
+    executor = ResidentExpertExecutor(experts, kernel_activation)
+    x = (grid(9, 64) / 24).half()
+    ids = torch.tensor([[1], [0], [1]], device="cuda").repeat(3, 1)
+    weights = torch.ones_like(ids, dtype=x.dtype)
+    executor._maybe_init_quant_weights(x.device, x.dtype)
+    expected = executor.execute(x, weights, ids, training=True)
+    check(executor.execute(x, weights, ids), expected, atol=0.002)
+    assert (executor._w1 is not None) == (activation == "gated-silu")
+
+
 def moe_reference(x, w1, w2, weights, ids):
     selected = ids.long()
     gate, up = (w1[selected] @ x.float()[:, None, :, None]).squeeze(-1).chunk(2, dim=-1)
