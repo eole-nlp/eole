@@ -2,7 +2,7 @@ import os
 
 from eole.compile_cache import configure as _configure_compile_cache
 
-__version__ = "0.6.8"
+__version__ = "0.7.0"
 ROOT_DIR = os.path.abspath(os.path.dirname(__file__))
 EOLE_TORCH_COMPILE = os.environ.get("EOLE_TORCH_COMPILE", "0") == "1"
 

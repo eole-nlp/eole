@@ -1,7 +1,7 @@
 {
   "name": "Eole Workspace",
   "category": "NVIDIA",
-  "imageName": "ghcr.io/eole-nlp/eole-runpod:0.6.8",
+  "imageName": "ghcr.io/eole-nlp/eole-runpod:0.7.0",
   "isPublic": false,
   "isServerless": false,
   "containerDiskInGb": 60,

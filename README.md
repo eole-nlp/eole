@@ -129,17 +129,15 @@ for the comparison of six through ten draft tokens. The recipe includes
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
-## Latest: 0.6.8
+## Highlights in 0.7.0
 
-- Serve concurrent text requests through the OpenAI Responses API with continuous batching, greedy decoding, MTP or DFlash2. Reuse matching prompt prefixes on subsequent requests.
-- Reduce KV-cache memory with opt-in FP8 storage in standalone inference and continuous serving.
-- Run supported NVFP4 checkpoints on Blackwell SM120, including mixed NVFP4/FP8 checkpoints with CUDA or Marlin FP8 projections.
-- Fit more MoE weights in limited VRAM with adaptive GPU expert caching and CPU expert execution. Start with the [Qwen MoE recipe](recipes/qwen35/README.md).
+- Start with the redesigned [documentation](https://eole-nlp.github.io/eole/), with CPU and NVIDIA quickstarts and guides for the [local workspace](recipes/ui/README.md) and [RunPod deployment](recipes/runpod/README.md).
+- Estimate translation quality with the native [COMET-26 recipe](recipes/scoring/comet26/README.md) and the [XCOMET-XXL WMT26 checkpoint](https://huggingface.co/eole-nlp/xcomet26-xxl-eole-fp16).
+- Run [Qwen4 NVFP4](recipes/qwen4/README.md) on Blackwell or try [Inkling 2 Mini](recipes/inkling2/README.md) for text and vision.
+- Reproduce the [DFlash2 code comparison](recipes/qwen38/dflash2/README.md#reproduce-the-pinned-code-comparison) from pinned JSON results and measure throughput spread across independent processes.
 
-Eole supports **PyTorch >= 2.14.1 and < 2.16**. The default Docker image uses
-PyTorch 2.15.0 with CUDA 13.2.1. Start with the [workspace UI](recipes/ui/README.md),
-[Qwen3.8 recipe](recipes/qwen38/README.md), or [Docker guide](docs/docker.md).
-See the [changelog](CHANGELOG.md#068) for release details.
+Eole supports **PyTorch >= 2.14.1 and < 2.16**. The default [Docker image](docs/docker.md)
+uses PyTorch 2.15.0 with CUDA 13.2.1. See the [changelog](CHANGELOG.md#070) for release details.
 
 ## Features
 
