@@ -172,11 +172,37 @@ first token and excludes the separate warmup request. Output hashes let you chec
 whether repeated runs produced the same text. These runs use Eole's built-in
 timing, which also collects speculative phase timings in DFlash2 mode.
 
-On an RTX 5090 at Eole commit `d6dd2cb0`, the [greedy baseline](code-baseline-result.json)
-measured **75.5 tokens/s** and [DFlash2 block 10](code-block10-result.json) measured
-**258.2 tokens/s** (3.42×). Each mode repeated its own output across all three runs,
-and the two modes generated different continuations. The matched table above
-records the earlier run from #505.
+<!-- BEGIN PINNED CODE RESULTS -->
+
+Measured on NVIDIA GeForce RTX 5090 at Eole commit `d6dd2cb0`.
+
+| Decoding mode | Median decode tok/s | Relative to greedy |
+| --- | ---: | ---: |
+| [Greedy baseline](code-baseline-result.json) | 75.5 | 1.00× |
+| [DFlash2 block 10](code-block10-result.json) | 258.2 | 3.42× |
+
+<!-- END PINNED CODE RESULTS -->
+
+Each mode repeated its own output across all three runs. The two modes
+generated different continuations. The matched table above records an
+earlier run from #505.
+
+### Measurement protocol
+
+- Compare modes on the same GPU in one session, with matching software,
+  checkpoint revision and hashes, rendered fixture, and decode settings.
+  Run the profiles sequentially. Record GPU clocks or concurrent load when
+  investigating a change in throughput.
+- Use one 128-token warmup and three measured attempts per profile. Divide each
+  run's timed decode tokens by its first-to-last-token time and take the median
+  of those rates. Compute relative throughput from the unrounded medians.
+- Keep every measured repetition, including slower runs. Publish the JSON
+  reports alongside the table. Use output hashes to check repeatability
+  separately from throughput.
+- To update the pinned comparison, review the new JSON reports, replace the
+  two checked-in result files, and run
+  `python recipes/qwen38/dflash2/render_results.py` from the repository root.
+  The documentation build checks that the table matches the reports.
 
 ## Historical PyTorch 2.14.1 / Triton 3.8 results
 
