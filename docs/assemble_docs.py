@@ -46,8 +46,10 @@ def main():
             target = DEST / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
+    repository_notes = {"mtp-inference-review.md", "recipe-audit.md"}
     for source in DOCS.glob("*.md"):
-        add(source, Path("guides") / source.name)
+        if source.name not in repository_notes:
+            add(source, Path("guides") / source.name)
     reference = DOCS / "sphinx_markdown" / "markdown"
     for source in reference.rglob("*.md"):
         relative = source.relative_to(reference)

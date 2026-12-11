@@ -63,7 +63,7 @@ Available built-in scorers:
 | `EOLE-COMET`     | No | COMET model converted with `eole convert COMET` |
 | `EOLE-COMET-KIWI`| Yes | QE COMET model converted with `eole convert COMET` |
 | `EOLE-XCOMET`    | Optional reference | xCOMET scalar scoring supports source + hypothesis without a reference |
-| `EOLE-METRICX`   | No | MetricX model converted with `eole convert METRICX` |
+| `EOLE-METRICX`   | No | MetricX model converted with `eole convert MetricX` |
 | `EOLE-METRICX-QE`| Yes | MetricX QE model (reference-free) |
 | `WER`            | No (needs `path_tgt`) | Word error rate |
 
