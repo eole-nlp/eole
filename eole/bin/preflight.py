@@ -17,6 +17,19 @@ from eole.utils.misc import get_device_type
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z_0-9]*)\}|\$([A-Za-z_][A-Za-z_0-9]*)")
 
 
+def visible_device_count():
+    """Number of CUDA devices this process can actually use, 0 when unknown.
+
+    Kept separate from ``torch.cuda`` so callers and tests can pin the device
+    count without rewriting the torch module, which leaks into every later CUDA
+    probe in the process.
+    """
+    try:
+        return torch.cuda.device_count() if torch.cuda.is_available() else 0
+    except (RuntimeError, AssertionError):
+        return 0
+
+
 def add_check_config_arg(parser):
     parser.add_argument(
         "--check-config",
@@ -113,7 +126,7 @@ def _check_runtime(config, engine):
         raise ValueError(
             f"gpu_ranks={ranks} requests a GPU, but none is visible. Check the driver and device visibility."
         )
-    if device == "cuda" and any(rank < 0 or rank >= torch.cuda.device_count() for rank in ranks):
+    if device == "cuda" and any(rank < 0 or rank >= visible_device_count() for rank in ranks):
         raise ValueError(f"gpu_ranks={ranks} is outside the visible CUDA device range.")
 
 

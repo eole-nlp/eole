@@ -16,5 +16,7 @@ line-length = 120
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# A hanging test used to hold the runner for the default 6 h job limit.
+timeout = 600
 
 
