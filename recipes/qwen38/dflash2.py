@@ -220,7 +220,7 @@ def main():
     parser.add_argument("--block-size", type=int, help="Override the DFlash2 block size without editing the checkpoint")
     parser.add_argument("--max-tokens", type=int, default=512)
     parser.add_argument("--context-length", type=int, default=4096)
-    parser.add_argument("--repeats", type=int, default=2)
+    parser.add_argument("--repeats", type=int, help="Defaults to 3 with --output, 2 for the interactive demo")
     prompt = parser.add_mutually_exclusive_group()
     prompt.add_argument(
         "--prompt",
@@ -232,6 +232,8 @@ def main():
     parser.add_argument("--target-origin", metavar="REPO@SHA", help="Source of the local target artifact")
     parser.add_argument("--drafter-origin", metavar="REPO@SHA", help="Source of the local drafter artifact")
     args = parser.parse_args()
+    if args.repeats is None:
+        args.repeats = 3 if args.output else 2
     if args.mode == "dflash2" and args.drafter is None:
         parser.error("--drafter is required for DFlash2")
     if args.block_size is not None and (args.mode != "dflash2" or args.block_size < 2):

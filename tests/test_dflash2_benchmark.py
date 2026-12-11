@@ -68,3 +68,43 @@ def test_block_size_override_leaves_pinned_drafter_intact(tmp_path):
     assert recipe.file_sha256(config) == before
     assert json.loads((scratch / "config.json").read_text())["dflash_config"]["block_size"] == 10
     assert (scratch / "model.safetensors").resolve() == (source / "model.safetensors").resolve()
+
+
+def test_sweep_interleaves_fresh_processes_and_summarizes_process_medians(monkeypatch, tmp_path):
+    from recipes.qwen38 import dflash2_sweep
+
+    samples = iter((241.3, 280.0, 284.0, 217.4))
+    order = []
+
+    def run(command, *, check):
+        assert check
+        assert command[1].endswith("dflash2.py")
+        order.append(int(command[command.index("--block-size") + 1]))
+        Path(command[-1]).write_text(json.dumps({"timing": {"median_decode_tokens_per_second": next(samples)}}))
+
+    monkeypatch.setattr(dflash2_sweep.subprocess, "run", run)
+    args = SimpleNamespace(
+        output_dir=tmp_path / "sweep",
+        model="target",
+        target_origin="target revision",
+        drafter="drafter",
+        drafter_origin="drafter revision",
+        fixture="scenario_code_python",
+        max_tokens=2048,
+        context_length=64000,
+        warmup_tokens=128,
+        repeats=3,
+        drafter_quantization="int8",
+        vocabulary_quantization="int8",
+        block_sizes=[8, 10],
+        processes=2,
+    )
+    dflash2_sweep.sweep(args)
+
+    assert order == [8, 10, 10, 8]
+    summary = json.loads((args.output_dir / "summary.json").read_text())
+    block8 = summary["profiles"][0]
+    assert block8["min_decode_tok_s"] == 217.4
+    assert block8["median_decode_tok_s"] == pytest.approx(229.35)
+    assert block8["max_decode_tok_s"] == 241.3
+    assert all((args.output_dir / run["report"]).is_file() for run in summary["runs"])
