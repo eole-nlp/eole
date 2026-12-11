@@ -6,20 +6,17 @@ description: Recap of available on-the-fly data transforms.
 # Data Transforms
 
 Configure transform names in `transforms` and their options under
-`transforms_configs.<transform_name>`. These options are shared across corpora;
-corpus-specific prefix/suffix values are supported in each `data` entry.
+`transforms_configs.<transform_name>`. A corpus can override the default transform list in its `data` entry. Most
+transform settings are shared. Prefix, suffix, and corpus-level text preparation
+options are described in the [dataset configuration reference](../reference/Config/data.md).
 
 Note: all the details about every flag and options for each transform can be found in the [Transforms Config](../reference/Config/transforms.md) section.
 
 ### Transform Types
 
-The concept of `TransformType` was introduced to facilitate transparent configuration management. The underlying issue at stake is that all transforms are not meant to be used in the same concept. For instance, the `filtertoolong` transform is meant as a "safeguard" to limit the size of training batches. Enabling this transform when predicting can introduce some unwanted behaviours and poor results.
-For now, the possible transform types are:
-- `Default` // `"any"`: usable in any context (default unless specified otherwise in the transform class definition);
-- `Train` // `"train"`: usable only in training context;
-- `Predict` // `"predict"`: usable only in prediction context.
-
-This concept might be extended later for various needs, such as different data types, etc.
+Training-only transforms such as `filtertoolong` are excluded from prediction.
+Place normalization and cleaning before tokenization. Place token-length
+filters and document assembly after tokenization.
 
 ### General purpose
 
@@ -102,7 +99,8 @@ Class: `eole.transforms.normalize.NormalizeTransform`
 
 Normalizes source and target (if present) examples using the same rules as Moses punctuation normalizer.
 
-The following options can be added to the configuration of each dataset:
+For training, put these options on the dataset entry. For inference, set them
+under `transforms_configs.normalize`:
 - `src_lang`: en, de, cz/cs, fr (default='')
 - `tgt_lang`: en, de, cz/cs, fr (default='')
 - `penn`: Penn substitution (default=True)
@@ -117,18 +115,18 @@ Transform name: `clean`
 
 Class: `eole.transforms.clean.CleanTransform`
 
-Cleans source and target (if present) examples using a set of rules.
+Filters source and target text before tokenization. The training rules are
+read from the dataset entry and require the FastText dependency.
 
 The following options can be added to the configuration of each dataset:
 - `src_eq_tgt`: Remove example when source=target (default=True)
-- `same_char`: Remove example if the same char is repeated 4 times (default=True)
+- `same_char`: Remove examples with a run of four or more identical non-digit characters (default=True)
 - `same_word`: Remove example if the same word is repeated 3 times (default=True)
-- `script_ok`: Remove example which contains chars that do not belong to these scripts (default=['Latin', 'Common'])
-- `script_nok`: Remove example which contains chars that belong to these scripts  (default=[])
+- `scripts_ok`: Remove example which contains chars that do not belong to these scripts (default=['Latin', 'Common'])
+- `scripts_nok`: Remove example which contains chars that belong to these scripts  (default=[])
 - `src_tgt_ratio`: Remove example for which src/tgt ration is <1/ratio or >ratio (default=2)
 - `avg_tok_min`: Remove example for which the average token length is < X (default=3)
 - `avg_tok_max`: Remove example for which the average token length is > X (default=20)
-- `lang_id`: Remove example for which detected language is not in [] (default=['en', 'fr'])
 
 #### Context / Doc aware transform
 
@@ -136,7 +134,7 @@ Transform name: `docify`
 
 Class: `eole.transforms.docify.DocifyTransform`
 
-Concatenates several segments into one, separated with a delimiter.
+Concatenates tokenized segments with a separator. Place `docify` after tokenization.
 
 Pre-requisite:
 
@@ -146,11 +144,8 @@ The following options can be added under `transforms_configs.<transform_name>` (
 - `doc_length`: max token to be concatenated (default=200)
 - `max_context`: number of delimiter (default=1 , ie 2 segments concatenated)
 
-When working with several workers, this require some precaution in order to make sure "doc" are read linearly.
-
-`max_context + 1` must divide `stride` = `Number of gpu x num_workers`
-
-Example: `max_context=1` and 1 GPU, then num_workers must be 2 or 4.
+If the pipeline supplies a worker stride greater than one, it must be divisible
+by `max_context + 1`. Keep segments for each document in order.
 
 
 #### Augment source segments with fuzzy matches for Neural Fuzzy Repair
@@ -229,7 +224,7 @@ Common options for the tokenization transforms are the following:
 
 Transform name: `onmt_tokenize`
 
-Class: `eole.transforms.tokenize.OnmtTokenizerTransform`
+Class: `eole.transforms.tokenize.ONMTTokenizerTransform`
 
 Additional options are available:
 - `src_subword_type`: type of subword model for source side (from `["none", "sentencepiece", "bpe"]`);
@@ -300,8 +295,7 @@ Options:
 
 - `tokenmask_temperature`: sampling temperature for token masking.
 
-
-#### Hugging Face tokenizers
+### Hugging Face tokenizers
 
 Transform name: `huggingface_tokenize`. Configure `huggingface_model` or a local
 `path` under `transforms_configs.huggingface_tokenize`. Converted checkpoints

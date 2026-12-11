@@ -1,6 +1,8 @@
 # MTP inference: review and commit structure
 
-Reviewed against the local `main` branch on 2026-10-06.
+Historical review from 2026-10-06. For current supported inference modes,
+see the [Qwen3.8 recipe](../recipes/qwen38/README.md) and
+[DFlash2 recipe](../recipes/qwen38/dflash2/README.md).
 
 ## Functional commits
 
@@ -9,8 +11,6 @@ Reviewed against the local `main` branch on 2026-10-06.
 3. Greedy speculative inference: one target verification pass per chunk, dynamic cache reservation, rollback, token streaming, constrained-input fallback, phase timing and actual speculative-loop tests.
 4. FLA compilation compatibility: inference custom-operator boundaries for convolution cache mutation and gated RMSNorm, preserving the selected FLA kernels and training behavior.
 5. Backend diagnostics: selected implementations and package versions, compile configuration and graph-capture caveats.
-
-The development experiment and its revert are absent from the rewritten history. The original history is preserved on a local backup branch.
 
 ## Review fixes
 

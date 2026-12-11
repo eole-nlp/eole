@@ -8,10 +8,10 @@ Training uses `training.compute_dtype` and `training.use_amp`; prediction uses
 top-level `compute_dtype`. The [training precision guide](../guides/training-precision.md)
 contains complete mode fragments.
 
-It's important to note that compute precision does not necessarily reflect model parameters dtype.
-With this considered, compute precision can be configured by setting the `compute_dtype` field.
-From that, and other optimization settings (or specicic cases), the `storage_dtype` computed field is deduced.
-This is different from the specific quantization logic configured via `quant_layers` and `quant_type`. If such quantization is enabled, precision is still taken into account for non quantized components.
+Eole derives `storage_dtype` from the run configuration. During FP16/BF16
+training with AMP, the main parameters stay in FP32. During prediction,
+unquantized weights use the configured inference dtype. `quant_layers` and
+`quant_type` determine how selected projections are quantized.
 
 **Note**: the `compute_dtype` field can take both `str` and `torch.dtype` input types. An `str` input is validated to the corresponding [`torch.dtype`](https://pytorch.org/docs/stable/tensors.html) via a custom mapping (see `eole.config.common.RunningConfig.compute_dtype`).
 

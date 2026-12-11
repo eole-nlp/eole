@@ -22,6 +22,13 @@ Model
 .. autoclass:: eole.models.model.AudioEncoderDecoderModel
     :members:
 
+Native scorers
+--------------
+
+.. autoclass:: eole.models.model.EncoderDecoderScoringModel
+
+.. autoclass:: eole.models.model.EncoderScoringModel
+
 Trainer
 -------
 
