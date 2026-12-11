@@ -280,5 +280,9 @@ class RunningConfig(DistributedConfig):
         self.__dict__["self_attn_backend"] = "pytorch"
 
     def flash_attention_usable(self):
+        # Check the library before the driver: probing CUDA initializes the
+        # context, which an installation without flash-attn never needs.
+        if not flash_attn_available():
+            return False
         capability = cuda_capability()
-        return capability is not None and capability[0] >= 8 and flash_attn_available()
+        return capability is not None and capability[0] >= 8

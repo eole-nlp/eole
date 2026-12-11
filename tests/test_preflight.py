@@ -9,6 +9,7 @@ import torch
 
 from eole.bin.main import main
 from eole.bin import preflight
+from eole.config import common
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,9 @@ def test_server_quickstart_checks_preloaded_model_without_loading(monkeypatch, t
     monkeypatch.setenv("EOLE_MODEL_DIR", str(tmp_path))
     monkeypatch.setattr(preflight, "get_device_type", lambda: "cuda")
     monkeypatch.setattr(preflight, "visible_device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: (9, 0))
     with (
         patch("eole.server.model.Model.load", side_effect=AssertionError("loaded a model")),
         patch("eole.bin.run.serve.create_app", side_effect=AssertionError("started the server")),
@@ -39,12 +43,43 @@ def test_server_quickstart_checks_preloaded_model_without_loading(monkeypatch, t
     assert "self_attn_backend: pytorch" in report
 
 
-def test_check_config_survives_a_device_it_cannot_open(monkeypatch, tmp_path, capsys):
-    """A container that reports a device but refuses to open it must not fail the check.
+def test_check_config_runs_the_flash_attention_probe_before_falling_back(monkeypatch, tmp_path, capsys):
+    """A FlashAttention + BF16 config must reach the probe, not short-circuit past it.
 
-    Torch keeps ``is_available()`` and ``get_device_capability()`` inconsistent in
-    exactly this situation, and the offline path used to let the RuntimeError
-    escape as a configuration error naming no configuration field.
+    The server fixture pins ``self_attn_backend: pytorch``, which skips the probe
+    entirely, so a regression that stops consulting flash-attn would leave this
+    file green. Ask for flash on a copy of the fixture, take the library away and
+    pin the fallback that results.
+    """
+    model_path = tmp_path / "qwen3.5-0.8B"
+    model_path.symlink_to(ROOT / "tests/test_model_lm", target_is_directory=True)
+    recipe = tmp_path / "serve.flash.yaml"
+    recipe.write_text(SERVER_RECIPE.read_text().replace("self_attn_backend: pytorch", "self_attn_backend: flash"))
+    monkeypatch.setenv("EOLE_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(preflight, "get_device_type", lambda: "cuda")
+    monkeypatch.setattr(preflight, "visible_device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: (9, 0))
+    probed = []
+    monkeypatch.setattr(common, "flash_attn_available", lambda: probed.append(True) or False)
+
+    with (
+        patch("eole.server.model.Model.load", side_effect=AssertionError("loaded a model")),
+        patch("eole.bin.run.serve.create_app", side_effect=AssertionError("started the server")),
+    ):
+        run_cli(monkeypatch, "serve", "-c", recipe, "--check-config")
+
+    assert probed, "the flash-attention probe never ran"
+    assert "self_attn_backend: pytorch" in capsys.readouterr().out
+
+
+def test_check_config_reports_an_unopenable_device(monkeypatch, tmp_path):
+    """An advertised device the driver refuses must fail the check, not slip through.
+
+    Containers expose a device count while refusing to open the device, and model
+    configuration validation deliberately tolerates that. ``--check-config`` is
+    where the user asked a question, so it has to open the device and name it.
     """
     model_path = tmp_path / "qwen3.5-0.8B"
     model_path.symlink_to(ROOT / "tests/test_model_lm", target_is_directory=True)
@@ -62,11 +97,28 @@ def test_check_config_survives_a_device_it_cannot_open(monkeypatch, tmp_path, ca
     with (
         patch("eole.server.model.Model.load", side_effect=AssertionError("loaded a model")),
         patch("eole.bin.run.serve.create_app", side_effect=AssertionError("started the server")),
+        pytest.raises(SystemExit, match="cannot be opened"),
     ):
         run_cli(monkeypatch, "serve", "-c", SERVER_RECIPE, "--check-config")
 
-    report = capsys.readouterr().out
-    assert "self_attn_backend: pytorch" in report
+
+def test_check_config_reports_the_devices_it_opened(monkeypatch, tmp_path, capsys):
+    model_path = tmp_path / "qwen3.5-0.8B"
+    model_path.symlink_to(ROOT / "tests/test_model_lm", target_is_directory=True)
+    monkeypatch.setenv("EOLE_MODEL_DIR", str(tmp_path))
+    monkeypatch.setattr(preflight, "get_device_type", lambda: "cuda")
+    monkeypatch.setattr(preflight, "visible_device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: True)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(torch.cuda, "get_device_capability", lambda device=None: (12, 0))
+
+    with (
+        patch("eole.server.model.Model.load", side_effect=AssertionError("loaded a model")),
+        patch("eole.bin.run.serve.create_app", side_effect=AssertionError("started the server")),
+    ):
+        run_cli(monkeypatch, "serve", "-c", SERVER_RECIPE, "--check-config")
+
+    assert "CUDA devices opened: 0=sm120" in capsys.readouterr().out
 
 
 def test_predict_reports_unset_model_directory(monkeypatch):
