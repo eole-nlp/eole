@@ -50,7 +50,9 @@ Trackio is an optional dependency:
 pip install -e ".[trackio]"
 ```
 
-The extra installs `trackio` (>=0.38.1,<0.41), `psutil` (CPU/system metrics on all platforms, including Apple Silicon GPU stats), and `nvidia-ml-py` (NVIDIA GPU metrics; skipped on macOS, where CUDA is not available).
+The extra installs Trackio, system monitoring via `psutil`, and NVIDIA GPU
+monitoring via `nvidia-ml-py` on supported platforms. See the [package metadata](../../../../setup.py)
+for the current dependency bounds.
 
 Enable Trackio in your train config:
 
@@ -78,7 +80,7 @@ All Trackio options:
 | `trackio_group` | unset | Organizes related runs together in the dashboard. |
 | `trackio_space_id` | unset | Hugging Face Trackio Space target for a remote dashboard. |
 | `trackio_bucket_id` | unset | Hugging Face bucket for metric persistence. |
-| `trackio_auto_log_cpu` | `null` (auto) | Log CPU/RAM/disk/network/sensor metrics (requires `psutil`). Use `true`/`false` to force. |
+| `trackio_auto_log_cpu` | `null` (auto) | Enable Trackio system metrics via `psutil`. Use `true`/`false` to force. |
 | `trackio_auto_log_gpu` | `null` (auto) | Log GPU metrics (`nvidia-ml-py` on NVIDIA hardware, `psutil` on Apple Silicon). Use `true`/`false` to force. |
 | `trackio_system_log_interval` | `10.0` | Seconds between automatic system (CPU/GPU) metric samples. |
 | `trackio_log_config_artifact` | `true` | Upload the run's configuration as file artifacts (see below). |

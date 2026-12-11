@@ -72,6 +72,9 @@ The upstream default remains 8.
 
 ## Block-size sweep
 
+These rows are from the sweep session. The matched comparison below was
+measured in a separate session with the same settings.
+
 RTX 5090; PyTorch 2.15.0/CUDA 13.2, Triton 3.9.0,
 `TRITON_DEFAULT_FP_FUSION=1`. Same target, INT8 group-128 vocabulary head,
 packed INT8 drafter, fixtures and benchmark settings as below: compile mode 0,
@@ -96,10 +99,12 @@ Code and English reached the output cap; translation ended naturally at
 Each pair's three repetitions produced identical text, but text can differ
 between block sizes. This is an end-to-end throughput comparison, not a
 quality evaluation or identical-token replay. These measurements used the
-same padded ring-write implementation introduced here. The matched benchmark
-below is a separate complete rerun on the same PyTorch 2.15/Triton 3.9 stack.
+same padded ring-write implementation introduced here.
 
 ## Matched benchmark: INT8 vocabulary heads
+
+This separate rerun measured all five decoding profiles, including block 10.
+Use the block-size sweep above to compare block sizes.
 
 All rows below use the same converted RedHat Qwen3.8-27B INT4 target and shared
 INT8 group-128 vocabulary head. This is the configuration of the original

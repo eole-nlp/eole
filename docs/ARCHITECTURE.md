@@ -85,8 +85,9 @@ Rules worth preserving, because each one has a concrete cost when broken:
 : The assembly layer. `models/model.py` holds `BaseModel` plus one class per
   topology (`EncoderDecoderModel`, `DecoderModel`, `EncoderModel`,
   `EncoderDecoderScoringModel`, `EncoderScoringModel`, and the vision/audio
-  variants), the `build_*` factories, the checkpoint loader, and
-  `get_model_class()`, which maps a config to a class. `models/hf_loader.py`
+  variants), the `build_*` factories, and `get_model_class()`, which maps a
+  config to a class. `models/checkpoint_io.py` owns the native checkpoint
+  loader. `models/hf_loader.py`
   remaps Hugging Face tensors in memory. It shares the architecture, tensor,
   and tokenizer tables in `models/hf_mappings.py` with the HF converter.
   `models/hf_config.py` translates HF model settings and quantization metadata

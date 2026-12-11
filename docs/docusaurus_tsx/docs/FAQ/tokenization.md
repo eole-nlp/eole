@@ -3,7 +3,8 @@
 This is part of the `transforms` paradigm, which allows to apply various processing to inputs before constituting batches to train models on (or predict). `transforms` basically is a `list` of functions that will be applied sequentially to the examples when read from file (or input list).
 Each entry of the `data` configuration can have its own `transforms`, else, some default top-level `transforms` can be set.
 
-For now, `transforms` can only be configured at the general level (apart from a few exceptions like prefix/suffix), in the `transforms_configs` section. 
+Put shared options in `transforms_configs`. See [Data Transforms](../concepts/transforms.md)
+for transform order and corpus-level exceptions.
 
 ### Example
 

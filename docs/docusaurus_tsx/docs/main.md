@@ -9,7 +9,7 @@ encoder, decoder, and encoder-decoder models. It originated from OpenNMT-py.
 
 Start with the [README and installation instructions](index.md#installation),
 the [quickstart](quickstart.md), the [Docker guide](../../docker.md), or the
-[recipe index](recipes/README.md).
+[recipe index](../../../recipes/README.md).
 The reference sidebar is generated from the current Python configuration and API.
 
 Current workflows include supported Hugging Face model conversion and direct
@@ -17,10 +17,12 @@ inference, LoRA and quantized fine-tuning, translation scoring, vision/OCR,
 Whisper transcription, and an HTTP server with OpenAI-style and Anthropic-style
 endpoints. Hardware, precision, and optional kernels determine which paths run.
 
-Qwen3.8 native MTP inference currently supports single-sequence greedy text
-requests. The recorded INT4/BF16 outputs differ from ordinary greedy decoding;
-exact production token parity is unresolved. Its vision-language training class
-loads MTP heads but does not implement their auxiliary training loss.
+Qwen3.8 supports greedy and sampled MTP inference in supported configurations.
+Acceptance and output parity depend on the decode settings and numerical path.
+See the [Qwen3.8 recipe](../../../recipes/qwen38/README.md#sample-with-mtp) and
+[DFlash2 benchmarks](../../../recipes/qwen38/dflash2/README.md) for scope and
+measurements. The vision-language training class loads MTP heads for checkpoint
+compatibility without training their auxiliary loss.
 REINFORCE with scorer rewards is implemented; DPO, GRPO, and PPO are planned.
 See the recipes for these limitations and what was actually tested.
 

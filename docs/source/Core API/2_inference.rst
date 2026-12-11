@@ -57,3 +57,8 @@ Scoring
 
 .. autoclass:: eole.predict.GNMTGlobalScorer
     :members:
+
+Server application
+------------------
+
+.. autofunction:: eole.server.app.create_app
