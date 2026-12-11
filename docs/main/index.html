@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Toolkit overview | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/main"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Toolkit overview | Eole"><meta data-rh="true" name="description" content="Eole is a PyTorch toolkit for training, fine-tuning, evaluating, and serving"><meta data-rh="true" property="og:description" content="Eole is a PyTorch toolkit for training, fine-tuning, evaluating, and serving"><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/main"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/main" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/main" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Toolkit overview","item":"https://eole-nlp.github.io/eole/docs/main"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.aa073887.css">
-<script src="/eole/assets/js/runtime~main.fdb01a50.js" defer="defer"></script>
-<script src="/eole/assets/js/main.68411859.js" defer="defer"></script>
+<script src="/eole/assets/js/runtime~main.31f667de.js" defer="defer"></script>
+<script src="/eole/assets/js/main.6b3c203d.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -22,10 +22,12 @@ The reference sidebar is generated from the current Python configuration and API
 inference, LoRA and quantized fine-tuning, translation scoring, vision/OCR,
 Whisper transcription, and an HTTP server with OpenAI-style and Anthropic-style
 endpoints. Hardware, precision, and optional kernels determine which paths run.</p>
-<p>Qwen3.8 native MTP inference currently supports single-sequence greedy text
-requests. The recorded INT4/BF16 outputs differ from ordinary greedy decoding;
-exact production token parity is unresolved. Its vision-language training class
-loads MTP heads but does not implement their auxiliary training loss.
+<p>Qwen3.8 supports greedy and sampled MTP inference in supported configurations.
+Acceptance and output parity depend on the decode settings and numerical path.
+See the <a class="" href="/eole/docs/recipes/qwen38/#sample-with-mtp">Qwen3.8 recipe</a> and
+<a class="" href="/eole/docs/recipes/qwen38/dflash2/">DFlash2 benchmarks</a> for scope and
+measurements. The vision-language training class loads MTP heads for checkpoint
+compatibility without training their auxiliary loss.
 REINFORCE with scorer rewards is implemented; DPO, GRPO, and PPO are planned.
 See the recipes for these limitations and what was actually tested.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="citation">Citation<a href="#citation" class="hash-link" aria-label="Direct link to Citation" title="Direct link to Citation" translate="no">​</a></h2>

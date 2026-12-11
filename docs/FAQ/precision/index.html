@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Compute dtype (precision) and storage dtype | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/FAQ/precision"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Compute dtype (precision) and storage dtype | Eole"><meta data-rh="true" name="description" content="Various compute precisions are supported. Below is a quick recap of the current cases."><meta data-rh="true" property="og:description" content="Various compute precisions are supported. Below is a quick recap of the current cases."><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/FAQ/precision"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/FAQ/precision" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/FAQ/precision" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Frequently asked questions","item":"https://eole-nlp.github.io/eole/docs/category/frequently-asked-questions"},{"@type":"ListItem","position":2,"name":"Compute dtype (precision) and storage dtype","item":"https://eole-nlp.github.io/eole/docs/FAQ/precision"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.aa073887.css">
-<script src="/eole/assets/js/runtime~main.fdb01a50.js" defer="defer"></script>
-<script src="/eole/assets/js/main.68411859.js" defer="defer"></script>
+<script src="/eole/assets/js/runtime~main.31f667de.js" defer="defer"></script>
+<script src="/eole/assets/js/main.6b3c203d.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -17,10 +17,10 @@
 <p>Training uses <code>training.compute_dtype</code> and <code>training.use_amp</code>; prediction uses
 top-level <code>compute_dtype</code>. The <a class="" href="/eole/docs/guides/training-precision">training precision guide</a>
 contains complete mode fragments.</p>
-<p>It&#x27;s important to note that compute precision does not necessarily reflect model parameters dtype.
-With this considered, compute precision can be configured by setting the <code>compute_dtype</code> field.
-From that, and other optimization settings (or specicic cases), the <code>storage_dtype</code> computed field is deduced.
-This is different from the specific quantization logic configured via <code>quant_layers</code> and <code>quant_type</code>. If such quantization is enabled, precision is still taken into account for non quantized components.</p>
+<p>Eole derives <code>storage_dtype</code> from the run configuration. During FP16/BF16
+training with AMP, the main parameters stay in FP32. During prediction,
+unquantized weights use the configured inference dtype. <code>quant_layers</code> and
+<code>quant_type</code> determine how selected projections are quantized.</p>
 <p><strong>Note</strong>: the <code>compute_dtype</code> field can take both <code>str</code> and <code>torch.dtype</code> input types. An <code>str</code> input is validated to the corresponding <a href="https://pytorch.org/docs/stable/tensors.html" target="_blank" rel="noopener noreferrer" class=""><code>torch.dtype</code></a> via a custom mapping (see <code>eole.config.common.RunningConfig.compute_dtype</code>).</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="available-modes">Available modes<a href="#available-modes" class="hash-link" aria-label="Direct link to Available modes" title="Direct link to Available modes" translate="no">​</a></h2>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="full-precision">Full precision<a href="#full-precision" class="hash-link" aria-label="Direct link to Full precision" title="Direct link to Full precision" translate="no">​</a></h3>

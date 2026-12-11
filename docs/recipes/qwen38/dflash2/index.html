@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">DFlash2 decoding | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/recipes/qwen38/dflash2/"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="DFlash2 decoding | Eole"><meta data-rh="true" name="description" content="DFlash2 runs the BF16 incoai/Qwen3.8-27B-DFlash2 drafter with a"><meta data-rh="true" property="og:description" content="DFlash2 runs the BF16 incoai/Qwen3.8-27B-DFlash2 drafter with a"><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/recipes/qwen38/dflash2/"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/recipes/qwen38/dflash2/" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/recipes/qwen38/dflash2/" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Recipes","item":"https://eole-nlp.github.io/eole/docs/category/recipes"},{"@type":"ListItem","position":2,"name":"Qwen3.8-27B and native MTP speculative decoding","item":"https://eole-nlp.github.io/eole/docs/recipes/qwen38/"},{"@type":"ListItem","position":3,"name":"DFlash2 decoding","item":"https://eole-nlp.github.io/eole/docs/recipes/qwen38/dflash2/"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.aa073887.css">
-<script src="/eole/assets/js/runtime~main.fdb01a50.js" defer="defer"></script>
-<script src="/eole/assets/js/main.68411859.js" defer="defer"></script>
+<script src="/eole/assets/js/runtime~main.31f667de.js" defer="defer"></script>
+<script src="/eole/assets/js/main.6b3c203d.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -54,6 +54,8 @@ in the local drafter <code>config.json</code> gives nine draft tokens. Restart/r
 engine after changing it; each size needs its own verifier compilation.
 The upstream default remains 8.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="block-size-sweep">Block-size sweep<a href="#block-size-sweep" class="hash-link" aria-label="Direct link to Block-size sweep" title="Direct link to Block-size sweep" translate="no">​</a></h2>
+<p>These rows are from the sweep session. The matched comparison below was
+measured in a separate session with the same settings.</p>
 <p>RTX 5090; PyTorch 2.15.0/CUDA 13.2, Triton 3.9.0,
 <code>TRITON_DEFAULT_FP_FUSION=1</code>. Same target, INT8 group-128 vocabulary head,
 packed INT8 drafter, fixtures and benchmark settings as below: compile mode 0,
@@ -116,9 +118,10 @@ Relative to block 8 on this same stack, block 10 improved throughput by
 Each pair&#x27;s three repetitions produced identical text, but text can differ
 between block sizes. This is an end-to-end throughput comparison, not a
 quality evaluation or identical-token replay. These measurements used the
-same padded ring-write implementation introduced here. The matched benchmark
-below is a separate complete rerun on the same PyTorch 2.15/Triton 3.9 stack.</p>
+same padded ring-write implementation introduced here.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="matched-benchmark-int8-vocabulary-heads">Matched benchmark: INT8 vocabulary heads<a href="#matched-benchmark-int8-vocabulary-heads" class="hash-link" aria-label="Direct link to Matched benchmark: INT8 vocabulary heads" title="Direct link to Matched benchmark: INT8 vocabulary heads" translate="no">​</a></h2>
+<p>This separate rerun measured all five decoding profiles, including block 10.
+Use the block-size sweep above to compare block sizes.</p>
 <p>All rows below use the same converted RedHat Qwen3.8-27B INT4 target and shared
 INT8 group-128 vocabulary head. This is the configuration of the original
 optimization table, not the INT4-head configuration used in the local Orwell script.
@@ -195,11 +198,48 @@ artifact hashes, runtime and per-run timing. Decode throughput starts after the
 first token and excludes the separate warmup request. Output hashes let you check
 whether repeated runs produced the same text. These runs use Eole&#x27;s built-in
 timing, which also collects speculative phase timings in DFlash2 mode.</p>
-<p>On an RTX 5090 at Eole commit <code>d6dd2cb0</code>, the <a href="https://github.com/eole-nlp/eole/blob/main/recipes/qwen38/dflash2/code-baseline-result.json" target="_blank" rel="noopener noreferrer" class="">greedy baseline</a>
-measured <strong>75.5 tokens/s</strong> and <a href="https://github.com/eole-nlp/eole/blob/main/recipes/qwen38/dflash2/code-block10-result.json" target="_blank" rel="noopener noreferrer" class="">DFlash2 block 10</a> measured
-<strong>258.2 tokens/s</strong> (3.42×). Each mode repeated its own output across all three runs,
-and the two modes generated different continuations. The matched table above
-records the earlier run from #505.</p>
+<p>Measured on NVIDIA GeForce RTX 5090 at Eole commit <code>d6dd2cb0</code>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>Decoding mode</th><th style="text-align:right">Median decode tok/s</th><th style="text-align:right">Relative to greedy</th></tr></thead><tbody><tr><td><a href="https://github.com/eole-nlp/eole/blob/main/recipes/qwen38/dflash2/code-baseline-result.json" target="_blank" rel="noopener noreferrer" class="">Greedy baseline</a></td><td style="text-align:right">75.5</td><td style="text-align:right">1.00×</td></tr><tr><td><a href="https://github.com/eole-nlp/eole/blob/main/recipes/qwen38/dflash2/code-block10-result.json" target="_blank" rel="noopener noreferrer" class="">DFlash2 block 10</a></td><td style="text-align:right">258.2</td><td style="text-align:right">3.42×</td></tr></tbody></table>
+<p>Each mode repeated its own output across all three runs. The two modes
+generated different continuations. The matched table above records an
+earlier run from #505.</p>
+<h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="measurement-protocol">Measurement protocol<a href="#measurement-protocol" class="hash-link" aria-label="Direct link to Measurement protocol" title="Direct link to Measurement protocol" translate="no">​</a></h3>
+<ul>
+<li class="">Compare modes on the same GPU in one session, with matching software,
+checkpoint revision and hashes, rendered fixture, and decode settings.
+Run the profiles sequentially. Record GPU clocks or concurrent load when
+investigating a change in throughput.</li>
+<li class="">Use one 128-token warmup and three measured attempts per profile. Divide each
+run&#x27;s timed decode tokens by its first-to-last-token time and take the median
+of those rates. Compute relative throughput from the unrounded medians.</li>
+<li class="">Keep every measured repetition, including slower runs. Publish the JSON
+reports alongside the table. Use output hashes to check repeatability
+separately from throughput.</li>
+<li class="">To update the pinned comparison, review the new JSON reports, replace the
+two checked-in result files, and run
+<code>python recipes/qwen38/dflash2/render_results.py</code> from the repository root.
+The documentation build checks that the table matches the reports.</li>
+</ul>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="historical-pytorch-2141--triton-38-results">Historical PyTorch 2.14.1 / Triton 3.8 results<a href="#historical-pytorch-2141--triton-38-results" class="hash-link" aria-label="Direct link to Historical PyTorch 2.14.1 / Triton 3.8 results" title="Direct link to Historical PyTorch 2.14.1 / Triton 3.8 results" translate="no">​</a></h2>
 <p>The tables below predate the full PyTorch 2.15 rerun above. They are retained
 for context; differences from the new table are not isolated optimization gains.</p>
@@ -328,6 +368,22 @@ remain outside its tested scope.</p>
 <p>Unsupported requests are rejected explicitly rather than falling back with the
 external drafter still loaded. Disable <code>dflash2_model</code> for sampling, multiple
 sequences/hypotheses, image inputs, attention output, target prefixes or decode
-constraints. The normal native-MTP fallback behaviour is unchanged.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/eole-nlp/eole/edit/main/recipes/qwen38/dflash2/README.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/eole/docs/recipes/qwen38/"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Qwen3.8-27B and native MTP speculative decoding</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/eole/docs/recipes/qwen38/gdn-ab-benchmark"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Paired GDN A/B projections: RTX 5090 measurements</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#try-locally" class="table-of-contents__link toc-highlight">Try locally</a></li><li><a href="#block-size-sweep" class="table-of-contents__link toc-highlight">Block-size sweep</a></li><li><a href="#matched-benchmark-int8-vocabulary-heads" class="table-of-contents__link toc-highlight">Matched benchmark: INT8 vocabulary heads</a></li><li><a href="#reproduce-the-pinned-code-comparison" class="table-of-contents__link toc-highlight">Reproduce the pinned code comparison</a></li><li><a href="#historical-pytorch-2141--triton-38-results" class="table-of-contents__link toc-highlight">Historical PyTorch 2.14.1 / Triton 3.8 results</a><ul><li><a href="#why-the-other-tables-had-different-numbers" class="table-of-contents__link toc-highlight">Why the other tables had different numbers</a></li></ul></li><li><a href="#earlier-implementation-checkpoints" class="table-of-contents__link toc-highlight">Earlier implementation checkpoints</a></li><li><a href="#packing-and-startup" class="table-of-contents__link toc-highlight">Packing and startup</a></li><li><a href="#supported-scope-and-numerical-behaviour" class="table-of-contents__link toc-highlight">Supported scope and numerical behaviour</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Use Eole</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/eole/docs/quickstart">Quickstart</a></li><li class="footer__item"><a class="footer__link-item" href="/eole/docs/workspace">Workspace</a></li><li class="footer__item"><a class="footer__link-item" href="/eole/docs/recipes/">Recipes</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Build with Eole</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/eole/docs/contributing">Contributor guide</a></li><li class="footer__item"><a href="https://github.com/eole-nlp/eole/discussions" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub discussions<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://github.com/eole-nlp/eole" target="_blank" rel="noopener noreferrer" class="footer__link-item">Source code<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Eole is open source under the MIT license.</div></div></div></footer></div>
+constraints. The normal native-MTP fallback behaviour is unchanged.</p>
+<h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="measure-variation-across-processes">Measure variation across processes<a href="#measure-variation-across-processes" class="hash-link" aria-label="Direct link to Measure variation across processes" title="Direct link to Measure variation across processes" translate="no">​</a></h2>
+<p>Repeated requests in one process share model state and warmed kernels. Use
+the sweep to measure how much warmed throughput changes across independent
+process launches. From the repository root, set the checkpoint paths,
+revisions, and compile environment as in the pinned comparison, then run:</p>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">python recipes/qwen38/dflash2_sweep.py \</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">  --model checkpoints/qwen38-int4 --target-origin &quot;$target@$target_rev&quot; \</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">  --drafter checkpoints/qwen38-dflash2 --drafter-origin &quot;$drafter@$drafter_rev&quot; \</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">  --block-sizes 8 10 --processes 3 --repeats 3 --output-dir runs/dflash2-sweep</span><br></div></code></pre></div></div>
+<p>Each block size runs once per round and the starting block rotates between
+rounds. For blocks 8 and 10, the first two rounds run 8 → 10 and 10 → 8.
+Only one child uses the GPU at a time. Each process loads the model and
+warms up before measuring three requests. Processes inherit the environment
+and may reuse compiler caches.</p>
+<p>The sweep writes one full benchmark JSON per process. Its <code>summary.json</code>
+records launch order and the <strong>min, median, and max of the process medians</strong>
+for each block size. Use a new output directory for each sweep. If a
+process fails, the command exits and leaves any completed child reports
+for diagnosis.</p></div><footer class="theme-doc-footer docusaurus-mt-lg"><div class="row margin-top--sm theme-doc-footer-edit-meta-row"><div class="col noPrint_WFHX"><a href="https://github.com/eole-nlp/eole/edit/main/recipes/qwen38/dflash2/README.md" target="_blank" rel="noopener noreferrer" class="theme-edit-this-page"><svg fill="currentColor" height="20" width="20" viewBox="0 0 40 40" class="iconEdit_Z9Sw" aria-hidden="true"><g><path d="m34.5 11.7l-3 3.1-6.3-6.3 3.1-3q0.5-0.5 1.2-0.5t1.1 0.5l3.9 3.9q0.5 0.4 0.5 1.1t-0.5 1.2z m-29.5 17.1l18.4-18.5 6.3 6.3-18.4 18.4h-6.3v-6.2z"></path></g></svg>Edit this page</a></div><div class="col lastUpdated_JAkA"></div></div></footer></article><nav class="docusaurus-mt-lg pagination-nav" aria-label="Docs pages"><a class="pagination-nav__link pagination-nav__link--prev" href="/eole/docs/recipes/qwen38/"><div class="pagination-nav__sublabel">Previous</div><div class="pagination-nav__label">Qwen3.8-27B and native MTP speculative decoding</div></a><a class="pagination-nav__link pagination-nav__link--next" href="/eole/docs/recipes/qwen38/gdn-ab-benchmark"><div class="pagination-nav__sublabel">Next</div><div class="pagination-nav__label">Paired GDN A/B projections: RTX 5090 measurements</div></a></nav></div></div><div class="col col--3"><div class="tableOfContents_bqdL thin-scrollbar theme-doc-toc-desktop"><ul class="table-of-contents table-of-contents__left-border"><li><a href="#try-locally" class="table-of-contents__link toc-highlight">Try locally</a></li><li><a href="#block-size-sweep" class="table-of-contents__link toc-highlight">Block-size sweep</a></li><li><a href="#matched-benchmark-int8-vocabulary-heads" class="table-of-contents__link toc-highlight">Matched benchmark: INT8 vocabulary heads</a></li><li><a href="#reproduce-the-pinned-code-comparison" class="table-of-contents__link toc-highlight">Reproduce the pinned code comparison</a><ul><li><a href="#measurement-protocol" class="table-of-contents__link toc-highlight">Measurement protocol</a></li></ul></li><li><a href="#historical-pytorch-2141--triton-38-results" class="table-of-contents__link toc-highlight">Historical PyTorch 2.14.1 / Triton 3.8 results</a><ul><li><a href="#why-the-other-tables-had-different-numbers" class="table-of-contents__link toc-highlight">Why the other tables had different numbers</a></li></ul></li><li><a href="#earlier-implementation-checkpoints" class="table-of-contents__link toc-highlight">Earlier implementation checkpoints</a></li><li><a href="#packing-and-startup" class="table-of-contents__link toc-highlight">Packing and startup</a></li><li><a href="#supported-scope-and-numerical-behaviour" class="table-of-contents__link toc-highlight">Supported scope and numerical behaviour</a></li><li><a href="#measure-variation-across-processes" class="table-of-contents__link toc-highlight">Measure variation across processes</a></li></ul></div></div></div></div></main></div></div></div><footer class="theme-layout-footer footer"><div class="container container-fluid"><div class="row footer__links"><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Use Eole</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/eole/docs/quickstart">Quickstart</a></li><li class="footer__item"><a class="footer__link-item" href="/eole/docs/workspace">Workspace</a></li><li class="footer__item"><a class="footer__link-item" href="/eole/docs/recipes/">Recipes</a></li></ul></div><div class="theme-layout-footer-column col footer__col"><div class="footer__title">Build with Eole</div><ul class="footer__items clean-list"><li class="footer__item"><a class="footer__link-item" href="/eole/docs/contributing">Contributor guide</a></li><li class="footer__item"><a href="https://github.com/eole-nlp/eole/discussions" target="_blank" rel="noopener noreferrer" class="footer__link-item">GitHub discussions<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li><li class="footer__item"><a href="https://github.com/eole-nlp/eole" target="_blank" rel="noopener noreferrer" class="footer__link-item">Source code<svg width="13.5" height="13.5" aria-label="(opens in new tab)" class="iconExternalLink_nPIU"><use href="#theme-svg-external-link"></use></svg></a></li></ul></div></div><div class="footer__bottom text--center"><div class="footer__copyright">Eole is open source under the MIT license.</div></div></div></footer></div>
 </body>
 </html>

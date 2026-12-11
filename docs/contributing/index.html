@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Contributors | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/contributing"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Contributors | Eole"><meta data-rh="true" name="description" content="You can contribute a recipe, report a model compatibility issue, improve the"><meta data-rh="true" property="og:description" content="You can contribute a recipe, report a model compatibility issue, improve the"><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/contributing"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/contributing" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/contributing" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Contributors","item":"https://eole-nlp.github.io/eole/docs/contributing"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.aa073887.css">
-<script src="/eole/assets/js/runtime~main.fdb01a50.js" defer="defer"></script>
-<script src="/eole/assets/js/main.68411859.js" defer="defer"></script>
+<script src="/eole/assets/js/runtime~main.31f667de.js" defer="defer"></script>
+<script src="/eole/assets/js/main.6b3c203d.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -52,7 +52,10 @@ PR number and the exact 40-character SHA you reviewed. With GitHub CLI, use
 <p>The workflow checks the PR head against the reviewed SHA before building native
 ops or running tests. If the PR head changed, review the new commit before
 dispatching again. The run summary records the checked-out SHA, visible GPUs,
-PyTorch and CUDA build versions, and both test group outcomes.</p>
+PyTorch and CUDA build versions, and the GPU suite outcome. The workflow collects
+<code>tests/test_*.py</code> and uses <code>EOLE_REQUIRE_GPU_TESTS=1</code> to enforce required GPU
+prerequisites. See the <a href="https://github.com/eole-nlp/eole/blob/main/eole/triton/README.md" target="_blank" rel="noopener noreferrer" class="">Triton parity matrix</a> for what
+the kernel checks exercise and which cases require Blackwell.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="code-changes">Code changes<a href="#code-changes" class="hash-link" aria-label="Direct link to Code changes" title="Direct link to Code changes" translate="no">​</a></h3>
 <ul>
 <li class="">When adding/modifying class constructor, please make the arguments as same naming style as its superclass in PyTorch.</li>
