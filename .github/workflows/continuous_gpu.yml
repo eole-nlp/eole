@@ -36,19 +36,9 @@ on:
       - eole/utils/verifier_cache.py
       - eole/utils/inference_backends.py
       - eole/utils/tensor_parallel.py
-      - tests/test_continuous*gpu.py
-      - tests/test_dflash2.py
-      - tests/test_inkling2.py
-      - tests/test_dspark.py
-      - tests/test_native_fp4_moe.py
-      - tests/test_qsa_and_gdn_fusions.py
       - eole/triton/**
-      - tests/test_fused_decode_defaults.py
-      - tests/test_fused_gated_residual.py
-      - tests/test_nvfp4_expert_gemv.py
-      - tests/test_router_fusions.py
-      - tests/test_fp8_kv.py
-      - tests/test_request_cache.py
+      - tests/test_*.py
+      - tests/conftest.py
       - csrc/**
       - setup.py
       - pyproject.toml
@@ -141,30 +131,11 @@ jobs:
         id: install
         run: |
           "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e .
-          "$TEST_PYTHON" -m pip install pytest
-      - name: Compare real decoder states, logits and scheduler output
-        id: decoder_tests
+          "$TEST_PYTHON" -m pip install pytest pytest-timeout
+      - name: Run CUDA, kernel parity, and integration tests
+        id: gpu_tests
         run: |
-          "$TEST_PYTHON" -m unittest -v \
-            tests.test_continuous_gpu \
-            tests.test_continuous_mtp_gpu \
-            tests.test_continuous_dflash2_gpu \
-            tests.test_fp8_kv \
-            tests.test_inkling2 \
-            tests.test_dspark \
-            tests.test_native_fp4_moe \
-            tests.test_qsa_and_gdn_fusions \
-            tests.test_dflash2.TestDFlash2.test_batched_rope_matches_independent_rows \
-            tests.test_dflash2.TestDFlash2.test_arbitrary_block_ring_writes_preserve_uncommitted_slots \
-            tests.test_request_cache.RequestRotaryCudaTests \
-            tests.test_router_fusions
-      - name: Compare the decode kernels with the aten expressions they replace
-        id: kernel_tests
-        run: |
-          "$TEST_PYTHON" -m pytest -q \
-            tests/test_nvfp4_expert_gemv.py \
-            tests/test_fused_gated_residual.py \
-            tests/test_fused_decode_defaults.py
+          "$TEST_PYTHON" -m pytest -q -rs tests/test_*.py
       - name: Smoke-test the README chat server over HTTP
         id: chat_smoke
         timeout-minutes: 10
@@ -181,8 +152,7 @@ jobs:
           COMMIT_RESULT: ${{ steps.commit.outcome }}
           ENVIRONMENT_RESULT: ${{ steps.environment.outcome }}
           INSTALL_RESULT: ${{ steps.install.outcome }}
-          DECODER_RESULT: ${{ steps.decoder_tests.outcome }}
-          KERNEL_RESULT: ${{ steps.kernel_tests.outcome }}
+          GPU_TEST_RESULT: ${{ steps.gpu_tests.outcome }}
           CHAT_SMOKE_RESULT: ${{ steps.chat_smoke.outcome }}
         run: |
           {
@@ -200,7 +170,6 @@ jobs:
             printf '| Commit verification | %s |\n' "$COMMIT_RESULT"
             printf '| GPU environment | %s |\n' "$ENVIRONMENT_RESULT"
             printf '| Native ops build | %s |\n' "$INSTALL_RESULT"
-            printf '| Decoder and scheduler tests | %s |\n' "$DECODER_RESULT"
-            printf '| Decode kernel tests | %s |\n' "$KERNEL_RESULT"
+            printf '| CUDA, kernel parity, and integration tests | %s |\n' "$GPU_TEST_RESULT"
             printf '| Chat server smoke test | %s |\n' "$CHAT_SMOKE_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"

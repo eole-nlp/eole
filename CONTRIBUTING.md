@@ -60,7 +60,10 @@ gh workflow run continuous_gpu.yml --repo eole-nlp/eole --ref main \
 The workflow checks the PR head against the reviewed SHA before building native
 ops or running tests. If the PR head changed, review the new commit before
 dispatching again. The run summary records the checked-out SHA, visible GPUs,
-PyTorch and CUDA build versions, and both test group outcomes.
+PyTorch and CUDA build versions, and the GPU suite outcome. The workflow collects
+`tests/test_*.py` and uses `EOLE_REQUIRE_GPU_TESTS=1` to enforce required GPU
+prerequisites. See the [Triton parity matrix](eole/triton/README.md) for what
+the kernel checks exercise and which cases require Blackwell.
 
 ### Code changes
 
