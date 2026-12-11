@@ -61,8 +61,9 @@ docker run -v eole-cache:/root/.cache/eole ... eole predict -c inference.yaml
 `TRITON_HOME`, `TRITON_CACHE_DIR` and `TORCHINDUCTOR_CACHE_DIR` still win when
 you set them yourself, and `EOLE_DISABLE_COMPILE_CACHE=1` leaves both libraries
 at their defaults. If the eole directory cannot be written — a read-only
-container, a cache root on a read-only mount — eole leaves the variables unset
-rather than pointing the compilers at an unusable path.
+container, a cache root on a read-only mount, an ancestor the process is not
+allowed to search — eole leaves the variables unset rather than pointing the
+compilers at an unusable path, and importing eole never fails because of it.
 
 The directories are keyed by the torch and Triton versions, so an upgrade
 recompiles once instead of mixing artifacts from two compilers. Moving Triton

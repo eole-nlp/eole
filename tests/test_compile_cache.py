@@ -21,6 +21,25 @@ READ_ONLY_ROOT = Path("/sys")
 read_only_available = pytest.mark.skipif(os.access(READ_ONLY_ROOT, os.W_OK), reason="needs a read-only directory")
 
 
+@pytest.fixture
+def locked_cache_root(tmp_path):
+    """A cache root whose own permissions make every path under it unreachable."""
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o000)
+    try:
+        yield locked
+    finally:
+        locked.chmod(0o755)
+
+
+def _require_enforced_permissions(directory):
+    if os.geteuid() == 0:
+        pytest.skip("root bypasses directory permissions")
+    if os.access(directory, os.R_OK):
+        pytest.skip("this filesystem does not enforce directory permissions")
+
+
 def _subprocess_environment(**overrides):
     env = {
         key: value
@@ -127,6 +146,52 @@ def test_a_read_only_xdg_root_is_not_pinned():
     assert compile_cache.configure(env) == {}
     assert "TORCHINDUCTOR_CACHE_DIR" not in env
     assert "TRITON_CACHE_DIR" not in env
+
+
+def test_probe_errors_count_as_unusable(monkeypatch, tmp_path):
+    """``Path.exists`` raises PermissionError on py3.12 for an unsearchable ancestor."""
+
+    def refuse(self, *args, **kwargs):
+        raise PermissionError("Permission denied")
+
+    monkeypatch.setattr(Path, "exists", refuse)
+    env = {"XDG_CACHE_HOME": str(tmp_path)}
+    assert compile_cache._writable(tmp_path / "eole" / "inductor") is False
+    assert compile_cache.configure(env) == {}
+    assert "TRITON_CACHE_DIR" not in env
+    assert "TORCHINDUCTOR_CACHE_DIR" not in env
+
+
+def test_writable_rejects_an_inaccessible_ancestor(locked_cache_root):
+    _require_enforced_permissions(locked_cache_root)
+    assert compile_cache._writable(locked_cache_root / "eole" / "inductor") is False
+
+
+def test_an_inaccessible_cache_root_leaves_the_variables_unset(locked_cache_root):
+    _require_enforced_permissions(locked_cache_root)
+    env = {"XDG_CACHE_HOME": str(locked_cache_root)}
+    assert compile_cache.configure(env) == {}
+    assert "TRITON_CACHE_DIR" not in env
+    assert "TORCHINDUCTOR_CACHE_DIR" not in env
+
+
+def test_importing_eole_survives_an_inaccessible_cache_root(locked_cache_root):
+    """`eole --help` must not depend on the state of a cache directory."""
+    _require_enforced_permissions(locked_cache_root)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import os, eole; print(os.environ.get('TORCHINDUCTOR_CACHE_DIR', 'unset'));"
+            " print(os.environ.get('TRITON_CACHE_DIR', 'unset'))",
+        ],
+        capture_output=True,
+        text=True,
+        env=_subprocess_environment(XDG_CACHE_HOME=str(locked_cache_root)),
+        cwd=str(Path(__file__).resolve().parents[1]),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines() == ["unset", "unset"]
 
 
 def test_opt_out_leaves_the_variable_alone(tmp_path):

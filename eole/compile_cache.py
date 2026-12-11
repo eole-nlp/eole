@@ -72,15 +72,22 @@ def _writable(directory):
     """True when ``directory`` can be created, or already accepts writes.
 
     Walks up to the nearest existing parent instead of creating anything, so
-    importing eole stays free of filesystem side effects.
+    importing eole stays free of filesystem side effects. Every probe failure
+    means "cannot use it" rather than an exception: Python 3.12 propagates
+    ``PermissionError`` from ``Path.exists`` when an ancestor directory is not
+    searchable, and importing eole - or running ``eole --help`` - must never
+    depend on the state of a cache directory.
     """
-    candidate = directory
-    while not candidate.exists():
-        parent = candidate.parent
-        if parent == candidate:
-            return False
-        candidate = parent
-    return candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK)
+    try:
+        candidate = directory
+        while not candidate.exists():
+            parent = candidate.parent
+            if parent == candidate:
+                return False
+            candidate = parent
+        return candidate.is_dir() and os.access(candidate, os.W_OK | os.X_OK)
+    except (OSError, ValueError):
+        return False
 
 
 def _pin(env, variable, directory, configured, require_writable=True):
