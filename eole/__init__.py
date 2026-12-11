@@ -1,18 +1,19 @@
 import os
 
+from eole.compile_cache import configure as _configure_compile_cache
+
 __version__ = "0.6.8"
 ROOT_DIR = os.path.abspath(os.path.dirname(__file__))
 EOLE_TORCH_COMPILE = os.environ.get("EOLE_TORCH_COMPILE", "0") == "1"
 
-if EOLE_TORCH_COMPILE:
-    # FLA can use Triton's default cache before Inductor initializes its own.
-    # Pin that default early: switching caches during warmup can select different
-    # autotuned kernels for the first request and subsequent requests.
-    # Mirror Triton's default without importing an optional CUDA dependency.
-    os.environ.setdefault(
-        "TRITON_CACHE_DIR",
-        os.path.join(os.environ.get("TRITON_HOME", os.path.expanduser("~/")), ".triton", "cache"),
-    )
+# Triton and Inductor both cache compiled kernels, and both default to locations
+# that a container throws away: Triton to $TRITON_HOME/.triton, Inductor to
+# $TMPDIR/torchinductor_<user>, which is tmpfs on most systems and holds ~900 MB
+# for the Qwen3.8 recipe. Pin both under one eole-owned directory at import
+# time, before FLA or Inductor read their defaults: switching caches later in a
+# run can select different autotuned kernels for the first request than for the
+# rest. See eole/compile_cache.py.
+_configure_compile_cache()
 
 EOLE_COMPILE_MODE = os.environ.get("EOLE_COMPILE_MODE", "2")
 # Mode = 0 : Decoder Level - cudagraphs True
