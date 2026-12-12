@@ -30,6 +30,7 @@ below for the model, commands, and expected output.
 |---|---|
 | Default translation workspace for text, documents, subtitles and glossaries | [Hy-MT2-7B](translation/README.md) |
 | Serve the original Hunyuan-MT-7B checkpoint through the API | [Hunyuan-MT-7B](hunyuan/README.md) |
+| TranslateGemma 4B text conversion and greedy parity check | [TranslateGemma](translategemma/README.md) |
 | NLLB conversion and translation | [NLLB](nllb/README.md) |
 | Ask questions about local documents and inspect cited passages | [Knowledge (RAG)](rag/README.md) |
 | Image understanding | [Pixtral](pixtral/README.md), [Qwen3.5](qwen35/README.md) |
