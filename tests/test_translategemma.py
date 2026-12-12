@@ -4,7 +4,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from recipes.translategemma.convert import export_decoder, text_config
 from recipes.translategemma.translate import EoleTranslator, HFTranslator, continuation, first_difference, prompt_ids
 
 
@@ -35,17 +34,6 @@ def test_stopping_and_parity():
     assert first_difference([3], [3]) is None
     assert first_difference([3], [3, 5]) == 1
     assert first_difference([3, 4], [3, 5]) == 1
-
-
-def test_decoder_config():
-    cfg = {"tie_word_embeddings": True, "rope_parameters": {"full_attention": {"rope_type": "linear", "factor": 8}}}
-    from eole.models.hf_mappings import MODEL_OVERRIDES
-
-    patch = MODEL_OVERRIDES["Gemma3ForCausalLM"]["config_from_hf"]({}, text_config(cfg), {})
-    rope = patch["decoder"]["rope_config"]
-    assert rope["scaling_type"] == "gemma3" and rope["scaling_factor"] == 8
-    with pytest.raises(ValueError, match="tied"):
-        text_config({"tie_word_embeddings": False})
 
 
 def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
@@ -79,8 +67,7 @@ def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
         max_position_embeddings=4096,
     )
     cfg = Gemma3Config(text_config=text, vision_config=vision, image_token_index=124, mm_tokens_per_image=4)
-    snapshot, decoder, out = tmp_path / "snapshot", tmp_path / "decoder", tmp_path / "out"
-    decoder.mkdir()
+    snapshot, out = tmp_path / "snapshot", tmp_path / "out"
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(4)
         Gemma3ForConditionalGeneration(cfg).save_pretrained(snapshot)
@@ -92,14 +79,13 @@ def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
     (snapshot / "special_tokens_map.json").write_text(json.dumps(specials))
     (snapshot / "tokenizer.model").touch()
     (snapshot / "chat_template.jinja").write_text("{{ bos_token }}")
-    export_decoder(snapshot, decoder)
     subprocess.run(
         [
             "eole",
             "convert",
             "HF",
             "--model_dir",
-            str(decoder),
+            str(snapshot),
             "--output",
             str(out),
             "--dtype",
@@ -108,6 +94,9 @@ def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
         ],
         check=True,
     )
+    # Exercise the native multimodal mapping, including the text decoder.
+    converted = json.loads((out / "config.json").read_text())
+    assert converted["model"]["adapter"] == "gemma3"
     rows = [[2, 6, 9, 10], [2, 11, 12]]
     ref = HFTranslator(snapshot, tok, 6, "cpu")
     engine = EoleTranslator(out, tok, 6, "cpu")
