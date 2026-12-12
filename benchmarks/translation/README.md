@@ -38,9 +38,8 @@ python -m benchmarks.translation.report "$OUT/eole.json" "$OUT/hf.json"
 
 Use `--device cpu` on both runs for FP32 execution (converted BF16 weights
 retain their original rounding). GPU runs request BF16. Each invocation loads
-one engine. The Eole decoder is text only. Transformers loads the original
-multimodal checkpoint, including the unused vision tower. Check memory in that
-context. A report contains the actual translations and raw timings.
+one engine. Both engines load a multimodal checkpoint and run text-only inputs.
+The unused vision weights can affect memory measurements. A report contains the actual translations and raw timings.
 
 ## Interpreting a report
 

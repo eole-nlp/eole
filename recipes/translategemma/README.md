@@ -3,22 +3,22 @@
 Use [Google TranslateGemma 4B IT](https://huggingface.co/google/translategemma-4b-it)
 at revision `10042cb0e6e7fdce748996a71dc3dc432a4e0c89`. Accept the Gemma terms
 and authenticate with `hf auth login`. Start in the repository root with Eole
-installed, a BF16-capable NVIDIA GPU and space for the original checkpoint, a
-temporary decoder copy and the converted weights. Keep these artifacts outside Git.
+installed, a BF16-capable NVIDIA GPU and space for the original checkpoint
+and the converted weights. Keep these artifacts outside Git.
 
 ```bash
 python -m pip install 'transformers>=5.25,<6'
 export TG="$HOME/models/tg4"
-python -m recipes.translategemma.convert --snapshot "$TG/hf" --output "$TG/eole"
+hf download google/translategemma-4b-it --revision 10042cb0e6e7fdce748996a71dc3dc432a4e0c89 --local-dir "$TG/hf"
+eole convert HF --model_dir "$TG/hf" --output "$TG/eole" --dtype bf16 --check-tensors
 CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0 python -m recipes.translategemma.translate \
   --snapshot "$TG/hf" --eole "$TG/eole" --compare --report "$TG/parity.json"
 ```
 
-Use new directories for conversion. Transformers loads the original multimodal
-model on CPU. The converter exports its tied text decoder and tokenizer, then
-runs `eole convert HF --check-tensors`. Review the tensor check output for
-unconsumed or mismatched tensors. This recipe does not convert the vision tower.
-The original snapshot supplies the language template for both engines.
+Use a fresh output directory. The standard Gemma 3 converter loads the
+multimodal checkpoint directly. Review its output for unconsumed or mismatched
+tensors. This recipe exercises text translation only. The original snapshot
+supplies the language template for both engines.
 
 The check runs four short translations, one at a time, with greedy decoding and
 a 128-token cap. It passes identical token IDs to each decoder, including one BOS,
