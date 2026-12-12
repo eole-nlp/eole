@@ -438,6 +438,15 @@ MODEL_OVERRIDES["Mistral3ForConditionalGeneration"] = {
     },
 }
 
+
+def _gemma3_global_rope(text):
+    """Scale only global layers. Gemma 3 local attention retains its own frequencies."""
+    full = (text.get("rope_parameters") or {}).get("full_attention") or text.get("rope_scaling") or {}
+    if full.get("rope_type", full.get("type")) == "linear":
+        return {"scaling_type": "gemma3", "scaling_factor": full["factor"]}
+    return {}
+
+
 MODEL_OVERRIDES["Gemma3ForCausalLM"] = {
     "decoder": {
         ".self_attn.q_norm.": ".self_attn.q_norm.",
@@ -455,6 +464,7 @@ MODEL_OVERRIDES["Gemma3ForCausalLM"] = {
             "query_norm": True,
             "key_norm": True,
             "rope_config": {
+                **_gemma3_global_rope(text),
                 "rotary_theta": 1000000,
                 "rotary_theta_local": 10000,
                 "interleave_local": 6,
