@@ -95,6 +95,9 @@ def _moe_align_block_size(
     from eole.ops import moe_align_block_size as _align_fn
 
     flat = topk_ids.flatten()
+    # The small CUDA kernel reads int64 indices directly.
+    if block_size == 8 and 0 < flat.numel() <= 8 and flat.dtype == torch.int64:
+        return _align_fn(flat, num_experts, block_size)
     if flat.dtype != torch.int32:
         if pre_topk_ids_i32 is not None and pre_topk_ids_i32.numel() >= flat.numel():
             pre_topk_ids_i32.view(-1)[: flat.numel()].copy_(flat)

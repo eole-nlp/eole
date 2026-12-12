@@ -14,7 +14,7 @@
  *   num_tokens_post_padded: (1,) int32
  *       Total number of slots (= sum of per-expert padded counts).
  *
- * Algorithm (three CUDA kernel launches):
+ * Up to eight routes in eight-slot blocks use one CTA. General routing uses:
  *   1. moe_count_kernel        – one atomic per token: count[expert]++
  *   2. moe_prefix_sum (device) – exclusive prefix sum of padded counts
  *                                (called from host via thrust or scan kernel)
@@ -25,6 +25,36 @@
 #include <torch/extension.h>
 #include <ATen/cuda/CUDAContext.h>
 #include <c10/cuda/CUDAGuard.h>
+
+// Each distinct expert fits in one eight-slot block. Rank its first route
+// among the distinct experts, then place equal routes in input order.
+template <typename index_t>
+__global__ void moe_align_small_kernel(
+    const index_t* ids, int64_t stride, int routes, int capacity,
+    int32_t* sorted_ids, int32_t* expert_ids, int32_t* padded) {
+  constexpr int block_size = 8;
+  __shared__ int experts[block_size];
+  int lane = threadIdx.x;
+  if (lane < routes) experts[lane] = static_cast<int>(ids[lane * stride]);
+  for (int i = lane; i < capacity; i += blockDim.x) sorted_ids[i] = routes;
+  __syncthreads();
+
+  if (lane >= warpSize) return;
+  int expert = lane < routes ? experts[lane] : -1;
+  unsigned smaller = 0;
+  int within_block = 0;
+  for (int j = 0; j < routes; ++j) {
+    if (experts[j] < expert) smaller |= 1u << j;
+    if (j < lane && experts[j] == expert) ++within_block;
+  }
+  unsigned leaders = __ballot_sync(0xffffffff, lane < routes && within_block == 0);
+  if (lane == 0) padded[0] = __popc(leaders) * block_size;
+  if (lane < routes) {
+    int block = __popc(leaders & smaller);
+    if (within_block == 0) expert_ids[block] = expert;
+    sorted_ids[block * block_size + within_block] = lane;
+  }
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Kernel 1: count tokens per expert
@@ -135,11 +165,7 @@ void moe_align_block_size(
   const at::cuda::OptionalCUDAGuard guard(topk_ids.device());
   auto stream = at::cuda::getCurrentCUDAStream();
 
-  // Flatten and ensure int32
   auto flat = topk_ids.flatten();
-  if (flat.scalar_type() != at::ScalarType::Int) {
-    flat = flat.to(at::ScalarType::Int);
-  }
   int32_t num_tokens   = (int32_t)flat.numel();
   int32_t n_experts    = (int32_t)num_experts;
   int32_t blk          = (int32_t)block_size;
@@ -151,6 +177,19 @@ void moe_align_block_size(
   TORCH_CHECK(n_experts <= 1024,
               "moe_align_block_size: num_experts=", n_experts,
               " exceeds kernel limit of 1024.");
+
+  if (num_tokens > 0 && num_tokens <= 8 && blk == 8 &&
+      (flat.scalar_type() == at::kInt || flat.scalar_type() == at::kLong)) {
+    AT_DISPATCH_INDEX_TYPES(flat.scalar_type(), "moe_align_small", [&] {
+      moe_align_small_kernel<<<1, 128, 0, stream>>>(
+          flat.data_ptr<index_t>(), flat.stride(0), num_tokens, sorted_token_ids.numel(),
+          sorted_token_ids.data_ptr<int32_t>(), expert_ids.data_ptr<int32_t>(),
+          num_tokens_post_padded.data_ptr<int32_t>());
+    });
+    C10_CUDA_KERNEL_LAUNCH_CHECK();
+    return;
+  }
+  if (flat.scalar_type() != at::kInt) flat = flat.to(at::kInt);
 
   auto opts32  = torch::TensorOptions()
                     .dtype(at::ScalarType::Int)
