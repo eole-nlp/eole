@@ -63,3 +63,55 @@ The unused vision weights can affect memory measurements. A report contains the 
   uses the package defaults. The renderer rejects mismatched profiles and
   non-repeatable token sequences within a run. Inspect raw JSON for differences
   between engines. Similar BLEU alone does not establish token parity.
+
+## Compare Eole, Transformers, CTranslate2 and vLLM
+
+Use the original pinned snapshot from the recipe. Convert CTranslate2
+independently from that same directory with CTranslate2 4.9.2 or newer.
+Its Gemma 3 generator keeps the text model. The translation workloads use
+text inputs only, and the engines can differ in resident vision weights.
+
+```bash
+ct2-transformers-converter --model "$TG/hf" --output_dir "$TG/ct2" --quantization bfloat16
+export DATA="$OUT/data.json"
+CUDA_VISIBLE_DEVICES=0 RESULTS="$OUT/gpu0" bash benchmarks/translation/compare.sh
+```
+
+Check GPU names and indices with `nvidia-smi -L`. To test another device,
+change the visible index and use a new results directory. Each invocation runs
+one GPU sequentially, with one Python process per engine and batch size.
+The default sweep uses batch sizes 1, 8 and 32, five warmup batches, three
+repeats and 256 new tokens. It preserves completed JSON files if a later
+profile fails. For a smaller smoke run on the frozen input use
+
+```bash
+CUDA_VISIBLE_DEVICES=0 RESULTS="$OUT/smoke" BATCH_SIZES="1 8" WARMUPS=1 REPEATS=1 \
+  ENGINES="eole transformers ct2" bash benchmarks/translation/compare.sh
+```
+
+Use a small dataset prepared with `--limit 16` for that run. Each requested
+batch must fit within the dataset. `MAX_TOKENS` overrides the output cap.
+For CPU checks, set `DEVICE=cpu`, omit vLLM and convert the CT2 checkpoint
+with `--quantization float32` into a separate directory tree.
+
+The script accepts `EOLE_PYTHON`, `HF_PYTHON`, `CT2_PYTHON` and `VLLM_PYTHON`
+as paths to separate Python interpreters. Each defaults to `python`. Install
+PyTorch, Transformers with the TranslateGemma tokenizer, the same SacreBLEU
+version and nvidia-ml-py in each GPU environment alongside the selected
+engine. Use a vLLM build with `language_model_only` support. Keep the vLLM
+environment separate when its PyTorch pin conflicts with Eole.
+
+CTranslate2 converts input IDs to token strings inside the timed adapter.
+vLLM uses offline generation on prompt IDs, disables detokenization and
+prefix caching and reserves 85% of device memory for its runtime including
+the KV cache. This reservation affects the memory column. The sweep disables
+Eole compilation. Neither the engine load timings nor the memory figures
+isolate the cost of the text decoder alone.
+
+### Validation status
+
+CPU smoke tests cover the driver and the first three engines using a tiny
+random Gemma 3 checkpoint. Tests check the vLLM request and response format
+with a test double. Full TranslateGemma results, GPU memory sampling and
+live vLLM generation still need verification. Inspect the JSON output hashes,
+translations, score signatures and truncation counts before publishing a table.

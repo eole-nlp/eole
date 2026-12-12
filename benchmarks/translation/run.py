@@ -16,10 +16,16 @@ from time import perf_counter
 
 from recipes.translategemma.translate import MODEL, REVISION, EoleTranslator, HFTranslator, prompt_ids, stop_ids
 
+from .engines import CTranslate2Translator, VLLMTranslator
 from .measure import digest, measure
 
 
-ENGINES = {"eole": EoleTranslator, "transformers": HFTranslator}
+ENGINES = {
+    "eole": EoleTranslator,
+    "transformers": HFTranslator,
+    "ct2": CTranslate2Translator,
+    "vllm": VLLMTranslator,
+}
 
 
 def artifacts(folder):
@@ -171,8 +177,8 @@ def main():
     parser.add_argument("--tokenize", help="SacreBLEU tokenizer override")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if (args.engine == "eole") != bool(args.weights):
-        parser.error("Supply --weights only for the converted Eole model")
+    if (args.engine in {"eole", "ct2"}) != bool(args.weights):
+        parser.error("Supply --weights for Eole and CT2 only")
     if args.output.exists():
         parser.error("Use a new report file")
     report = benchmark(args)
