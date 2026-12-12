@@ -1,6 +1,8 @@
 """Single-GPU greedy DFlash2, with ordinary/MTP controls and optional benchmark output."""
 
 import argparse
+from contextlib import nullcontext
+from functools import partial
 import hashlib
 from importlib.metadata import PackageNotFoundError, version
 import json
@@ -101,7 +103,7 @@ def runtime_details(config):
     }
 
 
-def measure(engine, prompt, mode, runs, warmup_tokens, synchronize):
+def measure(engine, prompt, mode, runs, warmup_tokens, synchronize, *, trace_request=nullcontext):
     """Report decode timing separately from output consistency."""
     predictor = engine.predictor
     limit = predictor.max_length
@@ -115,7 +117,8 @@ def measure(engine, prompt, mode, runs, warmup_tokens, synchronize):
         predictor.decode_timings = []
         synchronize()
         started = time.perf_counter()
-        _, _, predictions = engine.infer_list([prompt])
+        with trace_request():
+            _, _, predictions = engine.infer_list([prompt])
         synchronize()
         wall_seconds = time.perf_counter() - started
         if len(predictor.decode_timings) != 1:
@@ -228,10 +231,13 @@ def main():
     )
     prompt.add_argument("--fixture", help="Named fixture in mtp-sampling-fixtures.json")
     parser.add_argument("--output", type=Path, help="Write a benchmark JSON report instead of printing generations")
+    parser.add_argument("--trace-cycles", action="store_true", help="Mark measured DFlash2 requests for Nsight Systems")
     parser.add_argument("--warmup-tokens", type=int, default=128, help="Output cap for the excluded warmup request")
     parser.add_argument("--target-origin", metavar="REPO@SHA", help="Source of the local target artifact")
     parser.add_argument("--drafter-origin", metavar="REPO@SHA", help="Source of the local drafter artifact")
     args = parser.parse_args()
+    if args.trace_cycles and (not args.output or args.mode != "dflash2"):
+        parser.error("--trace-cycles requires --mode dflash2 and --output")
     if args.repeats is None:
         args.repeats = 3 if args.output else 2
     if args.mode == "dflash2" and args.drafter is None:
@@ -292,8 +298,21 @@ def main():
                     _, _, predictions = engine.infer_list([prompt_text])
                     print(predictions[0][0].replace("｟newline｠", "\n"))
             else:
+                trace_request = nullcontext
+                if args.trace_cycles:
+                    engine.predictor._trace_speculation = True
+                    report["runtime"]["nvtx_cycles"] = True
+                    trace_request = partial(torch.cuda.nvtx.range, "eole.dflash2.measured_request")
                 report.update(
-                    measure(engine, prompt_text, args.mode, args.repeats, args.warmup_tokens, torch.cuda.synchronize)
+                    measure(
+                        engine,
+                        prompt_text,
+                        args.mode,
+                        args.repeats,
+                        args.warmup_tokens,
+                        torch.cuda.synchronize,
+                        trace_request=trace_request,
+                    )
                 )
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 with args.output.open("x", encoding="utf-8") as output:
