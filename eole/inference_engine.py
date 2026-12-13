@@ -73,6 +73,10 @@ class InferenceEngine:
         else:
             scores, estims, preds = self.infer_file_parallel()
 
+        if getattr(self.config, "reranking", None) is not None:
+            from eole.predict.rerank import rerank_file
+
+            scores, estims, preds = rerank_file(self.config, scores, estims, preds)
         flatten_scores, flatten_estims, flatten_preds = self._flatten_results(scores, estims, preds)
         self._write_predictions_to_file(flatten_scores, flatten_estims, flatten_preds, self.config.output)
 

@@ -4,7 +4,7 @@ import json
 from typing import Dict, List, Any, Literal
 
 from eole.config import recursive_model_fields_set
-from eole.config.config import get_config_dict
+from eole.config.config import Config, get_config_dict
 from eole.config.training import TrainingConfig
 from eole.config.inference import InferenceConfig
 from eole.config.common import MiscConfig, LoggingConfig
@@ -97,6 +97,18 @@ class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelC
 TrainConfig.model_rebuild()
 
 
+class RerankingConfig(Config):
+    scorer: Literal["EOLE-COMET-KIWI", "EOLE-METRICX-QE"]
+    model_path: str = Field(min_length=1)
+    batch_size: int = Field(default=8, ge=1)
+    weight: float = Field(default=1.0, ge=0, le=1)
+    return_n_best: int = Field(default=1, ge=1)
+    device: str | None = None
+    compute_dtype: Literal["fp32", "fp16", "bf16"] = "fp32"
+    source_path: str | None = Field(default=None, description="Clean sources for prompted translation.")
+    output_jsonl: str | None = Field(default=None, description="Write all candidates with original ranks and scores.")
+
+
 class PredictConfig(
     CorpusReadingConfig,
     InferenceConfig,
@@ -130,6 +142,7 @@ class PredictConfig(
         description="HuggingFace access token for gated or private models. "
         "Only used when ``model_path`` is a HuggingFace model ID.",
     )
+    reranking: RerankingConfig | None = Field(default=None, description="Quality estimation for file predictions.")
     src: str = Field(description="Source file to decode (one line per sequence).")
     tgt: str | None = Field(
         default=None,
@@ -170,6 +183,11 @@ class PredictConfig(
         # Not sure we want to call this at every validation
         self._update_with_model_config()
         self.check_self_attn_backend()
+        if self.reranking:
+            if self.reranking.return_n_best > self.n_best:
+                raise ValueError("reranking.return_n_best exceeds n_best")
+            if self.world_size > 1 or self.report_align:
+                raise ValueError("Reranking requires single-process prediction without alignment annotations")
         # TODO: do we really need this _all_transform?
         if self._all_transform is None:
             self._all_transform = self.transforms
