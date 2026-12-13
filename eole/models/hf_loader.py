@@ -157,6 +157,10 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
                 tokenizer_path = "${MODEL_PATH}/tokenizer.json"
             transforms_configs = {"huggingface_tokenize": {"path": tokenizer_path}}
         case _:
+            if use_env_path and hf.tokenizer_model is not None:
+                destination = os.path.join(output_dir, tokenizer_basename)
+                if os.path.realpath(hf.tokenizer_model) != os.path.realpath(destination):
+                    shutil.copy2(hf.tokenizer_model, destination)
             transforms = ["onmt_tokenize", "filtertoolong"]
             transforms_configs = {
                 "filtertoolong": {"src_seq_length": 512, "tgt_seq_length": 512},

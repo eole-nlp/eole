@@ -855,6 +855,7 @@ MODEL_OVERRIDES["M2M100ForConditionalGeneration"] = {
         "add_ffnbias": True,
         "embeddings": {
             "position_encoding_type": "SinusoidalConcat",
+            "position_shift": text.get("pad_token_id", 1) + 1,
             "n_positions": 1024,
         },
         "left_pad": False,
