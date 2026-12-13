@@ -98,13 +98,28 @@ TrainConfig.model_rebuild()
 
 
 class RerankingConfig(Config):
-    scorer: Literal["EOLE-COMET-KIWI", "EOLE-METRICX-QE"]
-    model_path: str = Field(min_length=1)
-    batch_size: int = Field(default=8, ge=1)
-    weight: float = Field(default=1.0, ge=0, le=1)
-    return_n_best: int = Field(default=1, ge=1)
-    device: str | None = None
-    compute_dtype: Literal["fp32", "fp16", "bf16"] = "fp32"
+    scorer: Literal["EOLE-COMET-KIWI", "EOLE-METRICX-QE"] = Field(
+        description="Reference-free metric used to rank translation candidates."
+    )
+    model_path: str = Field(
+        min_length=1, description="Path or repository ID of the converted quality estimation model."
+    )
+    batch_size: int = Field(default=8, ge=1, description="Maximum number of candidates scored per batch.")
+    weight: float = Field(
+        default=1.0,
+        ge=0,
+        le=1,
+        description="Quality weight from 0 (generation only) to 1 (quality only).",
+    )
+    return_n_best: int = Field(
+        default=1, ge=1, description="Number of reranked candidates to return per source, up to n_best."
+    )
+    device: str | None = Field(
+        default=None, description="Device for quality estimation, selected automatically when omitted."
+    )
+    compute_dtype: Literal["fp32", "fp16", "bf16"] = Field(
+        default="fp32", description="Floating-point precision for quality estimation."
+    )
     source_path: str | None = Field(default=None, description="Clean sources for prompted translation.")
     output_jsonl: str | None = Field(default=None, description="Write all candidates with original ranks and scores.")
 
