@@ -5,7 +5,7 @@ root with [TranslateGemma](../../recipes/translategemma/README.md) converted
 and checked. Use the same original HF snapshot for all runs. The benchmark
 records per-file hashes, plus the config revision when available from HF local
 download metadata. The operator must check that converted weights came from
-the same snapshot. No result for the gated 4B model is included here.
+the same snapshot.
 
 ## Freeze the input
 
@@ -117,10 +117,38 @@ the KV cache. This reservation affects the memory column. The sweep disables
 Eole compilation. Neither the engine load timings nor the memory figures
 isolate the cost of the text decoder alone.
 
-### Validation status
+### RTX 5090 validation
 
-CPU smoke tests cover the driver and the first three engines using a tiny
-random Gemma 3 checkpoint. Tests check the vLLM request and response format
-with a test double. Full TranslateGemma results, GPU memory sampling and
-live vLLM generation still need verification. Inspect the JSON output hashes,
-translations, score signatures and truncation counts before publishing a table.
+The four engines completed the 16-sentence batch-8 smoke test. The full
+WMT19 English–German comparison below uses 1,997 segments, batches 8 and 16,
+five warmup batches, three measured passes and BF16 greedy decoding with a
+256-token cap. Eole and Transformers use the matching #609 baseline profiles.
+The GPU, snapshot, ordered prompt IDs and measurement settings match the new
+CTranslate2 and vLLM profiles.
+
+CTranslate2 ran at version 4.9.2 with Transformers 5.25.1. vLLM ran at version
+0.34.0 with Transformers 5.22.2, its default compilation and CUDA graphs, and
+`gpu_memory_utilization=0.85`. Both environments reported PyTorch 2.15.0+cu132.
+Peak VRAM is sampled whole-device usage including runtime allocations.
+
+| Batch | Engine | Sent/s | Target tok/s | p50 ms | p95 ms | Peak MiB | BLEU | chrF | Cap / empty |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| 8 | eole | 7.14 | 257.74 | 1076.5 | 1567.3 | 9,884 | 27.96 | 59.28 | 0 / 0 |
+| 8 | transformers | 3.87 | 139.51 | 1991.5 | 2966.9 | 9,878 | 27.97 | 59.26 | 0 / 0 |
+| 8 | ct2 | 10.57 | 380.38 | 734.8 | 1087.7 | 10,038 | 28.10 | 59.35 | 0 / 0 |
+| 8 | vllm | 17.77 | 640.29 | 436.4 | 625.0 | 30,801 | 28.08 | 59.29 | 0 / 0 |
+| 16 | eole | 12.23 | 441.56 | 1278.1 | 1778.7 | 10,242 | 27.96 | 59.26 | 0 / 0 |
+| 16 | transformers | 6.72 | 242.21 | 2313.2 | 3199.6 | 10,732 | 27.95 | 59.27 | 0 / 0 |
+| 16 | ct2 | 17.16 | 617.68 | 919.0 | 1222.8 | 10,358 | 28.07 | 59.29 | 0 / 0 |
+| 16 | vllm | 29.77 | 1073.00 | 525.6 | 696.6 | 31,381 | 28.027–28.029 | 59.252–59.254 | 0 / 0 |
+
+All runs completed with zero empty or capped translations. Default vLLM at
+batch 16 returned two distinct continuation hashes with one decoded sentence
+varying across the three passes. The strict renderer rejected this profile.
+The table reports median performance and the range across the two observed
+quality scores.
+
+An 80-sentence batch-16 diagnostic covering the affected input produced one
+continuation hash across three repeats with
+`VLLM_ENABLE_V1_MULTIPROCESSING=0`. Use a separate results directory when
+validating this setting on the full corpus. [vLLM reproducibility guidance](https://docs.vllm.ai/en/stable/usage/reproducibility/)
