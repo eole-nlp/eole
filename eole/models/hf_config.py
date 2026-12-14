@@ -578,7 +578,9 @@ def build_config_dict(hf):
     _apply_rope_parameters(model_config, config)
     _validate_required_fields(model_config)
 
-    model_config["share_decoder_embeddings"] = config.get("tie_word_embeddings", False)
+    model_config["share_decoder_embeddings"] = config.get(
+        "tie_word_embeddings", other_config.get("tie_word_embeddings", model_config.get("share_decoder_embeddings", False))
+    )
 
     # quantization_config may be at the top level (e.g. Qwen3_5MoeForConditionalGeneration)
     # or inside text_config; check top-level first, then text_config fallback.
