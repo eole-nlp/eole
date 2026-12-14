@@ -11,7 +11,7 @@ if [[ "$device" != cpu ]]; then
 fi
 
 export EOLE_TORCH_COMPILE=0
-read -r -a batches <<< "${BATCH_SIZES:-1 8 32}"
+read -r -a batches <<< "${BATCH_SIZES:-8 16 32}"
 read -r -a engines <<< "${ENGINES:-eole transformers ct2 vllm}"
 mkdir "$RESULTS"
 for batch in "${batches[@]}"; do
