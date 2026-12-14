@@ -579,7 +579,8 @@ def build_config_dict(hf):
     _validate_required_fields(model_config)
 
     model_config["share_decoder_embeddings"] = config.get(
-        "tie_word_embeddings", other_config.get("tie_word_embeddings", model_config.get("share_decoder_embeddings", False))
+        "tie_word_embeddings",
+        other_config.get("tie_word_embeddings", model_config.get("share_decoder_embeddings", False)),
     )
 
     # quantization_config may be at the top level (e.g. Qwen3_5MoeForConditionalGeneration)
