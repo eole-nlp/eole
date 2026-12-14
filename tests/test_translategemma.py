@@ -71,6 +71,12 @@ def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
     with torch.random.fork_rng(devices=[]):
         torch.manual_seed(4)
         Gemma3ForConditionalGeneration(cfg).save_pretrained(snapshot)
+    # The original TranslateGemma snapshot relies on Gemma 3's tying default.
+    config_path = snapshot / "config.json"
+    saved = json.loads(config_path.read_text())
+    saved.pop("tie_word_embeddings", None)
+    saved["text_config"].pop("tie_word_embeddings", None)
+    config_path.write_text(json.dumps(saved))
     words = ["<pad>", "<eos>", "<bos>", "<unk>", "<end_of_turn>"] + [f"w{i}" for i in range(5, 128)]
     vocab = {x: i for i, x in enumerate(words)}
     specials = dict(unk_token=words[3], pad_token=words[0], bos_token=words[2], eos_token=words[1])
@@ -97,6 +103,7 @@ def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
     # Exercise the native multimodal mapping, including the text decoder.
     converted = json.loads((out / "config.json").read_text())
     assert converted["model"]["adapter"] == "gemma3"
+    assert converted["model"]["share_decoder_embeddings"]
     rows = [[2, 6, 9, 10], [2, 11, 12]]
     ref = HFTranslator(snapshot, tok, 6, "cpu")
     engine = EoleTranslator(out, tok, 6, "cpu")
