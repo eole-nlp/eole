@@ -26,14 +26,23 @@ dataset and output text private when required by their licenses.
 ## Run
 
 Install `nvidia-ml-py` in the benchmark environment. Expose one idle GPU at a
-time. Use new output paths for every configuration.
+time. Run the full WMT19 benchmark at batch sizes 8, 16, and 32. For the
+16-sentence smoke test, use `batches=(8)` and a separate output directory.
+Use new output paths for every configuration.
 
 ```bash
 export CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0
-common=(--data "$OUT/data.json" --snapshot "$TG/hf" --batch-size 8 --limit 256 --warmups 5 --repeats 3)
-python -m benchmarks.translation.run "${common[@]}" --engine eole --weights "$TG/eole" --output "$OUT/eole.json"
-python -m benchmarks.translation.run "${common[@]}" --engine transformers --output "$OUT/hf.json"
-python -m benchmarks.translation.report "$OUT/eole.json" "$OUT/hf.json"
+common=(--data "$OUT/data.json" --snapshot "$TG/hf" --limit 256 --warmups 5 --repeats 3)
+batches=(8 16 32)
+for batch in "${batches[@]}"; do
+  run_dir="$OUT/batch-$batch"
+  mkdir -p "$run_dir"
+  python -m benchmarks.translation.run "${common[@]}" --batch-size "$batch" \
+    --engine eole --weights "$TG/eole" --output "$run_dir/eole.json"
+  python -m benchmarks.translation.run "${common[@]}" --batch-size "$batch" \
+    --engine transformers --output "$run_dir/hf.json"
+  python -m benchmarks.translation.report "$run_dir/eole.json" "$run_dir/hf.json"
+done
 ```
 
 Use `--device cpu` on both runs for FP32 execution (converted BF16 weights
