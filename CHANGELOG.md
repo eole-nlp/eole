@@ -72,6 +72,11 @@ evidence.
   the bundled corpus, so it is part of the regular CPU suite; the
   minimal-install CI job runs the same test against the lean core install,
   and the GPU suite skips it via the new `quickstart` marker.
+- Removed `tests/pull_request_check.sh`, the unreferenced local copy of the
+  same heritage blocks: it ran `unittest discover` (which no longer collects
+  the pytest-style suite) and plain `flake8` (ignoring the pyproject config).
+  `bash tests/check.sh` remains the single contributor check and is what CI
+  runs.
 
 ## 0.7.0
 
