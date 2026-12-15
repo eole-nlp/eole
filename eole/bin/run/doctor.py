@@ -16,6 +16,7 @@ validation raises the bar explicitly with ``--require``:
 """
 
 import importlib
+import importlib.util
 import re
 from importlib import metadata
 
@@ -26,6 +27,12 @@ from eole.bin.base import BaseBin
 from eole.ops import _CPP_OPS_AVAILABLE, _DYNAMIC_QUANT_OPS_AVAILABLE
 
 WHEEL_INDEX = "https://github.com/eole-nlp/eole/releases/download/{version}/wheel-index.html"
+
+# The GPTQ Marlin entry points of the compiled extension. Importing the
+# extension only proves the file loaded; an older build can predate these
+# kernels, so the requirement checks the symbols like the dynamic
+# quantization detection does.
+MARLIN_KERNELS = ("gptq_marlin_gemm", "gptq_marlin_repack")
 
 
 def installed_version():
@@ -82,6 +89,24 @@ def _optional_backends():
         ("ctranslate2", '"eole[ct2]"'),
         ("torchcodec", '"eole[audio]"'),
     )
+
+
+def _marlin_kernel_module():
+    """The compiled extension when importable, else ``None``."""
+    try:
+        from eole import _ops
+
+        return _ops
+    except ImportError:
+        return None
+
+
+def marlin_kernels_available():
+    """Whether the compiled extension exposes the GPTQ Marlin kernels."""
+    if not _CPP_OPS_AVAILABLE:
+        return False
+    ops = _marlin_kernel_module()
+    return ops is not None and all(hasattr(ops, name) for name in MARLIN_KERNELS)
 
 
 def collect_report():
@@ -146,14 +171,20 @@ def collect_report():
                 )
     dynamic_status = "loaded" if _DYNAMIC_QUANT_OPS_AVAILABLE else "not available"
     lines.append(f"dynamic quantization kernels (runtime INT8, W8A8): {dynamic_status}")
+    marlin_status = "loaded" if marlin_kernels_available() else "not available"
+    lines.append(f"Marlin kernels ({', '.join(MARLIN_KERNELS)}): {marlin_status}")
 
     for module, hint in _optional_backends():
+        if importlib.util.find_spec(module) is None:
+            lines.append(f"{module}: missing (pip install {hint})")
+            continue
         try:
             importlib.import_module(module)
             lines.append(f"{module}: loads")
-        except ModuleNotFoundError:
-            lines.append(f"{module}: missing (pip install {hint})")
         except Exception as error:  # noqa: BLE001 - a broken backend is the finding
+            # The package exists (find_spec succeeded), so a failure here —
+            # including a ModuleNotFoundError raised for one of its own
+            # dependencies — means the backend is broken, not missing.
             lines.append(f"{module}: installed but fails to load ({error})")
 
     if problems and cuda_visible and version is not None:
@@ -167,13 +198,18 @@ def collect_report():
                 else "Prebuilt kernels for this release install with:"
             )
             lines.append(line)
+            lines.append(
+                "Wheels exist only for the combinations a release lists on its "
+                "wheel-index.html page; if none matches this torch build, install "
+                "the published torch first or build the extension from source."
+            )
 
     return lines, problems
 
 
 REQUIREMENTS = {
     "cuda": ("a visible, usable CUDA device", lambda: torch.cuda.is_available()),
-    "marlin": ("the compiled Marlin kernels", lambda: _CPP_OPS_AVAILABLE),
+    "marlin": ("the compiled Marlin kernels", marlin_kernels_available),
     "int8": ("the runtime INT8 / W8A8 kernels", lambda: _DYNAMIC_QUANT_OPS_AVAILABLE),
 }
 
