@@ -235,6 +235,9 @@ python -m pip install "eole[all]==0.7.1+cu132torch215" \
   --find-links https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html
 ```
 
+Run `eole doctor` to check the installed variant, whether the compiled
+kernels load, and the exact install command to use when they are missing.
+
 ### From source
 
 - Python >= 3.11 (current CI uses Python 3.12).

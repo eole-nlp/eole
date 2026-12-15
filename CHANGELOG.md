@@ -41,6 +41,16 @@ The release version check in `release.yml` now executes `setup.py` with a
 captured `setup()` call instead of parsing its AST, because the wheel
 variants compute a local version tag.
 
+### Diagnostics
+
+- New `eole doctor` command reports the installed variant, the torch/CUDA
+  build and visible devices, the compiled-kernel and dynamic-quantization
+  availability, and the optional backends by actually importing them. On a
+  GPU machine without the kernels it prints the exact prebuilt-wheel command,
+  with `--require cuda|marlin|int8` flags for deployment validation, and it
+  exits non-zero only when the environment visibly cannot run the quantized
+  routes or when a requested capability is unmet.
+
 ## 0.7.0
 
 ### Getting started
