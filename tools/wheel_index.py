@@ -32,7 +32,7 @@ HEADER = """<!DOCTYPE html>
 variant bundles the compiled <code>eole._ops</code> extension for one
 PyTorch / CUDA combination and pins that torch line. The pure-Python wheel
 on PyPI installs when none of these matches.</p>
-<pre>python -m pip install eole --find-links &lt;this page URL&gt;</pre>
+<pre>python -m pip install eole --find-links ./wheel-index.html</pre>
 <hr/>
 """
 FOOTER = "</body>\n</html>\n"

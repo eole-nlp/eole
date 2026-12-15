@@ -233,16 +233,18 @@ the Docker image.
 Starting with the 0.7.1 release, each release also publishes a prebuilt
 CUDA wheel carrying the extension for the Docker default combination
 (PyTorch 2.15.0, CUDA 13.2, Python 3.12) and the architectures of the Docker
-build. The `wheel-index.html` page attached to the release lists every
-published variant; to require the compiled wheel on Linux x86-64, run:
+build. On Linux x86-64, download the index first because GitHub serves
+release assets as binary downloads and pip requires HTML for a remote index.
 
 ```bash
-python -m pip install "eole[all]==0.7.1+cu132torch215" \
-  --find-links https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html
+index=$(mktemp --suffix=.html) && \
+  curl -fsSL https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html -o "$index" && \
+  python -m pip install "eole[all]==0.7.1+cu132torch215" --find-links "$index"
 ```
 
-Run `eole doctor` to check the installed variant, whether the compiled
-kernels load, and the exact install command to use when they are missing.
+Run `eole doctor` to check the installed variant and compiled kernels.
+In 0.7.1, use the command above in place of the remote `--find-links`
+URL printed by `eole doctor`.
 
 ### From source
 

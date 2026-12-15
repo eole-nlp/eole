@@ -66,7 +66,12 @@ def fix_line(version, force_reinstall=False):
     variant = wheel_variant_tag()
     if variant is None:
         return None
-    command = f'python -m pip install "eole[all]=={base}+{variant}" ' f"--find-links {WHEEL_INDEX.format(version=base)}"
+    # GitHub serves release assets as octet-stream, which pip rejects for remote indexes.
+    command = (
+        "index=$(mktemp --suffix=.html) && "
+        f'curl -fsSL {WHEEL_INDEX.format(version=base)} -o "$index" && '
+        f'python -m pip install "eole[all]=={base}+{variant}" --find-links "$index"'
+    )
     return f"{command} --force-reinstall" if force_reinstall else command
 
 
