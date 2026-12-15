@@ -1,6 +1,8 @@
 import numpy as np
 import torch
 
+from eole.utils.misc import optional_dependency_error
+
 
 class MelSpectrogram(torch.nn.Module):
     """Pure-Torch mel spectrogram transform for EOLE audio preprocessing.
@@ -222,9 +224,7 @@ def load_audio(audio_path, sample_rate=16000):
     try:
         from torchcodec.decoders import AudioDecoder
     except ImportError as error:
-        raise ImportError(
-            "Speech decoding requires torchcodec. " 'Install it with: python -m pip install "eole[audio]"'
-        ) from error
+        raise optional_dependency_error("Speech decoding", "audio") from error
 
     samples = AudioDecoder(audio_path, sample_rate=sample_rate).get_all_samples()
     waveform = samples.data

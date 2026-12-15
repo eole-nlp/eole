@@ -8,7 +8,7 @@ from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.constants import CorpusTask, DefaultTokens, ModelType, InferenceConstants
 from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
 from eole.utils.logging import init_logger
-from eole.utils.misc import get_device_type, configure_cuda_backends
+from eole.utils.misc import get_device_type, configure_cuda_backends, optional_dependency_error
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe
 from eole.predict import build_predictor  # moved to top-level (faster)
 
@@ -718,9 +718,7 @@ class InferenceEngineCT2(InferenceEngine):
         try:
             import ctranslate2
         except ImportError as error:
-            raise ImportError(
-                "The CTranslate2 backend requires ctranslate2. " 'Install it with: python -m pip install "eole[ct2]"'
-            ) from error
+            raise optional_dependency_error("The CTranslate2 backend", "ct2") from error
 
         if self.model_type == ModelType.DECODER:
             return ctranslate2.Generator(

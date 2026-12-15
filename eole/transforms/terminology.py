@@ -1,4 +1,5 @@
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.transforms import register_transform
 from .transform import Transform, TransformConfig
 from pydantic import Field
@@ -44,9 +45,7 @@ class TermMatcher(object):
         try:
             import spacy
         except ImportError as error:
-            raise ImportError(
-                "The terminology transform requires spacy. " 'Install it with: python -m pip install "eole[transforms]"'
-            ) from error
+            raise optional_dependency_error("The terminology transform", "transforms") from error
 
         self.term_example_ratio = term_example_ratio
         self.src_nlp = spacy.load(src_spacy_language_model, disable=["parser", "ner"])
@@ -95,10 +94,7 @@ class TermMatcher(object):
         try:
             import ahocorasick
         except ImportError as error:
-            raise ImportError(
-                "The terminology transform requires pyahocorasick. "
-                'Install it with: python -m pip install "eole[transforms]"'
-            ) from error
+            raise optional_dependency_error("The terminology transform", "transforms") from error
 
         automaton = ahocorasick.Automaton()
         for term in self.internal_termbase:

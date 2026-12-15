@@ -2,6 +2,8 @@
 
 Run from `recipes/wiki_103` in your Eole environment. Preparation requires
 `huggingface_hub`, `pandas`, `pyarrow`, `pyonmttok`, GNU coreutils, and OpenSSL.
+Training logs to TensorBoard, which the lean install omits: run
+`pip install "eole[train]"` first.
 The [pinned WikiText snapshot](https://huggingface.co/datasets/Salesforce/wikitext/tree/b08601e04326c79dfdd32d625aee71d232d685c3/wikitext-103-raw-v1)
 contains the raw train, validation, and test Parquet splits.
 

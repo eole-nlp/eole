@@ -19,10 +19,11 @@ raises an `ImportError` naming the extra that provides it:
 | `eole[audio]` | `torchcodec` — speech input |
 | `eole[all]` | all of the above in one command |
 
-`pandas` and `six` are no longer installed (only the `embeddings_to_torch` and
-MMLU tools used them), and the `protobuf` pin widened from `==7.36.2` to
-`>=7.36.2,<8`. To keep the pre-0.8 behavior, install with
-`python -m pip install "eole[all]"`.
+`pandas` moved to `requirements.opt.txt` (it serves the MMLU tool and the
+`wiki_103` and `fineweb10B` parse scripts, which already document it), and
+`six` is no longer installed (its single use in `embeddings_to_torch` was
+inlined). The `protobuf` pin widened from `==7.36.2` to `>=7.36.2,<8`. To keep
+the pre-0.8 behavior, install with `python -m pip install "eole[all]"`.
 
 ## 0.7.0
 

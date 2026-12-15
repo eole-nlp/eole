@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 import eole
+from eole.utils.misc import optional_dependency_error
 
 from eole.utils.logging import logger
 
@@ -115,10 +116,7 @@ def build_report_manager(config, gpu_rank):
         try:
             from torch.utils.tensorboard import SummaryWriter
         except ImportError as error:
-            raise ImportError(
-                "TensorBoard logging requires the tensorboard package. "
-                'Install it with: python -m pip install "eole[train]"'
-            ) from error
+            raise optional_dependency_error("TensorBoard logging", "train") from error
 
         if getattr(config, "tensorboard_log_dir_dated", None) is None:
             config.tensorboard_log_dir_dated = config.tensorboard_log_dir + datetime.now().strftime("/%b-%d_%H-%M-%S")

@@ -87,6 +87,16 @@ def get_ext_modules_and_cmdclass():
 
 ext_modules, cmdclass = get_ext_modules_and_cmdclass()
 
+# Optional dependency stacks: each extra restores one optional feature, and
+# "all" installs every stack at once, derived so it cannot drift from them.
+OPTIONAL_STACKS = {
+    "train": ["datasets", "tensorboard>=2.18.0"],
+    "transforms": ["spacy", "pyahocorasick", "fasttext-wheel", "rapidfuzz"],
+    "ct2": ["ctranslate2>=4,<5"],
+    "audio": ["torchcodec"],
+}
+OPTIONAL_ALL = sorted(dependency for stack in OPTIONAL_STACKS.values() for dependency in stack)
+
 setup(
     name="eole",
     description="Open language modeling toolkit based on PyTorch",
@@ -106,8 +116,9 @@ setup(
         "huggingface_hub",
         "httpx>=0.27,<1",
         "numpy>=2.0",
-        # sentencepiece_model_pb2.py is generated against protobuf 7; accept the
-        # whole 7.x line so Eole does not fight other packages over the pin.
+        # The generated sentencepiece_model_pb2.py loads across the protobuf 7.x
+        # line (verified from 7.36.2 up); accept the range instead of an exact
+        # pin so Eole does not fight other packages in the environment.
         "protobuf>=7.36.2,<8",
         "pyonmttok>=1.38.1,<2",
         "pyyaml",
@@ -145,20 +156,8 @@ setup(
         # Optional dependency stacks. The core install only pulls what every
         # command needs; each extra restores one optional feature, and "all"
         # installs all of them at once.
-        "train": ["datasets", "tensorboard>=2.18.0"],
-        "transforms": ["spacy", "pyahocorasick", "fasttext-wheel", "rapidfuzz"],
-        "ct2": ["ctranslate2>=4,<5"],
-        "audio": ["torchcodec"],
-        "all": [
-            "ctranslate2>=4,<5",
-            "datasets",
-            "fasttext-wheel",
-            "pyahocorasick",
-            "rapidfuzz",
-            "spacy",
-            "tensorboard>=2.18.0",
-            "torchcodec",
-        ],
+        **OPTIONAL_STACKS,
+        "all": OPTIONAL_ALL,
     },
     entry_points={"console_scripts": ["eole=eole.bin.main:main"]},
 )

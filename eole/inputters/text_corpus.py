@@ -2,6 +2,7 @@
 
 import os
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.constants import CorpusName, CorpusTask
 from eole.transforms import TransformPipe
 from eole.inputters.text_utils import transform_bucket
@@ -165,10 +166,7 @@ class ParallelCorpus(object):
         try:
             from datasets import load_dataset
         except ImportError as error:
-            raise ImportError(
-                "Loading a Hugging Face dataset requires the datasets package. "
-                'Install it with: python -m pip install "eole[train]"'
-            ) from error
+            raise optional_dependency_error("Loading a Hugging Face dataset", "train") from error
 
         parts = hf_string.replace("hf://", "").split("/")
         dataset_name = "/".join(parts[:2])

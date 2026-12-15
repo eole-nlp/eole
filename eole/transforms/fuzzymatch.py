@@ -1,4 +1,5 @@
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.transforms import register_transform
 from .transform import Transform, TransformConfig
 from pydantic import Field
@@ -66,10 +67,7 @@ class FuzzyMatcher(object):
         try:
             from rapidfuzz import fuzz, process
         except ImportError as error:
-            raise ImportError(
-                "The fuzzymatch transform requires rapidfuzz. "
-                'Install it with: python -m pip install "eole[transforms]"'
-            ) from error
+            raise optional_dependency_error("The fuzzymatch transform", "transforms") from error
 
         logger.debug(f"Starting fuzzy matching on {len(batch)} examples")
         fuzzy_count = 0

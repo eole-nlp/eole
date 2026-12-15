@@ -3,6 +3,7 @@ from .transform import Transform, TransformConfig
 from pydantic import Field
 from typing import List
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 import os
 import urllib.request
 import regex as re
@@ -79,10 +80,7 @@ class CleanTransform(Transform):
         try:
             import fasttext
         except ImportError as error:
-            raise ImportError(
-                "Language identification in the clean transform requires fasttext. "
-                'Install it with: python -m pip install "eole[transforms]"'
-            ) from error
+            raise optional_dependency_error("Language identification in the clean transform", "transforms") from error
 
         self.src_eq_tgt_dict = self.get_config_dict(self.full_config, "src_eq_tgt", True)
         self.same_char_dict = self.get_config_dict(self.full_config, "same_char", True)
