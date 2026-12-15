@@ -139,8 +139,9 @@ def test_fix_line_derives_the_variant_from_the_installed_torch(monkeypatch):
     monkeypatch.setattr(torch.version, "cuda", "13.2")
     monkeypatch.setattr(torch, "__version__", "2.15.0+cu132")
     assert doctor.fix_line("0.7.1") == (
-        'python -m pip install "eole[all]==0.7.1+cu132torch215" '
-        "--find-links https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html"
+        "index=$(mktemp --suffix=.html) && "
+        'curl -fsSL https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html -o "$index" && '
+        'python -m pip install "eole[all]==0.7.1+cu132torch215" --find-links "$index"'
     )
     monkeypatch.setattr(torch, "__version__", "2.14.1")
     assert "+cu132torch214" in doctor.fix_line("0.7.1")
