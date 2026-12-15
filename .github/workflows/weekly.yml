@@ -37,10 +37,8 @@ jobs:
       matrix:
         include:
           - torch_spec: "torch==2.14.1"
-            expected_prefix: "2.14."
             label: lower bound
           - torch_spec: "torch==2.15.*"
-            expected_prefix: "2.15."
             label: upper bound
     steps:
       - uses: actions/checkout@v7
@@ -58,14 +56,17 @@ jobs:
           EOLE_SKIP_CUDA_BUILD=1 "$RUNNER_TEMP/torch-range/bin/python" -m pip install --no-cache-dir -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
       - name: Assert the resolved torch version
         # A dependency could move torch after the first install; the matrix
-        # only means something if the resolved version is the requested one.
+        # only means something if the resolved version still satisfies the
+        # original specifier (SpecifierSet comparison also accepts the +cpu
+        # local version of the CPU wheels).
         run: |
           "$RUNNER_TEMP/torch-range/bin/python" - <<PY
+          from packaging.specifiers import SpecifierSet
           import torch
 
-          version = torch.__version__
-          assert version.startswith("${{ matrix.expected_prefix }}"), f"resolved torch {version} left the requested ${{ matrix.label }}"
-          print("torch", version)
+          spec = SpecifierSet("${{ matrix.torch_spec }}")
+          assert torch.__version__ in spec, f"Expected {spec}, got {torch.__version__}"
+          print("torch", torch.__version__, "satisfies", spec)
           PY
       - name: Run the CPU test suite
         run: |
