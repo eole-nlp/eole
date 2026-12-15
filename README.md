@@ -194,6 +194,36 @@ must be measured on the chosen checkpoint.
 
 ## Installation
 
+### From a wheel
+
+The default install is CPU-complete: training on local corpora, prediction,
+checkpoint conversion, and serving all work out of the box.
+
+```bash
+python -m pip install eole
+```
+
+Optional features install as extras:
+
+| Extra | Provides |
+|---|---|
+| `eole[train]` | Hugging Face `datasets` corpora and TensorBoard logging |
+| `eole[transforms]` | The terminology, inline tags, clean language-id, and fuzzymatch transforms |
+| `eole[ct2]` | The CTranslate2 inference backend |
+| `eole[audio]` | Speech input with `torchcodec` |
+| `eole[all]` | All of the above in one command |
+| `eole[ui]`, `eole[translation]`, `eole[ocr]`, `eole[rag]`, `eole[wer]`, `eole[trackio]`, `eole[nvfp4]` | Workspace, document, RAG, speech-evaluation, tracking, and NVFP4 extras |
+
+Combine several extras in one command, for example
+`python -m pip install "eole[all,ui]"`.
+
+The PyPI wheel is pure Python. On a GPU, unquantized inference runs on
+PyTorch and Triton kernels, with PyTorch implementations standing in when
+the compiled `eole._ops` extension is absent. The extension is required by
+the quantized routes: Marlin INT4 checkpoints, runtime INT8 quantization,
+W8A8 dense quantization, and FP8 Marlin. Build it from source (next) or use
+the Docker image.
+
 ### From source
 
 - Python >= 3.11 (current CI uses Python 3.12).
@@ -211,6 +241,9 @@ python -c 'import torch; print(torch.__version__, torch.version.cuda); print("GP
 nvcc --version
 MAX_JOBS=2 python -m pip install -e . --no-build-isolation
 ```
+
+Source installs use the same extras as the wheel; add them to the same command,
+for example `MAX_JOBS=2 python -m pip install -e ".[all]" --no-build-isolation`.
 
 `setup.py` builds Eole's `eole._ops` CUDA extension, including normalization,
 rotary embeddings, activations, and Marlin quantization kernels. It enables
