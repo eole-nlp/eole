@@ -1,0 +1,60 @@
+name: Weekly Checks
+
+# Weekly evidence for the wheel pipeline and the declared torch window:
+#
+# - dev-wheel rebuilds the CUDA wheel from main through the release workflow
+#   (its artifact is the dev channel; releases stay the only find-links
+#   channel, so dev builds never outrank a published wheel in pip) and runs
+#   its GPU validation when EOLE_GPU_CI is enabled.
+# - torch-range runs the CPU suite against both ends of the declared window
+#   (the 2.14.1 lower bound and the latest 2.15.x), so the `<2.16` pin is
+#   enforced by evidence instead of convention.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  dev-wheel:
+    uses: ./.github/workflows/build_wheels.yml
+    with:
+      source_ref: main
+
+  torch-range:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    name: torch-range (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - torch_spec: "torch==2.14.1"
+            label: lower bound
+          - torch_spec: "torch>=2.14.1,<2.16"
+            label: latest in window
+    steps:
+      - uses: actions/checkout@v7
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install FFmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - name: Install the toolkit on the matrix torch
+        run: |
+          python -m venv "$RUNNER_TEMP/torch-range"
+          "$RUNNER_TEMP/torch-range/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/torch-range/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "${{ matrix.torch_spec }}"
+          EOLE_SKIP_CUDA_BUILD=1 "$RUNNER_TEMP/torch-range/bin/python" -m pip install --no-cache-dir -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
+      - name: Report the resolved torch version
+        run: |
+          "$RUNNER_TEMP/torch-range/bin/python" -c 'import torch; print("torch", torch.__version__)'
+      - name: Run the CPU test suite
+        run: |
+          export PATH="$RUNNER_TEMP/torch-range/bin:$PATH"
+          CUDA_VISIBLE_DEVICES="" python -m pytest tests --ignore=tests/test_recipes.py
+          CUDA_VISIBLE_DEVICES="" python tests/test_recipes.py recipes

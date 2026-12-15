@@ -41,6 +41,20 @@ The release version check in `release.yml` now executes `setup.py` with a
 captured `setup()` call instead of parsing its AST, because the wheel
 variants compute a local version tag.
 
+### Diagnostics and weekly checks
+
+- New `eole doctor` command reports the installed variant, the torch/CUDA
+  build and visible devices, the compiled-kernel and dynamic-quantization
+  availability, and the optional backends with their install hints. On a GPU
+  machine without the compiled extension it prints the exact prebuilt-wheel
+  command, and it exits non-zero only when the environment visibly cannot run
+  the quantized routes.
+- A new [weekly workflow](.github/workflows/weekly.yml) rebuilds the CUDA
+  wheel from `main` — workflow artifacts act as the dev channel, releases stay
+  the only find-links channel — and runs the CPU test suite against both ends
+  of the declared torch window (2.14.1 and the latest 2.15.x), so the
+  `torch < 2.16` pin is backed by weekly evidence.
+
 ## 0.7.0
 
 ### Getting started
