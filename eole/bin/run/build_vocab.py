@@ -29,7 +29,7 @@ def write_files_from_queues(sample_path, queues):
     """
     os.makedirs(sample_path, exist_ok=True)
     for c_name in queues.keys():
-        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE))
+        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE.value))
         with open(dest_base + ".src", "w", encoding="utf-8") as f_src, open(
             dest_base + ".tgt", "w", encoding="utf-8"
         ) as f_tgt:

@@ -78,16 +78,21 @@ evidence.
   once, and tiny 10-step trainings cover the RNN (plain, with validation,
   with coverage attention), the transformer with the alignment loss, all
   four position encodings (sinusoidal interleaved, relative, rotary, alibi)
-  with BLEU/TER validation scoring, decoder-only language modelling, and
-  `train_from` resumes with a grown vocabulary (`update_vocab`). Each
-  journey asserts its checkpoint, and the tensorboard and validation-dump
-  artifacts it asks for. The subprocess helpers the journeys share live in
-  `tests/journey_utils.py`.
+  with BLEU/TER validation scoring, decoder-only language modelling, the
+  `n_sample` transform-dump mode, and `train_from` resumes with a grown
+  vocabulary (`update_vocab`, asserted against the checkpoint's own
+  `vocab.json`). Each journey asserts its checkpoint, and the tensorboard
+  and validation-dump artifacts it asks for. The subprocess helpers the
+  journeys share live in `tests/journey_utils.py`.
 - Removed `tests/pull_request_check.sh`, the unreferenced local copy of the
   same heritage blocks: it ran `unittest discover` (which no longer collects
   the pytest-style suite) and plain `flake8` (ignoring the pyproject config).
   `bash tests/check.sh` remains the single contributor check and is what CI
   runs.
+- Fixed the transformed-sample dump filenames of `train`/`build_vocab` in
+  `n_sample` mode: on Python 3.11+ the `str`-enum formatting change made
+  them `<corpus>.CorpusName.SAMPLE.src` instead of `<corpus>.sample.src`
+  (exposed by the new sample-dump journey).
 
 ## 0.7.0
 

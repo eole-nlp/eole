@@ -15,6 +15,7 @@ All journeys share one vocabulary built once per session by the
 skips them.
 """
 
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -74,13 +75,22 @@ def shared_vocab(tmp_path_factory):
     return vocab_dir
 
 
-def training_config(model, training, vocab_src, vocab_tgt, data=SEQ2SEQ_DATA, **top_level):
+def training_config(
+    model,
+    training,
+    vocab_src,
+    vocab_tgt,
+    data=SEQ2SEQ_DATA,
+    src_vocab_size=1000,
+    tgt_vocab_size=1000,
+    **top_level,
+):
     """Assemble one tiny-training config, mirroring the shell steps' values."""
     config = {
         "src_vocab": str(vocab_src),
         "tgt_vocab": str(vocab_tgt),
-        "src_vocab_size": 1000,
-        "tgt_vocab_size": 1000,
+        "src_vocab_size": src_vocab_size,
+        "tgt_vocab_size": tgt_vocab_size,
         "report_every": 5,
         "data": data,
         "training": training,
@@ -94,7 +104,7 @@ def training_config(model, training, vocab_src, vocab_tgt, data=SEQ2SEQ_DATA, **
 
 
 def run_training(run_dir, config):
-    """Train from ``config`` and return the run's model directory."""
+    """Train from ``config`` and return the completed subprocess."""
     config_path = Path(run_dir) / "config.yaml"
     config_path.write_text(yaml.safe_dump(config, sort_keys=False))
     return run_eole(ENVIRONMENT, "train", "-c", str(config_path))
@@ -105,6 +115,13 @@ def assert_checkpoint(model_path, step):
     weights = Path(model_path) / f"step_{step}" / "model.00.safetensors"
     assert weights.is_file(), f"missing checkpoint {weights}"
     return weights
+
+
+def checkpoint_vocab(model_path, step):
+    """The vocabulary a checkpoint saved at ``step``, as it trained with it."""
+    vocab_path = Path(model_path) / f"step_{step}" / "vocab.json"
+    assert vocab_path.is_file(), f"missing vocabulary {vocab_path}"
+    return json.loads(vocab_path.read_text())
 
 
 def run_tensorboard_checks(log_dir, checks):
@@ -260,8 +277,10 @@ def test_transformer_scores_and_logs_every_position_encoding(
     run_training(tmp_path, config)
     assert_checkpoint(model_path, 10)
     run_tensorboard_checks(log_dir, "valid_metrics")
-    dumped = list(dump_preds.glob("preds.valid_step_*.txt"))
+    dumped = sorted(dump_preds.glob("preds.valid_step_*.txt"))
     assert dumped, f"no validation predictions dumped under {dump_preds}"
+    for path in dumped:
+        assert path.stat().st_size > 0, f"{path} is empty"
 
 
 def test_decoder_only_lm_trains(tmp_path, shared_vocab):
@@ -287,8 +306,9 @@ def test_decoder_only_lm_trains(tmp_path, shared_vocab):
 
 
 def test_train_from_grows_the_vocabulary(tmp_path, shared_vocab):
-    # A checkpoint resumes with a grown vocabulary: the embedding update
-    # path runs, and the resumed training saves the later checkpoint.
+    # A checkpoint resumes with a grown vocabulary: the cap lifts at resume
+    # time so the new token (and the tokens the first run pruned) really
+    # enter the model, and the resumed training saves the later checkpoint.
     model_path = tmp_path / "model"
     vocab_src = tmp_path / "vocab.src"
     vocab_tgt = tmp_path / "vocab.tgt"
@@ -303,8 +323,13 @@ def test_train_from_grows_the_vocabulary(tmp_path, shared_vocab):
     )
     run_training(tmp_path, config)
     assert_checkpoint(model_path, 10)
+    before = checkpoint_vocab(model_path, 10)
 
     vocab_src.write_text("new_tok\t100000000\n" + vocab_src.read_text())
+    # The resume caps the vocabulary at the full grown file, not at the
+    # 1000 tokens the first run kept: the update must add rows, and a
+    # displaced-token reshuffle would not pass the assertions below.
+    resume_size = max(len(vocab_src.read_text().splitlines()), len(vocab_tgt.read_text().splitlines())) + 10
     training = base_training(
         model_path,
         train_steps=20,
@@ -313,14 +338,20 @@ def test_train_from_grows_the_vocabulary(tmp_path, shared_vocab):
         update_vocab=True,
         reset_optim="states",
     )
-    config = training_config(None, training, vocab_src, vocab_tgt)
-    result = run_training(tmp_path, config)
+    config = training_config(
+        None, training, vocab_src, vocab_tgt, src_vocab_size=resume_size, tgt_vocab_size=resume_size
+    )
+    run_training(tmp_path, config)
     assert_checkpoint(model_path, 20)
-    assert "new tokens" in result.stdout + result.stderr, "the vocabulary update never ran"
+    after = checkpoint_vocab(model_path, 20)
+    assert "new_tok" in after["src"], "the new token never entered the source vocabulary"
+    assert "new_tok" not in after["tgt"], "the target vocabulary gained a token it was never given"
+    assert len(after["src"]) > len(before["src"]), "the source vocabulary did not grow"
 
 
 def test_train_from_grows_the_lm_vocabulary(tmp_path, shared_vocab):
-    # The same resume-with-grown-vocabulary journey on a decoder-only model.
+    # The same resume-with-grown-vocabulary journey on a decoder-only model,
+    # where the source and the target share one vocabulary file.
     model_path = tmp_path / "model"
     vocab_src = tmp_path / "vocab.src"
     vocab_src.write_text((shared_vocab / "vocab.src").read_text())
@@ -334,12 +365,18 @@ def test_train_from_grows_the_lm_vocabulary(tmp_path, shared_vocab):
         "decoder": {"decoder_type": "transformer", "heads": 4},
     }
     config = training_config(
-        model, base_training(model_path, save_checkpoint_steps=10), vocab_src, vocab_src, data=LM_DATA
+        model,
+        base_training(model_path, save_checkpoint_steps=10),
+        vocab_src,
+        vocab_src,
+        data=LM_DATA,
     )
     run_training(tmp_path, config)
     assert_checkpoint(model_path, 10)
+    before = checkpoint_vocab(model_path, 10)
 
     vocab_src.write_text("new_tok2\t100000000\n" + vocab_src.read_text())
+    resume_size = len(vocab_src.read_text().splitlines()) + 10
     training = base_training(
         model_path,
         train_steps=20,
@@ -348,7 +385,41 @@ def test_train_from_grows_the_lm_vocabulary(tmp_path, shared_vocab):
         update_vocab=True,
         reset_optim="states",
     )
-    config = training_config(None, training, vocab_src, vocab_src, data=LM_DATA)
-    result = run_training(tmp_path, config)
+    config = training_config(
+        None,
+        training,
+        vocab_src,
+        vocab_src,
+        data=LM_DATA,
+        src_vocab_size=resume_size,
+        tgt_vocab_size=resume_size,
+    )
+    run_training(tmp_path, config)
     assert_checkpoint(model_path, 20)
-    assert "new tokens" in result.stdout + result.stderr, "the vocabulary update never ran"
+    after = checkpoint_vocab(model_path, 20)
+    for side in ("src", "tgt"):
+        assert "new_tok2" in after[side], f"the new token never entered the {side} vocabulary"
+        assert len(after[side]) > len(before[side]), f"the {side} vocabulary did not grow"
+
+
+def test_train_dumps_a_transformed_sample_and_exits(tmp_path, shared_vocab):
+    # The ``n_sample`` mode: train transforms a sample of the corpus, dumps
+    # it under ``save_data`` and exits before any training, so no checkpoint
+    # may appear.
+    save_data = tmp_path / "train.check"
+    model_path = tmp_path / "model"
+    config = training_config(
+        {"architecture": "rnn"},
+        {"num_workers": 0, "bucket_size": 1024, "model_path": str(model_path)},
+        shared_vocab / "vocab.src",
+        shared_vocab / "vocab.tgt",
+        n_sample=30,
+        save_data=str(save_data),
+    )
+    result = run_training(tmp_path, config)
+    assert "Sample saved" in result.stdout + result.stderr, "the sample dump never ran"
+    for side in ("src", "tgt"):
+        sample = save_data / "samples" / "sample" / f"corpus_1.sample.{side}"
+        assert sample.is_file(), f"missing dumped sample {sample}"
+        assert sample.stat().st_size > 0, f"the dumped {side} sample is empty"
+    assert not any(model_path.glob("step_*")), "the sample dump must not create checkpoints"
