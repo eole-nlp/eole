@@ -24,23 +24,6 @@ jobs:
         EOLE_SKIP_CUDA_BUILD=1 python -m pip install --no-cache-dir -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
     - name: Run contributor checks
       run: bash tests/check.sh
-    - name: Run WMT17 CPU recipe smoke
-      env:
-        CUDA_VISIBLE_DEVICES: ""
-        EOLE_TORCH_COMPILE: "0"
-        OMP_NUM_THREADS: "4"
-      run: |
-        export WMT17_RUN="$(mktemp -d "$RUNNER_TEMP/wmt17-smoke.XXXXXX")"
-        cat recipes/wmt17/smoke/train.en recipes/wmt17/smoke/train.de \
-          | subword-nmt learn-bpe -s 64 > "$WMT17_RUN/codes"
-        eole build_vocab -c recipes/wmt17/smoke.yaml --n_sample -1 --num_threads 1
-        eole train -c recipes/wmt17/smoke.yaml
-        eole predict --model_path "$WMT17_RUN/model/step_600" \
-          --src recipes/wmt17/smoke/test.en --output "$WMT17_RUN/test.hyp.de" \
-          --beam_size 2 --max_length 20 --compute_dtype fp32
-        test "$(wc -l < "$WMT17_RUN/test.hyp.de")" -eq "$(wc -l < recipes/wmt17/smoke/test.en)"
-        sacrebleu recipes/wmt17/smoke/test.de --input "$WMT17_RUN/test.hyp.de" \
-          --tokenize none --metrics bleu chrf
     - name: Test vocabulary build
       run: |
         python eole/bin/main.py build_vocab \
@@ -420,18 +403,8 @@ jobs:
         EOLE_TORCH_COMPILE: "0"
         OMP_NUM_THREADS: "4"
       run: |
-        export PATH="$RUNNER_TEMP/eole-minimal/bin:$PATH"
-        export WMT17_RUN="$(mktemp -d "$RUNNER_TEMP/wmt17-minimal.XXXXXX")"
-        cat recipes/wmt17/smoke/train.en recipes/wmt17/smoke/train.de \
-          | subword-nmt learn-bpe -s 64 > "$WMT17_RUN/codes"
-        eole build_vocab -c recipes/wmt17/smoke.yaml --n_sample -1 --num_threads 1
-        eole train -c recipes/wmt17/smoke.yaml
-        eole predict --model_path "$WMT17_RUN/model/step_600" \
-          --src recipes/wmt17/smoke/test.en --output "$WMT17_RUN/test.hyp.de" \
-          --beam_size 2 --max_length 20 --compute_dtype fp32
-        test "$(wc -l < "$WMT17_RUN/test.hyp.de")" -eq "$(wc -l < recipes/wmt17/smoke/test.en)"
-        sacrebleu recipes/wmt17/smoke/test.de --input "$WMT17_RUN/test.hyp.de" \
-          --tokenize none --metrics bleu chrf
+        "$RUNNER_TEMP/eole-minimal/bin/python" -m pip install pytest pytest-timeout
+        "$RUNNER_TEMP/eole-minimal/bin/python" -m pytest tests/test_quickstart.py -m quickstart
 
   build-docs:
     runs-on: ubuntu-latest
