@@ -4,11 +4,19 @@
 which installation variant is in use, and whether the compiled CUDA kernels
 are actually loadable — and prints the exact command that fixes the common
 case: a GPU machine running the pure-Python wheel. The report is read-only:
-it loads no models and touches no files. It exits non-zero only when the
-environment visibly cannot run the quantized routes, so it can gate scripts.
+it loads no models and touches no files.
+
+By default the exit code is 1 only when the environment visibly cannot run
+the quantized routes, so a CPU installation is a healthy report. Deployment
+validation raises the bar explicitly with ``--require``:
+
+    eole doctor --require cuda      # a usable CUDA device is visible
+    eole doctor --require marlin    # the compiled Marlin kernels load
+    eole doctor --require int8      # the runtime INT8 / W8A8 kernels load
 """
 
-import importlib.util
+import importlib
+import re
 from importlib import metadata
 
 import torch
@@ -17,10 +25,6 @@ import eole
 from eole.bin.base import BaseBin
 from eole.ops import _CPP_OPS_AVAILABLE, _DYNAMIC_QUANT_OPS_AVAILABLE
 
-# The torch / CUDA combination of the wheels published by the Build CUDA
-# Wheels workflow (its dispatch defaults). The doctor prints the matching
-# install line when the compiled extension is missing on a GPU machine.
-PUBLISHED_VARIANT = "cu132torch215"
 WHEEL_INDEX = "https://github.com/eole-nlp/eole/releases/download/{version}/wheel-index.html"
 
 
@@ -32,13 +36,31 @@ def installed_version():
         return None
 
 
-def fix_line(version):
+def wheel_variant_tag():
+    """The wheel tag of the installed torch / CUDA combination.
+
+    Derived from the local torch build, so the suggested command always
+    targets the wheel compiled for the stack the user actually runs; the
+    published combinations are whatever the releases list on their
+    ``wheel-index.html`` page.
+    """
+    cuda = torch.version.cuda
+    if not cuda:
+        return None
+    match = re.match(r"(\d+)\.(\d+)", torch.__version__)
+    if not match:
+        return None
+    return f"cu{cuda.replace('.', '')}torch{match.group(1)}{match.group(2)}"
+
+
+def fix_line(version, force_reinstall=False):
     """The prebuilt-wheel install command for the release of ``version``."""
     base = version.split("+", 1)[0]
-    return (
-        f'python -m pip install "eole[all]=={base}+{PUBLISHED_VARIANT}" '
-        f"--find-links {WHEEL_INDEX.format(version=base)}"
-    )
+    variant = wheel_variant_tag()
+    if variant is None:
+        return None
+    command = f'python -m pip install "eole[all]=={base}+{variant}" ' f"--find-links {WHEEL_INDEX.format(version=base)}"
+    return f"{command} --force-reinstall" if force_reinstall else command
 
 
 def _ops_file():
@@ -113,8 +135,8 @@ def collect_report():
             elif "+" in version:
                 problems.append(
                     f"the CUDA wheel variant {version} is installed but its extension "
-                    "does not load; reinstall it with the --force-reinstall flag of the "
-                    "command below, or rebuild from source"
+                    "does not load; the reinstall command below restores it, or rebuild "
+                    "from source"
                 )
             else:
                 problems.append(
@@ -126,26 +148,54 @@ def collect_report():
     lines.append(f"dynamic quantization kernels (runtime INT8, W8A8): {dynamic_status}")
 
     for module, hint in _optional_backends():
-        available = importlib.util.find_spec(module) is not None
-        lines.append(f"{module}: {'available' if available else f'missing (pip install {hint})'}")
+        try:
+            importlib.import_module(module)
+            lines.append(f"{module}: loads")
+        except ModuleNotFoundError:
+            lines.append(f"{module}: missing (pip install {hint})")
+        except Exception as error:  # noqa: BLE001 - a broken backend is the finding
+            lines.append(f"{module}: installed but fails to load ({error})")
 
-    if problems and cuda_visible and version is not None and "+" not in version:
-        lines.append("")
-        lines.append("Prebuilt kernels for this release install with:")
-        lines.append(fix_line(version))
+    if problems and cuda_visible and version is not None:
+        reinstall = "+" in version
+        line = fix_line(version, force_reinstall=reinstall)
+        if line:
+            lines.append("")
+            lines.append(
+                "Restore the prebuilt kernels for this release with:"
+                if reinstall
+                else "Prebuilt kernels for this release install with:"
+            )
+            lines.append(line)
 
     return lines, problems
+
+
+REQUIREMENTS = {
+    "cuda": ("a visible, usable CUDA device", lambda: torch.cuda.is_available()),
+    "marlin": ("the compiled Marlin kernels", lambda: _CPP_OPS_AVAILABLE),
+    "int8": ("the runtime INT8 / W8A8 kernels", lambda: _DYNAMIC_QUANT_OPS_AVAILABLE),
+}
 
 
 class Doctor(BaseBin):
     """Print the installation report.
 
-    Exits with status 1 when the report carries a problem, 0 otherwise.
+    Exits with status 1 when the report carries a problem or when any
+    ``--require`` capability is unmet, 0 otherwise.
     """
 
     @classmethod
     def add_args(cls, parser):
-        return None  # the report takes no options
+        parser.add_argument(
+            "--require",
+            action="append",
+            default=[],
+            metavar="CAPABILITY",
+            choices=tuple(REQUIREMENTS),
+            help="Exit non-zero unless this capability is available: "
+            + ", ".join(f"{name} ({help})" for name, (help, _) in REQUIREMENTS.items()),
+        )
 
     @classmethod
     def run(cls, args):
@@ -153,9 +203,17 @@ class Doctor(BaseBin):
         for line in lines:
             print(line)
         print()
-        if not problems:
+
+        unmet = [
+            f"--require {name} ({REQUIREMENTS[name][0]}) is not satisfied"
+            for name in (args.require or [])
+            if not REQUIREMENTS[name][1]()
+        ]
+        if not problems and not unmet:
             print("No problems detected.")
             return
         for problem in problems:
             print(f"problem: {problem}")
+        for missed in unmet:
+            print(f"problem: {missed}")
         raise SystemExit(1)

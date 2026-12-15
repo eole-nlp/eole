@@ -1,7 +1,6 @@
 """Exercise the doctor report without requiring a GPU or an installed wheel."""
 
 import pytest
-
 import torch
 
 from eole.bin.run import doctor
@@ -13,6 +12,7 @@ def _cpu(monkeypatch, version="0.7.1"):
     monkeypatch.setattr(doctor, "_DYNAMIC_QUANT_OPS_AVAILABLE", False)
     monkeypatch.setattr(doctor, "_ops_file", lambda: None)
     monkeypatch.setattr(doctor, "installed_version", lambda: version)
+    monkeypatch.setattr(doctor, "_optional_backends", lambda: ())
 
 
 def _gpu(monkeypatch, capability=(9, 0), name="H100", version="0.7.1", ops_file=None):
@@ -24,6 +24,9 @@ def _gpu(monkeypatch, capability=(9, 0), name="H100", version="0.7.1", ops_file=
     monkeypatch.setattr(doctor, "_ops_file", lambda: ops_file)
     monkeypatch.setattr(doctor, "_CPP_OPS_AVAILABLE", ops_file is not None)
     monkeypatch.setattr(doctor, "_DYNAMIC_QUANT_OPS_AVAILABLE", ops_file is not None)
+    monkeypatch.setattr(doctor, "_optional_backends", lambda: ())
+    monkeypatch.setattr(torch.version, "cuda", "13.2")
+    monkeypatch.setattr(torch, "__version__", "2.15.0+cu132")
 
 
 def test_cpu_without_kernels_is_not_a_problem(monkeypatch):
@@ -44,12 +47,14 @@ def test_gpu_without_kernels_names_the_fix(monkeypatch):
     assert "will not run" in "\n".join(problems)
 
 
-def test_gpu_with_a_broken_variant_wheel_asks_for_a_reinstall(monkeypatch):
+def test_gpu_with_a_broken_variant_wheel_prints_the_reinstall(monkeypatch):
     _gpu(monkeypatch, version="0.7.1+cu132torch215", ops_file=None)
     lines, problems = doctor.collect_report()
     assert problems
     assert "does not load" in "\n".join(problems)
-    assert not any("wheel-index.html" in line for line in lines), "the fix line is for pure installs"
+    text = "\n".join(lines)
+    assert "Restore the prebuilt kernels" in text
+    assert doctor.fix_line("0.7.1", force_reinstall=True) in text
 
 
 def test_source_checkout_without_kernels_points_at_the_build(monkeypatch):
@@ -70,29 +75,74 @@ def test_clean_gpu_environment_reports_no_problems(monkeypatch):
     assert "dynamic quantization kernels (runtime INT8, W8A8): loaded" in text
 
 
-def test_optional_backends_report_their_install_hints(monkeypatch):
+def test_optional_backends_report_load_failures(monkeypatch):
     _cpu(monkeypatch)
+    monkeypatch.setattr(
+        doctor,
+        "_optional_backends",
+        lambda: (("torch", "torch"), ("definitely_not_installed", "pkg")),
+    )
     lines, _ = doctor.collect_report()
     text = "\n".join(lines)
-    assert "missing (pip install" in text
-    for module, hint in doctor._optional_backends():
-        assert module in text
+    assert "torch: loads" in text
+    assert "definitely_not_installed: missing (pip install pkg)" in text
 
 
-def test_fix_line_matches_the_documented_install():
+def test_fix_line_derives_the_variant_from_the_installed_torch(monkeypatch):
+    _cpu(monkeypatch)
+    monkeypatch.setattr(torch.version, "cuda", "13.2")
+    monkeypatch.setattr(torch, "__version__", "2.15.0+cu132")
     assert doctor.fix_line("0.7.1") == (
         'python -m pip install "eole[all]==0.7.1+cu132torch215" '
         "--find-links https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html"
     )
+    monkeypatch.setattr(torch, "__version__", "2.14.1")
+    assert "+cu132torch214" in doctor.fix_line("0.7.1")
+
+
+def test_fix_line_returns_none_without_a_cuda_build(monkeypatch):
+    _cpu(monkeypatch)
+    monkeypatch.setattr(torch.version, "cuda", None)
+    assert doctor.fix_line("0.7.1") is None
+
+
+def _run(monkeypatch, require):
+    class Args:
+        pass
+
+    args = Args()
+    args.require = require
+    doctor.Doctor.run(args)
 
 
 def test_doctor_command_exit_codes(monkeypatch, capsys):
     _gpu(monkeypatch)
     with pytest.raises(SystemExit) as excinfo:
-        doctor.Doctor.run(None)
+        _run(monkeypatch, require=None)
     assert excinfo.value.code == 1
     assert "problem:" in capsys.readouterr().out
 
     _gpu(monkeypatch, capability=(12, 0), name="RTX 5090", version="0.7.1+cu132torch215", ops_file="/x/eole/_ops.so")
-    doctor.Doctor.run(None)
+    _run(monkeypatch, require=[])
     assert "No problems detected." in capsys.readouterr().out
+
+
+def test_require_flags_gate_on_the_requested_capabilities(monkeypatch, capsys):
+    _cpu(monkeypatch)
+    with pytest.raises(SystemExit) as excinfo:
+        _run(monkeypatch, require=["cuda"])
+    assert excinfo.value.code == 1
+    out = capsys.readouterr().out
+    assert "--require cuda (a visible, usable CUDA device) is not satisfied" in out
+
+    # A CPU environment stays healthy without explicit requirements.
+    _run(monkeypatch, require=[])
+    assert "No problems detected." in capsys.readouterr().out
+
+    _gpu(monkeypatch, ops_file="/x/eole/_ops.so")
+    monkeypatch.setattr(doctor, "_DYNAMIC_QUANT_OPS_AVAILABLE", False)
+    with pytest.raises(SystemExit) as excinfo:
+        _run(monkeypatch, require=["cuda", "marlin", "int8"])
+    assert excinfo.value.code == 1
+    problems = [line for line in capsys.readouterr().out.splitlines() if line.startswith("problem:")]
+    assert problems == ["problem: --require int8 (the runtime INT8 / W8A8 kernels) is not satisfied"]
