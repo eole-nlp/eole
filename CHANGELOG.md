@@ -101,7 +101,9 @@ evidence.
   argparse script the workflow invoked three times: the py engine
   (decoder-only and encoder-decoder) and the ctranslate2 engine each
   generate through both the file and the list entry points, asserting one
-  `n_best`-sized prediction per input sentence.
+  `n_best`-sized prediction with finite scores per input sentence, and
+  checking the file the file entry point writes (which the default config
+  would otherwise drop in the working directory).
 - Fixed the transformed-sample dump filenames of `train`/`build_vocab` in
   `n_sample` mode: on Python 3.11+ the `str`-enum formatting change made
   them `<corpus>.CorpusName.SAMPLE.src` instead of `<corpus>.sample.src`

@@ -10,6 +10,8 @@ committed under ``tests/ctranslate2``. The journeys are marked
 ``cpu_journey`` so the GPU suite skips them.
 """
 
+import math
+
 import pytest
 import yaml
 
@@ -44,13 +46,20 @@ def build_engine(model, engine, model_type=None):
 
 def generate(engine, config, input_file, method):
     """Generate through one entry point, asserting one prediction per input."""
-    if method == "file":
-        engine.config.src = str(input_file)
-        scores, _, preds = engine.infer_file()
-    else:
-        src = input_file.read_text().splitlines()
-        scores, _, preds = engine.infer_list(src)
-    engine.terminate()
+    # ``infer_file`` writes its predictions to ``config.output``, which
+    # defaults to ``pred.txt`` in the working directory: keep the output of
+    # the journey in its temporary run directory instead.
+    output = input_file.parent / "pred.txt"
+    engine.config.output = str(output)
+    try:
+        if method == "file":
+            engine.config.src = str(input_file)
+            scores, _, preds = engine.infer_file()
+        else:
+            src = input_file.read_text().splitlines()
+            scores, _, preds = engine.infer_list(src)
+    finally:
+        engine.terminate()
     lines = input_file.read_text().splitlines()
     assert len(preds) == len(lines), f"{len(preds)} predictions for {len(lines)} inputs"
     for pred in preds:
@@ -58,7 +67,17 @@ def generate(engine, config, input_file, method):
             isinstance(pred, list) and len(pred) == config.n_best
         ), f"each input must yield {config.n_best} hypotheses, got {pred!r}"
         assert all(isinstance(hypothesis, str) for hypothesis in pred)
-    assert len(scores) == len(preds), f"{len(scores)} scores for {len(preds)} predictions"
+    for score in scores:
+        assert len(score) == config.n_best, f"each prediction must carry {config.n_best} scores, got {score!r}"
+        for value in score:
+            assert math.isfinite(float(value)), f"non-finite score in {score!r}"
+    if method == "file":
+        written = output.read_text().splitlines()
+        # One hypothesis per line; an embedded newline only adds lines.
+        assert (
+            len(written) >= len(lines) * config.n_best
+        ), f"{len(written)} hypothesis lines written for {len(lines)} inputs"
+        assert any(line.strip() for line in written), "the written predictions are empty"
     return preds
 
 

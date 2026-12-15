@@ -48,10 +48,18 @@ def torch_major_golden(name):
 
 
 def test_rnn_translates(tmp_path):
-    # The plain greedy translation of a 10-sentence sample of the test set.
+    # The plain greedy translation of a 10-sentence sample of the test set:
+    # one beam, one hypothesis per sentence.
     src = head_of(DATA / "src-test.txt", tmp_path / "src.txt")
     output = predict_output(
-        tmp_path / "hyp.txt", "-model_path", str(ROOT / "tests" / "test_model"), "-src", str(src), "-verbose"
+        tmp_path / "hyp.txt",
+        "-model_path",
+        str(ROOT / "tests" / "test_model"),
+        "-src",
+        str(src),
+        "-verbose",
+        "-beam_size",
+        "1",
     )
     assert len(output.splitlines()) == 10
 
@@ -115,7 +123,7 @@ def test_lm_generates(tmp_path):
     output = predict_output(
         tmp_path / "hyp.txt", "-model_path", str(ROOT / "tests" / "test_model_lm"), "-src", str(src), "-verbose"
     )
-    assert output, "the language model generated nothing"
+    assert len(output.splitlines()) == 10, "each input sentence must get one continuation"
 
 
 def test_lm_beam_search_matches_the_reference(tmp_path):
