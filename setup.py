@@ -14,6 +14,14 @@ with open(path.join(this_directory, "README.md"), encoding="utf-8") as f:
 
 EOLE_CSRC = path.join(this_directory, "csrc")
 
+# Variant wheels for one PyTorch / CUDA combination carry a local version tag
+# so they coexist with the pure-Python PyPI wheel of the same release, for
+# example "0.7.0+cu132torch215". PyPI and source installs leave it empty. The
+# same build can pin the torch requirement to the ABI it compiled against;
+# the default keeps the documented torch window.
+_VERSION = "0.7.0" + environ.get("EOLE_WHEEL_LOCAL_VERSION", "")
+_TORCH_REQUIREMENT = environ.get("EOLE_WHEEL_TORCH_REQUIREMENT", ">=2.14.1,<2.16")
+
 
 def get_ext_modules_and_cmdclass():
     try:
@@ -102,7 +110,7 @@ setup(
     description="Open language modeling toolkit based on PyTorch",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    version="0.7.0",
+    version=_VERSION,
     packages=find_packages(exclude=["tests", "tests.*"]),
     license_files=["LICENSE.md", "licenses/dflash-MIT.txt", "licenses/vllm-Apache-2.0.txt"],
     package_data={"eole.server": ["web/*"]},
@@ -128,7 +136,7 @@ setup(
         "sentencepiece>=0.1.94,<=0.2.2",
         "subword-nmt>=0.3.7",
         "tokenizers",
-        "torch>=2.14.1,<2.16",
+        f"torch{_TORCH_REQUIREMENT}",
         "torch-optimi",
         "uvicorn",
         "waitress",

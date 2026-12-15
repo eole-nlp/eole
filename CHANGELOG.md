@@ -25,6 +25,22 @@ raises an `ImportError` naming the extra that provides it:
 inlined). The `protobuf` pin widened from `==7.36.2` to `>=7.36.2,<8`. To keep
 the pre-0.8 behavior, install with `python -m pip install "eole[all]"`.
 
+### Prebuilt CUDA wheels
+
+Each release now publishes a prebuilt CUDA wheel next to the pure-Python
+PyPI wheel, for the Docker default PyTorch / CUDA combination (2.15.0 /
+CUDA 13.2, Python 3.12) and the seven Docker architectures (SM 8.0 through
+SM 12.0). The wheel carries the compiled `eole._ops` extension, pins its
+torch line, and installs with the `wheel-index.html` find-links page
+attached to each release. The new
+[Build CUDA Wheels](.github/workflows/build_wheels.yml) workflow cross-compiles
+GPU-less inside the published base image, verifies the embedded
+architectures and metadata, optionally validates the wheel on the
+self-hosted GPU runner (`EOLE_GPU_CI`), and regenerates the index page.
+The release version check in `release.yml` now executes `setup.py` with a
+captured `setup()` call instead of parsing its AST, because the wheel
+variants compute a local version tag.
+
 ## 0.7.0
 
 ### Getting started

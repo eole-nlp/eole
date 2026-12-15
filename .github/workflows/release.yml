@@ -5,6 +5,14 @@ on:
     types: [published]
 
 jobs:
+  cuda-wheels:
+    # Build the precompiled CUDA wheel for the release tag and attach it with
+    # the wheel-index.html find-links page. The pure-Python PyPI wheel stays
+    # release.yml's own responsibility below.
+    permissions: write-all
+    uses: ./.github/workflows/build_wheels.yml
+    with:
+      source_ref: ${{ github.event.release.tag_name }}
   deploy-docs:
     permissions: write-all
     uses: ./.github/workflows/deploy_docs.yml
@@ -30,22 +38,25 @@ jobs:
       env:
         RELEASE_TAG: ${{ github.event.release.tag_name }}
       run: |
-        python - <<'PY'
-        import ast
+        EOLE_SKIP_CUDA_BUILD=1 python - <<'PY'
         import os
-        from pathlib import Path
         import runpy
 
+        import setuptools
+
+        captured = {}
+        setuptools.setup = lambda **kwargs: captured.update(kwargs)
+        # The PyPI wheel must never carry a variant tag, whatever the runner env.
+        os.environ.pop("EOLE_WHEEL_LOCAL_VERSION", None)
+        os.environ.pop("EOLE_WHEEL_TORCH_REQUIREMENT", None)
+        runpy.run_path("setup.py", run_name="eole_setup_check")
+        package_version = captured["version"]
         version = runpy.run_path("eole/__init__.py")["__version__"]
-        setup = ast.parse(Path("setup.py").read_text())
-        call = next(node for node in ast.walk(setup)
-                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id == "setup")
-        package_version = next(ast.literal_eval(kw.value) for kw in call.keywords if kw.arg == "version")
         if package_version != version:
             raise SystemExit("setup.py and eole.__version__ must match")
         if os.environ["RELEASE_TAG"] != version:
             raise SystemExit(f"Release tag must match package version {version}")
+        print(f"release {version} ready for the pure-Python PyPI wheel")
         PY
     - name: Build a binary wheel and a source tarball
       env:
