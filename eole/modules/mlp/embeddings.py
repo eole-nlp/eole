@@ -185,7 +185,7 @@ class Embeddings(nn.Module):
             PositionEncodingType.SinusoidalInterleaved,
             PositionEncodingType.SinusoidalConcat,
         ]:
-            emb = self.pe(emb, step)
+            emb = self.pe(emb, (step or 0) + (self.position_shift or 0))
 
         if self.normalize:
             normalizer = torch.tensor(self.word_vec_size**0.5, dtype=emb.dtype, device=emb.device)
