@@ -67,6 +67,7 @@ def generate(engine, config, input_file, method):
             isinstance(pred, list) and len(pred) == config.n_best
         ), f"each input must yield {config.n_best} hypotheses, got {pred!r}"
         assert all(isinstance(hypothesis, str) for hypothesis in pred)
+    assert len(scores) == len(preds), f"{len(scores)} scores for {len(preds)} predictions"
     for score in scores:
         assert len(score) == config.n_best, f"each prediction must carry {config.n_best} scores, got {score!r}"
         for value in score:
