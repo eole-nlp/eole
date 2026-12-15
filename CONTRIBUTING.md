@@ -38,12 +38,14 @@ prediction, and sacrebleu scoring, `tests/test_quickstart.py`), the tiny trainin
 (architecture and position-encoding variants, decoder-only language modelling, and `train_from`
 resumes with a grown vocabulary, `tests/test_training_journeys.py`), and the prediction journeys
 over the checked-in test models, including the py and ctranslate2 inference engines
-(`tests/test_prediction_journeys.py`, `tests/test_inference_engines.py`). They are marked
-`cpu_journey` so the GPU suite skips them. Add tests under `tests/` alongside changes to the
+(`tests/test_prediction_journeys.py`, `tests/test_inference_engines.py`), and the tool journeys
+over the checkpoint utilities (`tests/test_tools_journeys.py`). They are marked `cpu_journey`
+so the GPU suite skips them. Add tests under `tests/` alongside changes to the
 behavior they cover.
 
-The [PR workflow](.github/workflows/push.yml) also runs the minimal-install check and the
-tools CLI steps. See
+The [PR workflow](.github/workflows/push.yml) also runs the minimal-install check and builds
+the documentation website; its test job runs no hand-written shell steps anymore, everything
+goes through `bash tests/check.sh`. See
 [GPU CI](.github/workflows/continuous_gpu.yml) for CUDA-specific checks.
 
 ### Run GPU checks for a reviewed PR
