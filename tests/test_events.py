@@ -27,7 +27,9 @@ class TestEvents:
         return ea
 
     def check_scalars(self, scalars, logdir):
-        for event_file in os.listdir(logdir):
+        event_files = os.listdir(logdir)
+        assert event_files, f"no tensorboard event files under {logdir}"
+        for event_file in event_files:
             path = os.path.join(logdir, event_file)
             event_accumulator = self.reload_events(path)
             # make sure the scalars are in the event accumulator tags

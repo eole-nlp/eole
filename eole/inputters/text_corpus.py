@@ -534,7 +534,7 @@ def save_transformed_sample(config, transforms, n_sample=3):
     sample_path = os.path.join(config.save_data, "samples", CorpusName.SAMPLE)
     os.makedirs(sample_path, exist_ok=True)
     for c_name, c_iter in datasets_iterables.items():
-        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE))
+        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE.value))
         with open(dest_base + ".src", "w", encoding="utf-8") as f_src, open(
             dest_base + ".tgt", "w", encoding="utf-8"
         ) as f_tgt:
