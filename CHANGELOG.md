@@ -63,7 +63,7 @@ variants compute a local version tag.
 
 Build the full Eole and RunPod images from the same `0.7.0` release commit.
 After GPU validation, update the existing public RunPod template using the
-[publishing checklist](recipes/runpod/MAINTAINERS.md#publish-070).
+[publishing checklist](recipes/runpod/MAINTAINERS.md#publish-a-release).
 
 [Full changelog](https://github.com/eole-nlp/eole/compare/0.6.8...0.7.0)
 

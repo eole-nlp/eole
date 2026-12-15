@@ -4,7 +4,7 @@ For deploying an existing template, follow the [user quick start](README.md).
 This guide is for maintainers publishing the images and deploy button, or users
 customizing the deployment. Ordinary users do not need Docker commands or an API key.
 
-## Publish 0.7.1
+## Publish a release
 
 The Python package, full Eole image and RunPod wrapper must include the merged
 0.7.1 source. Publishing a GitHub release does not build Docker images, and
