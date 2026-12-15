@@ -104,7 +104,8 @@ jobs:
           torch_tag="$(echo "$torch_version" | cut -d. -f1,2 | tr -d '.')"
           torch_line="$(echo "$torch_version" | cut -d. -f1,2)"
           echo "LOCAL_VERSION=+cu${cu_tag}torch${torch_tag}" >> "$GITHUB_ENV"
-          echo "TORCH_PIN==${torch_line}.*" >> "$GITHUB_ENV"
+          torch_pin="==${torch_line}.*"
+          echo "TORCH_PIN=$torch_pin" >> "$GITHUB_ENV"
       - name: Build the wheel
         run: |
           python -m pip install build
@@ -118,6 +119,7 @@ jobs:
           python - <<'PY'
           import glob
           import os
+          import re
           import subprocess
           import tempfile
           import zipfile
@@ -135,7 +137,7 @@ jobs:
                       ["cuobjdump", "--list-elf", ops_path],
                       check=True, capture_output=True, text=True,
                   ).stdout
-              elf_archs = sorted({tag for tag in listing.split() if tag.startswith("sm_")})
+              elf_archs = sorted(set(re.findall(r"\bsm_\d+[a-z]?\b", listing)))
               wanted = sorted("sm_" + arch.replace(".", "") for arch in os.environ["TORCH_CUDA_ARCH_LIST"].split())
               missing = [arch for arch in wanted if arch not in elf_archs]
               assert not missing, f"extension lacks {missing}; embedded: {elf_archs}"
@@ -162,10 +164,12 @@ jobs:
           if-no-files-found: error
 
   attach-release:
-    needs: build
+    needs: [build, validate-gpu]
     # release.yml calls this workflow from its release event, so the event
     # context below is only present on that path.
-    if: github.event_name == 'release'
+    if: >-
+      !cancelled() && github.event_name == 'release' && needs.build.result == 'success' &&
+      (needs.validate-gpu.result == 'success' || needs.validate-gpu.result == 'skipped')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -179,7 +183,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" dist/*.whl
+        run: gh release upload "$RELEASE_TAG" dist/*.whl --repo "$GITHUB_REPOSITORY" --clobber
 
   validate-gpu:
     needs: build
@@ -207,6 +211,7 @@ jobs:
           "$GPU_PYTHON" -m pip install --no-deps --force-reinstall dist/*.whl
       - name: Confirm the compiled extension loads
         run: |
+          cd "$RUNNER_TEMP"
           "$GPU_PYTHON" - <<'PY'
           import torch
 
@@ -229,7 +234,8 @@ jobs:
 
   publish-index:
     needs: [build, attach-release]
-    if: github.event_name == 'release'
+    if: >-
+      !cancelled() && github.event_name == 'release' && needs.attach-release.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write

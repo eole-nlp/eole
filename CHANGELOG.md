@@ -2,7 +2,7 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
-## 0.8.0 (unreleased)
+## 0.7.1 (unreleased)
 
 ### Breaking: the default pip install is lean
 
@@ -23,7 +23,7 @@ raises an `ImportError` naming the extra that provides it:
 `wiki_103` and `fineweb10B` parse scripts, which already document it), and
 `six` is no longer installed (its single use in `embeddings_to_torch` was
 inlined). The `protobuf` pin widened from `==7.36.2` to `>=7.36.2,<8`. To keep
-the pre-0.8 behavior, install with `python -m pip install "eole[all]"`.
+the pre-0.7.1 behavior, install with `python -m pip install "eole[all]"`.
 
 ### Prebuilt CUDA wheels
 

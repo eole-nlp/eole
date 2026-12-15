@@ -9,7 +9,8 @@ jobs:
     # Build the precompiled CUDA wheel for the release tag and attach it with
     # the wheel-index.html find-links page. The pure-Python PyPI wheel stays
     # release.yml's own responsibility below.
-    permissions: write-all
+    permissions:
+      contents: write
     uses: ./.github/workflows/build_wheels.yml
     with:
       source_ref: ${{ github.event.release.tag_name }}

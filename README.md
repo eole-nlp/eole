@@ -224,15 +224,15 @@ the quantized routes: Marlin INT4 checkpoints, runtime INT8 quantization,
 W8A8 dense quantization, and FP8 Marlin. Build it from source (next) or use
 the Docker image.
 
-Starting with the 0.8.0 release, each release also publishes a prebuilt
+Starting with the 0.7.1 release, each release also publishes a prebuilt
 CUDA wheel carrying the extension for the Docker default combination
 (PyTorch 2.15.0, CUDA 13.2, Python 3.12) and the architectures of the Docker
 build. The `wheel-index.html` page attached to the release lists every
-published variant; pip prefers the compiled wheel over the PyPI one with:
+published variant; to require the compiled wheel on Linux x86-64, run:
 
 ```bash
-python -m pip install "eole[all]" \
-  --find-links https://github.com/eole-nlp/eole/releases/download/v0.8.0/wheel-index.html
+python -m pip install "eole[all]==0.7.1+cu132torch215" \
+  --find-links https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html
 ```
 
 ### From source

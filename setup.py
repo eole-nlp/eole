@@ -16,10 +16,10 @@ EOLE_CSRC = path.join(this_directory, "csrc")
 
 # Variant wheels for one PyTorch / CUDA combination carry a local version tag
 # so they coexist with the pure-Python PyPI wheel of the same release, for
-# example "0.7.0+cu132torch215". PyPI and source installs leave it empty. The
+# example "0.7.1+cu132torch215". PyPI and source installs leave it empty. The
 # same build can pin the torch requirement to the ABI it compiled against;
 # the default keeps the documented torch window.
-_VERSION = "0.7.0" + environ.get("EOLE_WHEEL_LOCAL_VERSION", "")
+_VERSION = "0.7.1" + environ.get("EOLE_WHEEL_LOCAL_VERSION", "")
 _TORCH_REQUIREMENT = environ.get("EOLE_WHEEL_TORCH_REQUIREMENT", ">=2.14.1,<2.16")
 
 
