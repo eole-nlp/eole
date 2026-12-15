@@ -715,7 +715,12 @@ class InferenceEngineCT2(InferenceEngine):
 
     def _build_ct2_predictor(self):
         """Build CT2 generator or translator."""
-        import ctranslate2
+        try:
+            import ctranslate2
+        except ImportError as error:
+            raise ImportError(
+                "The CTranslate2 backend requires ctranslate2. " 'Install it with: python -m pip install "eole[ct2]"'
+            ) from error
 
         if self.model_type == ModelType.DECODER:
             return ctranslate2.Generator(

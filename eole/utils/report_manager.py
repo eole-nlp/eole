@@ -112,7 +112,13 @@ def build_report_manager(config, gpu_rank):
 
     # TensorBoard
     if config.tensorboard and gpu_rank <= 0:
-        from torch.utils.tensorboard import SummaryWriter
+        try:
+            from torch.utils.tensorboard import SummaryWriter
+        except ImportError as error:
+            raise ImportError(
+                "TensorBoard logging requires the tensorboard package. "
+                'Install it with: python -m pip install "eole[train]"'
+            ) from error
 
         if getattr(config, "tensorboard_log_dir_dated", None) is None:
             config.tensorboard_log_dir_dated = config.tensorboard_log_dir + datetime.now().strftime("/%b-%d_%H-%M-%S")

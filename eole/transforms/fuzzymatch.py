@@ -63,7 +63,13 @@ class FuzzyMatcher(object):
         return [src_segments, tgt_segments]
 
     def _get_batch_matches(self, batch):
-        from rapidfuzz import fuzz, process
+        try:
+            from rapidfuzz import fuzz, process
+        except ImportError as error:
+            raise ImportError(
+                "The fuzzymatch transform requires rapidfuzz. "
+                'Install it with: python -m pip install "eole[transforms]"'
+            ) from error
 
         logger.debug(f"Starting fuzzy matching on {len(batch)} examples")
         fuzzy_count = 0

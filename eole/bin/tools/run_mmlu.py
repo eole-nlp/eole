@@ -128,7 +128,12 @@ def gen_prompt(train_df, subject, k=-1):
 
 
 def evaluate(args, data_dir):
-    import pandas as pd
+    try:
+        import pandas as pd
+    except ImportError as error:
+        raise ImportError(
+            "The MMLU evaluation script requires pandas. " "Install it with: python -m pip install pandas"
+        ) from error
 
     logger = init_logger(args.log_file)
     set_random_seed(args.seed, use_gpu(args))

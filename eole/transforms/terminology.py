@@ -41,7 +41,12 @@ class TermMatcher(object):
         delimiter,
         term_corpus_ratio=0.2,
     ):
-        import spacy
+        try:
+            import spacy
+        except ImportError as error:
+            raise ImportError(
+                "The terminology transform requires spacy. " 'Install it with: python -m pip install "eole[transforms]"'
+            ) from error
 
         self.term_example_ratio = term_example_ratio
         self.src_nlp = spacy.load(src_spacy_language_model, disable=["parser", "ner"])
@@ -87,7 +92,13 @@ class TermMatcher(object):
         return termbase
 
     def _create_automaton(self):
-        import ahocorasick
+        try:
+            import ahocorasick
+        except ImportError as error:
+            raise ImportError(
+                "The terminology transform requires pyahocorasick. "
+                'Install it with: python -m pip install "eole[transforms]"'
+            ) from error
 
         automaton = ahocorasick.Automaton()
         for term in self.internal_termbase:

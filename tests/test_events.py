@@ -1,4 +1,9 @@
-from tensorboard.backend.event_processing import event_accumulator
+try:
+    from tensorboard.backend.event_processing import event_accumulator
+except ImportError:
+    import pytest
+
+    pytest.skip("tensorboard is not installed (install eole[train])", allow_module_level=True)
 from argparse import ArgumentParser
 import os
 

@@ -219,7 +219,12 @@ def load_audio(audio_path, sample_rate=16000):
     Returns:
         1D float tensor of mono audio samples at the target sample rate.
     """
-    from torchcodec.decoders import AudioDecoder
+    try:
+        from torchcodec.decoders import AudioDecoder
+    except ImportError as error:
+        raise ImportError(
+            "Speech decoding requires torchcodec. " 'Install it with: python -m pip install "eole[audio]"'
+        ) from error
 
     samples = AudioDecoder(audio_path, sample_rate=sample_rate).get_all_samples()
     waveform = samples.data

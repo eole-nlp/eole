@@ -76,7 +76,13 @@ class CleanTransform(Transform):
 
     def warm_up(self, vocabs=None):
         super().warm_up(None)
-        import fasttext
+        try:
+            import fasttext
+        except ImportError as error:
+            raise ImportError(
+                "Language identification in the clean transform requires fasttext. "
+                'Install it with: python -m pip install "eole[transforms]"'
+            ) from error
 
         self.src_eq_tgt_dict = self.get_config_dict(self.full_config, "src_eq_tgt", True)
         self.same_char_dict = self.get_config_dict(self.full_config, "same_char", True)

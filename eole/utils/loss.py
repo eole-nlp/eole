@@ -131,8 +131,10 @@ class LossCompute(nn.Module):
                         device="cuda",
                         compute_type="float16",
                     )
-                except ImportError:
-                    raise ImportError("Could not import ctranslate2")
+                except ImportError as error:
+                    raise ImportError(
+                        "The LM prior model requires ctranslate2. " 'Install it with: python -m pip install "eole[ct2]"'
+                    ) from error
         else:
             lm_generator = None
             lm_prior_model = None

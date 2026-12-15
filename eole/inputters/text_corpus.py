@@ -162,7 +162,13 @@ class ParallelCorpus(object):
         Match the last '/field' to get the language / score field
         Potentially a config_name field between dataset_name and last field
         """
-        from datasets import load_dataset
+        try:
+            from datasets import load_dataset
+        except ImportError as error:
+            raise ImportError(
+                "Loading a Hugging Face dataset requires the datasets package. "
+                'Install it with: python -m pip install "eole[train]"'
+            ) from error
 
         parts = hf_string.replace("hf://", "").split("/")
         dataset_name = "/".join(parts[:2])

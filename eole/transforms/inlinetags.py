@@ -73,7 +73,13 @@ class InlineTagger(object):
         return dictionary
 
     def _create_automaton(self):
-        import ahocorasick
+        try:
+            import ahocorasick
+        except ImportError as error:
+            raise ImportError(
+                "The inline tags transform requires pyahocorasick. "
+                'Install it with: python -m pip install "eole[transforms]"'
+            ) from error
 
         automaton = ahocorasick.Automaton()
         for entry in self.internal_dictionary:
