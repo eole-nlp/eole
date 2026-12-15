@@ -32,13 +32,16 @@ bash tests/check.sh
 ```
 
 The same `bash tests/check.sh` command runs in CI. It checks formatting with Black, lints with
-flake8, runs pytest with GPUs hidden, and validates recipe configs. The CPU quickstart journey
-(BPE, vocabulary, a 600-step WMT17 smoke training, prediction, and sacrebleu scoring) is part of
-the suite as `tests/test_quickstart.py`, marked `quickstart` so the GPU suite skips it. Add tests
-under `tests/` alongside changes to the behavior they cover.
+flake8, runs pytest with GPUs hidden, and validates recipe configs. The end-to-end CPU journeys
+are part of the suite: the WMT17 quickstart (BPE, vocabulary, a 600-step smoke training,
+prediction, and sacrebleu scoring, `tests/test_quickstart.py`) and the tiny training matrix
+(architecture and position-encoding variants, decoder-only language modelling, and `train_from`
+resumes with a grown vocabulary, `tests/test_training_journeys.py`). They are marked
+`cpu_journey` so the GPU suite skips them. Add tests under `tests/` alongside changes to the
+behavior they cover.
 
-The [PR workflow](.github/workflows/push.yml) also runs the CPU translation
-quickstart and CLI integration checks. See
+The [PR workflow](.github/workflows/push.yml) also runs the minimal-install check and the
+prediction and tools CLI steps. See
 [GPU CI](.github/workflows/continuous_gpu.yml) for CUDA-specific checks.
 
 ### Run GPU checks for a reviewed PR

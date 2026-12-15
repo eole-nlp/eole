@@ -71,7 +71,18 @@ evidence.
   output line count plus a BLEU floor. The whole journey runs in seconds on
   the bundled corpus, so it is part of the regular CPU suite; the
   minimal-install CI job runs the same test against the lean core install,
-  and the GPU suite skips it via the new `quickstart` marker.
+  and the GPU suite skips it via the new `cpu_journey` marker.
+- The hand-written training blocks of the PR workflow are now a pytest
+  journey matrix (`tests/test_training_journeys.py`) instead of eleven
+  sequential shell steps: a session fixture builds the shared vocabulary
+  once, and tiny 10-step trainings cover the RNN (plain, with validation,
+  with coverage attention), the transformer with the alignment loss, all
+  four position encodings (sinusoidal interleaved, relative, rotary, alibi)
+  with BLEU/TER validation scoring, decoder-only language modelling, and
+  `train_from` resumes with a grown vocabulary (`update_vocab`). Each
+  journey asserts its checkpoint, and the tensorboard and validation-dump
+  artifacts it asks for. The subprocess helpers the journeys share live in
+  `tests/journey_utils.py`.
 - Removed `tests/pull_request_check.sh`, the unreferenced local copy of the
   same heritage blocks: it ran `unittest discover` (which no longer collects
   the pytest-style suite) and plain `flake8` (ignoring the pyproject config).
