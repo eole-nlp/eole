@@ -57,16 +57,17 @@ jobs:
       - name: Assert the resolved torch version
         # A dependency could move torch after the first install; the matrix
         # only means something if the resolved version still satisfies the
-        # original specifier (SpecifierSet comparison also accepts the +cpu
-        # local version of the CPU wheels).
+        # original requirement. Requirement parses the full 'torch==...'
+        # matrix entry (SpecifierSet alone does not) and its specifier
+        # comparison also accepts the +cpu local version of the CPU wheels.
         run: |
           "$RUNNER_TEMP/torch-range/bin/python" - <<PY
-          from packaging.specifiers import SpecifierSet
           import torch
+          from packaging.requirements import Requirement
 
-          spec = SpecifierSet("${{ matrix.torch_spec }}")
-          assert torch.__version__ in spec, f"Expected {spec}, got {torch.__version__}"
-          print("torch", torch.__version__, "satisfies", spec)
+          requirement = Requirement("${{ matrix.torch_spec }}")
+          assert torch.__version__ in requirement.specifier, f"Expected {requirement}, got {torch.__version__}"
+          print("torch", torch.__version__, "satisfies", requirement)
           PY
       - name: Run the CPU test suite
         run: |
