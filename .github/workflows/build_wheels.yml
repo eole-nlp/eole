@@ -5,9 +5,12 @@ name: Build CUDA Wheels
 # produces the variant wheel with the compiled kernels. The build is
 # GPU-less: it runs inside the published eole-base image (torch, nvcc and
 # ninja) and cross-compiles through TORCH_CUDA_ARCH_LIST exactly like the
-# Docker kernel builds. On a release it is called from release.yml, whose
-# release event context propagates, so the wheel is attached to the release
-# together with a regenerated wheel-index.html find-links page.
+# Docker kernel builds.
+#
+# Every job here needs no more than the default read-only token, so any
+# caller can reuse this workflow. The release-only steps that write to a
+# release (attaching the wheel and regenerating the find-links index) live in
+# publish_wheels.yml, which release.yml calls next to this one.
 
 on:
   workflow_dispatch:
@@ -163,28 +166,6 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
-  attach-release:
-    needs: [build, validate-gpu]
-    # release.yml calls this workflow from its release event, so the event
-    # context below is only present on that path.
-    if: >-
-      !cancelled() && github.event_name == 'release' && needs.build.result == 'success' &&
-      (needs.validate-gpu.result == 'success' || needs.validate-gpu.result == 'skipped')
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download the wheel
-        uses: actions/download-artifact@v5
-        with:
-          name: cuda-wheel
-          path: dist
-      - name: Attach the wheel to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" dist/*.whl --repo "$GITHUB_REPOSITORY" --clobber
-
   validate-gpu:
     needs: build
     # The wheel install replaces the runner's editable Eole, and the runner's
@@ -231,25 +212,3 @@ jobs:
           cp -r tests "$RUNNER_TEMP/eole-wheel-tests"
           cd "$RUNNER_TEMP"
           "$GPU_PYTHON" -m pytest eole-wheel-tests/test_marlin_launch.py -q
-
-  publish-index:
-    needs: [build, attach-release]
-    if: >-
-      !cancelled() && github.event_name == 'release' && needs.attach-release.result == 'success'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Checkout the index generator
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.release.tag_name }}
-      - name: Regenerate the wheel index page
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python tools/wheel_index.py --repo "$GITHUB_REPOSITORY" --output wheel-index.html
-      - name: Attach the index to the release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" wheel-index.html --clobber
