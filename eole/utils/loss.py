@@ -11,7 +11,7 @@ from eole.modules.legacy.sparse_losses import SparsemaxLoss
 from eole.modules.legacy.sparse_activations import LogSparsemax
 from eole.constants import DefaultTokens
 from eole.models.model import DecoderModel
-from eole.utils.misc import get_device
+from eole.utils.misc import get_device, optional_dependency_error
 from eole.utils.attention_entropy import compute_batch_attention_entropy
 
 try:
@@ -131,8 +131,8 @@ class LossCompute(nn.Module):
                         device="cuda",
                         compute_type="float16",
                     )
-                except ImportError:
-                    raise ImportError("Could not import ctranslate2")
+                except ImportError as error:
+                    raise optional_dependency_error("The LM prior model", "ct2", "ctranslate2") from error
         else:
             lm_generator = None
             lm_prior_model = None

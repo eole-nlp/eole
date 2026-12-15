@@ -2,6 +2,7 @@
 
 import os
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.constants import CorpusName, CorpusTask
 from eole.transforms import TransformPipe
 from eole.inputters.text_utils import transform_bucket
@@ -162,7 +163,10 @@ class ParallelCorpus(object):
         Match the last '/field' to get the language / score field
         Potentially a config_name field between dataset_name and last field
         """
-        from datasets import load_dataset
+        try:
+            from datasets import load_dataset
+        except ImportError as error:
+            raise optional_dependency_error("Loading a Hugging Face dataset", "train", "datasets") from error
 
         parts = hf_string.replace("hf://", "").split("/")
         dataset_name = "/".join(parts[:2])

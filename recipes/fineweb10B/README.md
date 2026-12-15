@@ -2,7 +2,9 @@
 
 Run from `recipes/fineweb10B` in your Eole environment. This is a GPT-2-sized
 training example inspired by [llm.c](https://github.com/karpathy/llm.c/discussions/481),
-not a reproduction of its results. The [FineWeb 10BT sample](https://huggingface.co/datasets/HuggingFaceFW/fineweb/tree/main/sample/10BT)
+not a reproduction of its results. Training logs to TensorBoard, which the lean
+install omits: run `pip install "eole[train]"` first.
+The [FineWeb 10BT sample](https://huggingface.co/datasets/HuggingFaceFW/fineweb/tree/main/sample/10BT)
 is a large download; allow space for both Parquet and generated text.
 
 ```bash

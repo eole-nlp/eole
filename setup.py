@@ -87,6 +87,16 @@ def get_ext_modules_and_cmdclass():
 
 ext_modules, cmdclass = get_ext_modules_and_cmdclass()
 
+# Optional dependency stacks: each extra restores one optional feature, and
+# "all" installs every stack at once, derived so it cannot drift from them.
+OPTIONAL_STACKS = {
+    "train": ["datasets", "tensorboard>=2.18.0"],
+    "transforms": ["spacy", "pyahocorasick", "fasttext-wheel", "rapidfuzz"],
+    "ct2": ["ctranslate2>=4,<5"],
+    "audio": ["torchcodec"],
+}
+OPTIONAL_ALL = sorted({dependency for stack in OPTIONAL_STACKS.values() for dependency in stack})
+
 setup(
     name="eole",
     description="Open language modeling toolkit based on PyTorch",
@@ -102,30 +112,23 @@ setup(
     python_requires=">=3.11",
     install_requires=[
         "configargparse",
-        "ctranslate2>=4,<5",
         "fastapi",
-        "fasttext-wheel",
         "huggingface_hub",
         "httpx>=0.27,<1",
-        "datasets",
         "numpy>=2.0",
-        "pandas",
-        "protobuf==7.36.2",
-        "pyahocorasick",
+        # The generated sentencepiece_model_pb2.py loads across the protobuf 7.x
+        # line (verified from 7.36.2 up); accept the range instead of an exact
+        # pin so Eole does not fight other packages in the environment.
+        "protobuf>=7.36.2,<8",
         "pyonmttok>=1.38.1,<2",
         "pyyaml",
-        "rapidfuzz",
         "rich",
         "sacrebleu",
         "safetensors",
         "sentencepiece>=0.1.94,<=0.2.2",
-        "six",
-        "spacy",
         "subword-nmt>=0.3.7",
-        "tensorboard>=2.18.0",
         "tokenizers",
         "torch>=2.14.1,<2.16",
-        "torchcodec",
         "torch-optimi",
         "uvicorn",
         "waitress",
@@ -150,6 +153,9 @@ setup(
             "nvidia-ml-py>=12.0.0; sys_platform != 'darwin'",
             "psutil>=5.9.0",
         ],
+        # The optional stacks defined above, plus their union as "all".
+        **OPTIONAL_STACKS,
+        "all": OPTIONAL_ALL,
     },
     entry_points={"console_scripts": ["eole=eole.bin.main:main"]},
 )

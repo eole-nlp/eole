@@ -2,6 +2,29 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
+## 0.8.0 (unreleased)
+
+### Breaking: the default pip install is lean
+
+`pip install eole` now installs only what the core toolkit needs to train on
+local corpora, predict, convert checkpoints, and serve. Dependencies that were
+already imported lazily moved behind extras, and every optional feature now
+raises an `ImportError` naming the extra that provides it:
+
+| Extra | Restores |
+|---|---|
+| `eole[train]` | `datasets` (Hugging Face corpora) and `tensorboard` (training logs) |
+| `eole[transforms]` | `spacy`, `pyahocorasick`, `fasttext`, `rapidfuzz` — the terminology, inline tags, clean language-id, and fuzzymatch transforms |
+| `eole[ct2]` | `ctranslate2` — the CTranslate2 inference backend |
+| `eole[audio]` | `torchcodec` — speech input |
+| `eole[all]` | all of the above in one command |
+
+`pandas` moved to `requirements.opt.txt` (it serves the MMLU tool and the
+`wiki_103` and `fineweb10B` parse scripts, which already document it), and
+`six` is no longer installed (its single use in `embeddings_to_torch` was
+inlined). The `protobuf` pin widened from `==7.36.2` to `>=7.36.2,<8`. To keep
+the pre-0.8 behavior, install with `python -m pip install "eole[all]"`.
+
 ## 0.7.0
 
 ### Getting started

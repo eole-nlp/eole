@@ -27,7 +27,7 @@ For a fresh CPU environment, run these commands from the repository root:
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16" torchcodec
-EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e . -r requirements.dev.txt
+EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
 bash tests/check.sh
 ```
 

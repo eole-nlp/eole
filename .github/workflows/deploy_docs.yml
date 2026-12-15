@@ -21,7 +21,9 @@ jobs:
         cache: "pip"
     - name: Install Eole
       run: |
-        pip install .
+        pip install ".[train,transforms,ct2,audio]"
+        pip install -r requirements.opt.txt
+        pip install rich
     - name: Install docusaurus and deps
       run: |
         cd docs/docusaurus_tsx && corepack yarn install --immutable
