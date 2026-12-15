@@ -77,7 +77,7 @@ class InlineTagger(object):
         try:
             import ahocorasick
         except ImportError as error:
-            raise optional_dependency_error("The inline tags transform", "transforms") from error
+            raise optional_dependency_error("The inline tags transform", "transforms", "pyahocorasick") from error
 
         automaton = ahocorasick.Automaton()
         for entry in self.internal_dictionary:

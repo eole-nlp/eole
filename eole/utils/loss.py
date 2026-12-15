@@ -132,7 +132,7 @@ class LossCompute(nn.Module):
                         compute_type="float16",
                     )
                 except ImportError as error:
-                    raise optional_dependency_error("The LM prior model", "ct2") from error
+                    raise optional_dependency_error("The LM prior model", "ct2", "ctranslate2") from error
         else:
             lm_generator = None
             lm_prior_model = None

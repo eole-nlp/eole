@@ -224,7 +224,7 @@ def load_audio(audio_path, sample_rate=16000):
     try:
         from torchcodec.decoders import AudioDecoder
     except ImportError as error:
-        raise optional_dependency_error("Speech decoding", "audio") from error
+        raise optional_dependency_error("Speech decoding", "audio", "torchcodec") from error
 
     samples = AudioDecoder(audio_path, sample_rate=sample_rate).get_all_samples()
     waveform = samples.data

@@ -116,7 +116,7 @@ def build_report_manager(config, gpu_rank):
         try:
             from torch.utils.tensorboard import SummaryWriter
         except ImportError as error:
-            raise optional_dependency_error("TensorBoard logging", "train") from error
+            raise optional_dependency_error("TensorBoard logging", "train", "tensorboard") from error
 
         if getattr(config, "tensorboard_log_dir_dated", None) is None:
             config.tensorboard_log_dir_dated = config.tensorboard_log_dir + datetime.now().strftime("/%b-%d_%H-%M-%S")

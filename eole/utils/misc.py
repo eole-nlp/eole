@@ -9,19 +9,20 @@ import os
 from copy import deepcopy
 
 
-def optional_dependency_error(feature, extra):
+def optional_dependency_error(feature, extra, package):
     """Build the ImportError raised when an optional dependency is missing.
 
     Args:
         feature: what the caller asked for, e.g. "The fuzzymatch transform".
         extra: pip extra that provides the dependency, e.g. "transforms".
+        package: the missing import name, e.g. "rapidfuzz".
 
     Returns:
         :obj:`ImportError`: the caller chains it with ``from`` the original error.
     """
     return ImportError(
-        f"{feature} requires the optional dependencies of the eole[{extra}] extra. "
-        f'Install them with: python -m pip install "eole[{extra}]"'
+        f"{feature} requires {package} from the eole[{extra}] extra. "
+        f'Install it with: python -m pip install "eole[{extra}]"'
     )
 
 

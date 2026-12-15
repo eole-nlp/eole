@@ -718,7 +718,7 @@ class InferenceEngineCT2(InferenceEngine):
         try:
             import ctranslate2
         except ImportError as error:
-            raise optional_dependency_error("The CTranslate2 backend", "ct2") from error
+            raise optional_dependency_error("The CTranslate2 backend", "ct2", "ctranslate2") from error
 
         if self.model_type == ModelType.DECODER:
             return ctranslate2.Generator(

@@ -45,7 +45,7 @@ class TermMatcher(object):
         try:
             import spacy
         except ImportError as error:
-            raise optional_dependency_error("The terminology transform", "transforms") from error
+            raise optional_dependency_error("The terminology transform", "transforms", "spacy") from error
 
         self.term_example_ratio = term_example_ratio
         self.src_nlp = spacy.load(src_spacy_language_model, disable=["parser", "ner"])
@@ -94,7 +94,7 @@ class TermMatcher(object):
         try:
             import ahocorasick
         except ImportError as error:
-            raise optional_dependency_error("The terminology transform", "transforms") from error
+            raise optional_dependency_error("The terminology transform", "transforms", "pyahocorasick") from error
 
         automaton = ahocorasick.Automaton()
         for term in self.internal_termbase:

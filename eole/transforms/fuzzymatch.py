@@ -67,7 +67,7 @@ class FuzzyMatcher(object):
         try:
             from rapidfuzz import fuzz, process
         except ImportError as error:
-            raise optional_dependency_error("The fuzzymatch transform", "transforms") from error
+            raise optional_dependency_error("The fuzzymatch transform", "transforms", "rapidfuzz") from error
 
         logger.debug(f"Starting fuzzy matching on {len(batch)} examples")
         fuzzy_count = 0

@@ -95,7 +95,7 @@ OPTIONAL_STACKS = {
     "ct2": ["ctranslate2>=4,<5"],
     "audio": ["torchcodec"],
 }
-OPTIONAL_ALL = sorted(dependency for stack in OPTIONAL_STACKS.values() for dependency in stack)
+OPTIONAL_ALL = sorted({dependency for stack in OPTIONAL_STACKS.values() for dependency in stack})
 
 setup(
     name="eole",
@@ -153,9 +153,7 @@ setup(
             "nvidia-ml-py>=12.0.0; sys_platform != 'darwin'",
             "psutil>=5.9.0",
         ],
-        # Optional dependency stacks. The core install only pulls what every
-        # command needs; each extra restores one optional feature, and "all"
-        # installs all of them at once.
+        # The optional stacks defined above, plus their union as "all".
         **OPTIONAL_STACKS,
         "all": OPTIONAL_ALL,
     },

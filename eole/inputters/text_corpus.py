@@ -166,7 +166,7 @@ class ParallelCorpus(object):
         try:
             from datasets import load_dataset
         except ImportError as error:
-            raise optional_dependency_error("Loading a Hugging Face dataset", "train") from error
+            raise optional_dependency_error("Loading a Hugging Face dataset", "train", "datasets") from error
 
         parts = hf_string.replace("hf://", "").split("/")
         dataset_name = "/".join(parts[:2])

@@ -282,7 +282,11 @@ runtime. Import checks confirm availability, not kernel execution or backend
 selection; inspect the recipe's backend diagnostics during a GPU run. INT4
 Marlin recipes require Eole's compiled CUDA extension.
 
-Install other optional task dependencies as needed:
+Optional feature stacks install as pip extras rather than through this file:
+`eole[transforms]` provides the `spacy` and `rapidfuzz` imports used by the
+terminology, inline tags, clean language-id, and fuzzymatch transforms, and
+`eole[train]` provides the TensorBoard logging that some training recipes
+enable. Other optional task dependencies install as before:
 
 ```bash
 python -m pip install -r requirements.opt.txt

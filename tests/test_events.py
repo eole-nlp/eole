@@ -17,7 +17,7 @@ class TestEvents:
         try:
             from tensorboard.backend.event_processing import event_accumulator
         except ImportError as error:
-            raise optional_dependency_error("TensorBoard event checks", "train") from error
+            raise optional_dependency_error("TensorBoard event checks", "train", "tensorboard") from error
 
         ea = event_accumulator.EventAccumulator(
             path,

@@ -80,7 +80,9 @@ class CleanTransform(Transform):
         try:
             import fasttext
         except ImportError as error:
-            raise optional_dependency_error("Language identification in the clean transform", "transforms") from error
+            raise optional_dependency_error(
+                "Language identification in the clean transform", "transforms", "fasttext"
+            ) from error
 
         self.src_eq_tgt_dict = self.get_config_dict(self.full_config, "src_eq_tgt", True)
         self.same_char_dict = self.get_config_dict(self.full_config, "same_char", True)
