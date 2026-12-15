@@ -374,6 +374,65 @@ jobs:
           -tgt_vocab_size 1000 \
           -report_every 5
 
+  minimal-install:
+    # Guard the lean core install: a plain `pip install eole` must stay
+    # CPU-complete, must not pull the optional dependency stacks, and must
+    # still run the full CPU quickstart without any of them.
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7
+    - name: Set up Python 3.12
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+    - name: Install FFmpeg
+      run: sudo apt-get update && sudo apt-get install -y ffmpeg
+    - name: Build a clean core install
+      run: |
+        python -m venv "$RUNNER_TEMP/eole-minimal"
+        "$RUNNER_TEMP/eole-minimal/bin/python" -m pip install --upgrade pip
+        "$RUNNER_TEMP/eole-minimal/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16"
+        EOLE_SKIP_CUDA_BUILD=1 "$RUNNER_TEMP/eole-minimal/bin/python" -m pip install --no-cache-dir .
+    - name: Assert the optional stacks stayed out of the core install
+      run: |
+        "$RUNNER_TEMP/eole-minimal/bin/python" - <<'PY'
+        import importlib.util
+
+        optional = [
+            "ahocorasick",
+            "ctranslate2",
+            "datasets",
+            "fasttext",
+            "pandas",
+            "rapidfuzz",
+            "six",
+            "spacy",
+            "tensorboard",
+            "torchcodec",
+        ]
+        present = [name for name in optional if importlib.util.find_spec(name) is not None]
+        assert not present, f"core install unexpectedly contains: {present}"
+        print("core install is lean")
+        PY
+    - name: Run the CPU quickstart with the core install only
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+        EOLE_TORCH_COMPILE: "0"
+        OMP_NUM_THREADS: "4"
+      run: |
+        export PATH="$RUNNER_TEMP/eole-minimal/bin:$PATH"
+        export WMT17_RUN="$(mktemp -d "$RUNNER_TEMP/wmt17-minimal.XXXXXX")"
+        cat recipes/wmt17/smoke/train.en recipes/wmt17/smoke/train.de \
+          | subword-nmt learn-bpe -s 64 > "$WMT17_RUN/codes"
+        eole build_vocab -c recipes/wmt17/smoke.yaml --n_sample -1 --num_threads 1
+        eole train -c recipes/wmt17/smoke.yaml
+        eole predict --model_path "$WMT17_RUN/model/step_600" \
+          --src recipes/wmt17/smoke/test.en --output "$WMT17_RUN/test.hyp.de" \
+          --beam_size 2 --max_length 20 --compute_dtype fp32
+        test "$(wc -l < "$WMT17_RUN/test.hyp.de")" -eq "$(wc -l < recipes/wmt17/smoke/test.en)"
+        sacrebleu recipes/wmt17/smoke/test.de --input "$WMT17_RUN/test.hyp.de" \
+          --tokenize none --metrics bleu chrf
+
   build-docs:
     runs-on: ubuntu-latest
     steps:
