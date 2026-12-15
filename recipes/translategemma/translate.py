@@ -53,7 +53,7 @@ def padded_batch(rows, pad, device):
 class EoleTranslator:
     """Feed the exact same rendered token IDs to the native greedy decoder."""
 
-    def __init__(self, path, tokenizer, limit, device="cuda:0"):
+    def __init__(self, path, tokenizer, limit, device="cuda:0", *, flash=False, context_length=4096):
         from eole.config.run import PredictConfig
         from eole.inference_engine import InferenceEnginePY
 
@@ -65,17 +65,23 @@ class EoleTranslator:
             src="unused",
             gpu_ranks=[] if device == "cpu" else [0],
             compute_dtype="fp32" if device == "cpu" else "bf16",
-            self_attn_backend="pytorch",
+            self_attn_backend="flash" if flash else "pytorch",
+            fuse_kvq=True if flash else None,
+            fuse_gate=True if flash else None,
+            dynamic_shapes=False if flash else None,
             top_k=1,
             top_p=0.0,
             beam_size=1,
             max_length=limit,
             max_length_ratio=0,
-            context_length=4096,
+            context_length=context_length,
             prefill_cache_size=0,
             report_time=False,
         )
         self.engine = InferenceEnginePY(config)
+        if flash and self.engine.predictor.self_attn_backend != "flash":
+            self.close()
+            raise RuntimeError("The requested FlashAttention backend is unavailable")
         predictor = self.engine.predictor
         if predictor._tgt_pad_idx != self.pad:
             self.close()

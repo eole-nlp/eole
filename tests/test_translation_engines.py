@@ -1,4 +1,7 @@
+import os
+import subprocess
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -63,3 +66,38 @@ def test_vllm_uses_rendered_ids_and_removes_turn_end(monkeypatch):
     assert vllm.LLM.call_args.kwargs["enable_prefix_caching"] is False
     with pytest.raises(ValueError, match="CUDA"):
         VLLMTranslator("snapshot", tokenizer(), 17, "cpu")
+
+
+@pytest.mark.parametrize(
+    ("device", "profile", "compiled"),
+    [("cuda:0", "", True), ("cuda:0", "eager", False), ("cpu", "", False)],
+)
+def test_compare_selects_eole_profile(tmp_path, device, profile, compiled):
+    root = Path(__file__).resolve().parents[1]
+    interpreter = tmp_path / "python"
+    interpreter.write_text(
+        '#!/bin/bash\nif [[ "$2" == benchmarks.translation.run ]]; then\n'
+        '  printf "%s %s %s\\n" "$EOLE_TORCH_COMPILE" "$EOLE_COMPILE_MODE" "$*" >>"$TRACE"\nfi\n'
+    )
+    interpreter.chmod(0o755)
+    trace = tmp_path / "calls"
+    env = os.environ | {
+        "CUDA_VISIBLE_DEVICES": "0",
+        "DEVICE": device,
+        "TG": str(tmp_path),
+        "DATA": str(tmp_path / "data"),
+        "RESULTS": str(tmp_path / "results"),
+        "TRACE": str(trace),
+        "BATCH_SIZES": "8",
+        "ENGINES": "eole transformers",
+        "EOLE_PYTHON": str(interpreter),
+        "HF_PYTHON": str(interpreter),
+        "EOLE_PROFILE": profile,
+        "EOLE_CONTEXT_LENGTH": "512",
+    }
+    subprocess.run(["bash", "benchmarks/translation/compare.sh"], cwd=root, env=env, check=True)
+    eole, transformers = trace.read_text().splitlines()
+    assert eole.startswith(f"{int(compiled)} 0 ")
+    assert ("--eole-flash" in eole) is compiled
+    assert "--eole-context-length 512" in eole
+    assert transformers.startswith("0 0 ") and "--eole-flash" not in transformers

@@ -108,6 +108,8 @@ def benchmark(args):
     prompts = [prompt_ids(tokenizer, src, tgt, row["source"]) for row in corpus["examples"]]
     if not prompts or max(map(len, prompts)) + args.limit > 4096:
         raise ValueError("Expected nonempty data with prompt plus generation within 4096 tokens")
+    if args.engine == "eole" and max(map(len, prompts)) + args.limit > args.eole_context_length:
+        raise ValueError(f"Prompt plus generation exceeds Eole's {args.eole_context_length}-token context")
     settings = dict(
         batch_size=args.batch_size,
         limit=args.limit,
@@ -146,7 +148,17 @@ def benchmark(args):
         peak_device_mib=None,
     )
     start = perf_counter()
-    engine = ENGINES[args.engine](path, tokenizer, args.limit, args.device)
+    options = {}
+    if args.engine == "eole":
+        from eole import EOLE_COMPILE_MODE, EOLE_TORCH_COMPILE
+
+        options = dict(flash=args.eole_flash, context_length=args.eole_context_length)
+        report["environment"]["eole_inference"] = {
+            "compile_enabled": EOLE_TORCH_COMPILE,
+            "compile_mode": EOLE_COMPILE_MODE,
+            **options,
+        }
+    engine = ENGINES[args.engine](path, tokenizer, args.limit, args.device, **options)
     try:
         report["initialization_seconds"] = perf_counter() - start
         with device_monitor(args.device, report) as sync:
@@ -176,9 +188,15 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--tokenize", help="SacreBLEU tokenizer override")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--eole-flash", action="store_true", help="Use FlashAttention and fused Eole projections")
+    parser.add_argument("--eole-context-length", type=int, default=4096, help="Eole KV-cache context length")
     args = parser.parse_args()
     if (args.engine in {"eole", "ct2"}) != bool(args.weights):
         parser.error("Supply --weights for Eole and CT2 only")
+    if args.eole_flash and (args.engine != "eole" or args.device == "cpu"):
+        parser.error("--eole-flash requires Eole on CUDA")
+    if args.eole_context_length != 4096 and (args.engine != "eole" or not 1 <= args.eole_context_length <= 4096):
+        parser.error("--eole-context-length requires Eole and a length from 1 to 4096")
     if args.output.exists():
         parser.error("Use a new report file")
     report = benchmark(args)
