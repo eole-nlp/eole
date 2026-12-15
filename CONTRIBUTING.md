@@ -32,7 +32,9 @@ bash tests/check.sh
 ```
 
 The same `bash tests/check.sh` command runs in CI. It checks formatting with Black, lints with
-flake8, runs pytest with GPUs hidden, and validates recipe configs. Add tests
+flake8, runs pytest with GPUs hidden, and validates recipe configs. The CPU quickstart journey
+(BPE, vocabulary, a 600-step WMT17 smoke training, prediction, and sacrebleu scoring) is part of
+the suite as `tests/test_quickstart.py`, marked `quickstart` so the GPU suite skips it. Add tests
 under `tests/` alongside changes to the behavior they cover.
 
 The [PR workflow](.github/workflows/push.yml) also runs the CPU translation

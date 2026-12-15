@@ -135,7 +135,7 @@ jobs:
       - name: Run CUDA, kernel parity, and integration tests
         id: gpu_tests
         run: |
-          "$TEST_PYTHON" -m pytest -q -rs tests/test_*.py
+          "$TEST_PYTHON" -m pytest -q -rs tests/test_*.py -m "not quickstart"
       - name: Smoke-test the README chat server over HTTP
         id: chat_smoke
         timeout-minutes: 10

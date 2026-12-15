@@ -62,6 +62,22 @@ evidence.
   exits non-zero only when the environment visibly cannot run the quantized
   routes or when a requested capability is unmet.
 
+### Testing
+
+- The WMT17 CPU quickstart smoke is now a pytest journey
+  (`tests/test_quickstart.py`) instead of two hand-written shell blocks: it
+  learns the recipe BPE codes, builds the vocabulary, trains the 600-step
+  tiny transformer, predicts and scores with sacrebleu, and asserts the
+  output line count plus a BLEU floor. The whole journey runs in seconds on
+  the bundled corpus, so it is part of the regular CPU suite; the
+  minimal-install CI job runs the same test against the lean core install,
+  and the GPU suite skips it via the new `quickstart` marker.
+- Removed `tests/pull_request_check.sh`, the unreferenced local copy of the
+  same heritage blocks: it ran `unittest discover` (which no longer collects
+  the pytest-style suite) and plain `flake8` (ignoring the pyproject config).
+  `bash tests/check.sh` remains the single contributor check and is what CI
+  runs.
+
 ## 0.7.0
 
 ### Getting started

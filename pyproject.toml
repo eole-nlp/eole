@@ -18,5 +18,8 @@ line-length = 120
 testpaths = ["tests"]
 # A hanging test used to hold the runner for the default 6 h job limit.
 timeout = 600
+markers = [
+    "quickstart: end-to-end CPU quickstart journey (part of the CPU suite; the GPU suite excludes it)",
+]
 
 
