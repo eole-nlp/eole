@@ -97,6 +97,13 @@ evidence.
   golden files, which stay per torch major version for the sampling
   variants. The journeys assert hypothesis line counts where no golden
   exists, which the shell steps never checked.
+- The last hand-written shell steps of the PR workflow (the
+  `embeddings_to_torch` and `extract_embeddings` tools) are now tool
+  journeys (`tests/test_tools_journeys.py`): the converted glove tensors
+  must hold one vector row per vocabulary token with the matched vectors
+  in them, and the extracted embedding dumps one line per vocabulary
+  token. The workflow's test job is now `bash tests/check.sh` alone: every
+  heritage shell block has become a pytest journey.
 - `tests/test_inference_engines.py` is now a pytest module instead of the
   argparse script the workflow invoked three times: the py engine
   (decoder-only and encoder-decoder) and the ctranslate2 engine each

@@ -24,18 +24,8 @@ jobs:
         EOLE_SKIP_CUDA_BUILD=1 python -m pip install --no-cache-dir -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
     - name: Run contributor checks
       run: bash tests/check.sh
-    - name: Test embeddings_to_torch tool
-      run: |
-        python eole/bin/main.py tools embeddings_to_torch \
-          -emb_file_enc tests/sample_glove.txt \
-          -emb_file_dec tests/sample_glove.txt \
-          -model_path tests/test_model \
-          -output_file /tmp/q_gloveembeddings \
-          && rm /tmp/q_gloveembeddings*
-    - name: Test extract_embeddings tool
-      run: |
-        python eole/bin/main.py model extract_embeddings \
-          -model tests/test_model
+
+
   minimal-install:
     # Guard the lean core install: a plain `pip install eole` must stay
     # CPU-complete, must not pull the optional dependency stacks, and must
