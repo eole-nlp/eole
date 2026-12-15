@@ -89,6 +89,21 @@ evidence.
   the pytest-style suite) and plain `flake8` (ignoring the pyproject config).
   `bash tests/check.sh` remains the single contributor check and is what CI
   runs.
+- The hand-written prediction blocks of the PR workflow are now prediction
+  journeys (`tests/test_prediction_journeys.py`): greedy and ensemble RNN
+  translation, beam search and near-zero-temperature sampling that
+  reproduce their reference corpus exactly, and decoder-only generation
+  (beam, sampling, nucleus and multi-beam sampling) compared against the
+  golden files, which stay per torch major version for the sampling
+  variants. The journeys assert hypothesis line counts where no golden
+  exists, which the shell steps never checked.
+- `tests/test_inference_engines.py` is now a pytest module instead of the
+  argparse script the workflow invoked three times: the py engine
+  (decoder-only and encoder-decoder) and the ctranslate2 engine each
+  generate through both the file and the list entry points, asserting one
+  `n_best`-sized prediction with finite scores per input sentence, and
+  checking the file the file entry point writes (which the default config
+  would otherwise drop in the working directory).
 - Fixed the transformed-sample dump filenames of `train`/`build_vocab` in
   `n_sample` mode: on Python 3.11+ the `str`-enum formatting change made
   them `<corpus>.CorpusName.SAMPLE.src` instead of `<corpus>.sample.src`
