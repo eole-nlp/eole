@@ -3,15 +3,16 @@
 These journeys replace the last hand-written shell steps of the PR
 workflow: they drive the ``embeddings_to_torch`` and ``extract_embeddings``
 console commands in fresh subprocesses against the RNN checkpoint
-committed under ``tests/``. ``embeddings_to_torch`` must produce one
-glove-sized tensor row per vocabulary token (with the matched vectors in
-it), and ``extract_embeddings`` must dump the checkpoint's own embedding
-matrices as one line per vocabulary token. The journeys run on CPU in
-fresh subprocesses (see ``tests/journey_utils``) and are marked
-``cpu_journey``.
+committed under ``tests/``. ``embeddings_to_torch`` must map the glove
+vectors of the matching vocabulary tokens to their exact rows, and
+``extract_embeddings`` must dump the checkpoint's own embedding matrices
+as one line per vocabulary token, carrying that token and its
+checkpoint-sized vector. The journeys run on CPU in fresh subprocesses
+(see ``tests/journey_utils``) and are marked ``cpu_journey``.
 """
 
 import json
+import math
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,15 @@ def model_vocab():
     return json.loads((TEST_MODEL / "vocab.json").read_text())
 
 
+def glove_vectors():
+    """The checked-in glove fixture, as a token-to-vector mapping."""
+    vectors = {}
+    for line in GLOVE.read_text().splitlines():
+        fields = line.split()
+        vectors[fields[0]] = [float(value) for value in fields[1:]]
+    return vectors
+
+
 def test_embeddings_to_torch(tmp_path):
     output = tmp_path / "gloveembeddings"
     run_eole(
@@ -47,7 +57,8 @@ def test_embeddings_to_torch(tmp_path):
         str(output),
     )
     vocab = model_vocab()
-    dim = len(GLOVE.read_text().splitlines()[0].split()) - 1
+    glove = glove_vectors()
+    dim = len(next(iter(glove.values())))
     for suffix, side in ((".enc.pt", "src"), (".dec.pt", "tgt")):
         tensor_file = Path(f"{output}{suffix}")
         assert tensor_file.is_file(), f"missing {tensor_file}"
@@ -56,7 +67,16 @@ def test_embeddings_to_torch(tmp_path):
             len(vocab[side]),
             dim,
         ), f"the {side} tensor must hold one {dim}-dim row per vocab token, got {tuple(embeddings.shape)}"
-        assert embeddings.count_nonzero() > 0, f"no glove vector reached the {side} tensor"
+        matched = [token for token in vocab[side] if token in glove]
+        assert matched, f"the glove fixture shares no token with the {side} vocabulary"
+        for token in matched:
+            torch.testing.assert_close(
+                embeddings[vocab[side].index(token)],
+                torch.tensor(glove[token]),
+                msg=lambda message, token=token, side=side: (
+                    f"the glove vector of {token!r} landed on the wrong {side} row: {message}"
+                ),
+            )
 
 
 def test_extract_embeddings(tmp_path):
@@ -70,6 +90,8 @@ def test_extract_embeddings(tmp_path):
         str(tmp_path),
     )
     vocab = model_vocab()
+    config = json.loads((TEST_MODEL / "config.json").read_text())
+    dim = config["model"]["embeddings"]["word_vec_size"]
     for side in ("src", "tgt"):
         path = tmp_path / f"{side}_embeddings.txt"
         assert path.is_file(), f"missing {path}"
@@ -77,9 +99,11 @@ def test_extract_embeddings(tmp_path):
         assert len(lines) == len(
             vocab[side]
         ), f"{len(lines)} {side} embedding lines for {len(vocab[side])} vocab tokens"
-        assert all(
-            len(line.split()) == len(lines[0].split()) for line in lines
-        ), f"the {side} embedding lines have inconsistent widths"
-        assert (
-            lines[0].split()[0] == vocab[side][0]
-        ), f"the first {side} line must carry the first vocab token {vocab[side][0]!r}"
+        for i, line in enumerate(lines):
+            fields = line.split()
+            assert len(fields) == dim + 1, f"{side} line {i} must be a token plus {dim} values"
+            assert (
+                fields[0] == vocab[side][i]
+            ), f"{side} line {i} must carry the vocab token {vocab[side][i]!r}, got {fields[0]!r}"
+            values = [float(value) for value in fields[1:]]
+            assert all(math.isfinite(value) for value in values), f"{side} line {i} has non-finite values"
