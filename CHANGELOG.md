@@ -41,6 +41,17 @@ The release version check in `release.yml` now executes `setup.py` with a
 captured `setup()` call instead of parsing its AST, because the wheel
 variants compute a local version tag.
 
+The wheel workflow is split along its permission boundary: `build_wheels.yml`
+keeps the read-only build and GPU validation so any caller can reuse it, and
+the new `publish_wheels.yml` carries the release-only write steps, called by
+`release.yml` with `contents: write`. A new
+[weekly workflow](.github/workflows/weekly.yml) rebuilds the CUDA wheel from
+`main` — workflow artifacts act as the dev channel, releases stay the only
+find-links channel — and runs the CPU test suite at both ends of the declared
+torch window (2.14.1 and the 2.15.x upper bound, asserted after all
+dependencies install), so the `torch < 2.16` pin is backed by weekly
+evidence.
+
 ### Diagnostics
 
 - New `eole doctor` command reports the installed variant, the torch/CUDA

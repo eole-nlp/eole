@@ -6,14 +6,22 @@ on:
 
 jobs:
   cuda-wheels:
-    # Build the precompiled CUDA wheel for the release tag and attach it with
-    # the wheel-index.html find-links page. The pure-Python PyPI wheel stays
-    # release.yml's own responsibility below.
+    # Build and validate the precompiled CUDA wheel for the release tag. Every
+    # job of the called workflow needs only the read-only token; publishing
+    # to the release happens in the publish-wheels job below. The pure-Python
+    # PyPI wheel stays release.yml's own responsibility.
     permissions:
-      contents: write
+      contents: read
     uses: ./.github/workflows/build_wheels.yml
     with:
       source_ref: ${{ github.event.release.tag_name }}
+  publish-wheels:
+    # Runs only after the wheel build and its GPU validation succeeded; the
+    # called jobs write to the release, hence the contents: write ceiling.
+    needs: cuda-wheels
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish_wheels.yml
   deploy-docs:
     permissions: write-all
     uses: ./.github/workflows/deploy_docs.yml
