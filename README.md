@@ -217,10 +217,12 @@ Optional features install as extras:
 Combine several extras in one command, for example
 `python -m pip install "eole[all,ui]"`.
 
-The PyPI wheel is pure Python. On a GPU, Eole runs on PyTorch and Triton
-kernels and falls back to PyTorch implementations when its compiled
-`eole._ops` extension is absent; INT4 Marlin recipes are the ones that
-require the extension. Build it from source (next) or use the Docker image.
+The PyPI wheel is pure Python. On a GPU, unquantized inference runs on
+PyTorch and Triton kernels, with PyTorch implementations standing in when
+the compiled `eole._ops` extension is absent. The extension is required by
+the quantized routes: Marlin INT4 checkpoints, runtime INT8 quantization,
+W8A8 dense quantization, and FP8 Marlin. Build it from source (next) or use
+the Docker image.
 
 ### From source
 
