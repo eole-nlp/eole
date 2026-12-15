@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Contributors | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/contributing"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Contributors | Eole"><meta data-rh="true" name="description" content="You can contribute a recipe, report a model compatibility issue, improve the"><meta data-rh="true" property="og:description" content="You can contribute a recipe, report a model compatibility issue, improve the"><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/contributing"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/contributing" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/contributing" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Contributors","item":"https://eole-nlp.github.io/eole/docs/contributing"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.aa073887.css">
-<script src="/eole/assets/js/runtime~main.31f667de.js" defer="defer"></script>
-<script src="/eole/assets/js/main.6b3c203d.js" defer="defer"></script>
+<script src="/eole/assets/js/runtime~main.d046604e.js" defer="defer"></script>
+<script src="/eole/assets/js/main.2b33d4ad.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -31,12 +31,21 @@ below before opening your PR.</li>
 <p>The shared check uses the same Linux x86-64 and Python 3.12 setup as CI.
 Install FFmpeg first (for example, <code>sudo apt-get install ffmpeg</code> on Ubuntu).
 For a fresh CPU environment, run these commands from the repository root:</p>
-<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">python3.12 -m venv .venv</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">source .venv/bin/activate</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">python -m pip install --index-url https://download.pytorch.org/whl/cpu &quot;torch&gt;=2.14.1,&lt;2.16&quot; torchcodec</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e . -r requirements.dev.txt</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">bash tests/check.sh</span><br></div></code></pre></div></div>
+<div class="language-bash codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-bash codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">python3.12 -m venv .venv</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">source .venv/bin/activate</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">python -m pip install --index-url https://download.pytorch.org/whl/cpu &quot;torch&gt;=2.14.1,&lt;2.16&quot; torchcodec</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e &quot;.[train,transforms,ct2,audio]&quot; -r requirements.dev.txt</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">bash tests/check.sh</span><br></div></code></pre></div></div>
 <p>The same <code>bash tests/check.sh</code> command runs in CI. It checks formatting with Black, lints with
-flake8, runs pytest with GPUs hidden, and validates recipe configs. Add tests
-under <code>tests/</code> alongside changes to the behavior they cover.</p>
-<p>The <a href="https://github.com/eole-nlp/eole/blob/main/.github/workflows/push.yml" target="_blank" rel="noopener noreferrer" class="">PR workflow</a> also runs the CPU translation
-quickstart and CLI integration checks. See
+flake8, runs pytest with GPUs hidden, and validates recipe configs. The end-to-end CPU journeys
+are part of the suite: the WMT17 quickstart (BPE, vocabulary, a 600-step smoke training,
+prediction, and sacrebleu scoring, <code>tests/test_quickstart.py</code>), the tiny training matrix
+(architecture and position-encoding variants, decoder-only language modelling, and <code>train_from</code>
+resumes with a grown vocabulary, <code>tests/test_training_journeys.py</code>), and the prediction journeys
+over the checked-in test models, including the py and ctranslate2 inference engines
+(<code>tests/test_prediction_journeys.py</code>, <code>tests/test_inference_engines.py</code>), and the tool journeys
+over the checkpoint utilities (<code>tests/test_tools_journeys.py</code>). They are marked <code>cpu_journey</code>
+so the GPU suite skips them. Add tests under <code>tests/</code> alongside changes to the
+behavior they cover.</p>
+<p>The <a href="https://github.com/eole-nlp/eole/blob/main/.github/workflows/push.yml" target="_blank" rel="noopener noreferrer" class="">PR workflow</a> also runs the minimal-install check and builds
+the documentation website; its test job runs no hand-written shell steps anymore, everything
+goes through <code>bash tests/check.sh</code>. See
 <a href="https://github.com/eole-nlp/eole/blob/main/.github/workflows/continuous_gpu.yml" target="_blank" rel="noopener noreferrer" class="">GPU CI</a> for CUDA-specific checks.</p>
 <h3 class="anchor anchorTargetStickyNavbar_Vzrq" id="run-gpu-checks-for-a-reviewed-pr">Run GPU checks for a reviewed PR<a href="#run-gpu-checks-for-a-reviewed-pr" class="hash-link" aria-label="Direct link to Run GPU checks for a reviewed PR" title="Direct link to Run GPU checks for a reviewed PR" translate="no">​</a></h3>
 <p>The <a href="https://github.com/eole-nlp/eole/blob/main/.github/workflows/continuous_gpu.yml" target="_blank" rel="noopener noreferrer" class="">Continuous decoder GPU tests workflow</a>
