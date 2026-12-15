@@ -129,6 +129,12 @@ for the comparison of six through ten draft tokens. The recipe includes
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
+## Highlights in 0.7.1
+
+- Install the lean core with `pip install eole` or use `pip install "eole[all]"` for the optional features previously included by default. See the [migration notes](CHANGELOG.md#071).
+- Run `eole doctor` to check your installation, CUDA kernels, and optional backends.
+- Try [TranslateGemma 4B](recipes/translategemma/README.md) or [rerank translation candidates](recipes/scoring/README.md#rerank-translation-candidates-during-file-prediction) with batched quality estimation.
+
 ## Highlights in 0.7.0
 
 - Start with the redesigned [documentation](https://eole-nlp.github.io/eole/), with CPU and NVIDIA quickstarts and guides for the [local workspace](recipes/ui/README.md) and [RunPod deployment](recipes/runpod/README.md).

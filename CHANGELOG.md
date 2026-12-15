@@ -2,7 +2,7 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
-## 0.7.1 (unreleased)
+## 0.7.1
 
 ### Breaking: the default pip install is lean
 
@@ -25,6 +25,21 @@ raises an `ImportError` naming the extra that provides it:
 inlined). The `protobuf` pin widened from `==7.36.2` to `>=7.36.2,<8`. To keep
 the pre-0.7.1 behavior, install with `python -m pip install "eole[all]"`.
 
+### Translation and evaluation
+
+- Rerank n-best translations during file prediction with batched quality
+  estimation. See the [scoring recipe](recipes/scoring/README.md) for the
+  reranking configuration and candidate output format.
+- Convert [TranslateGemma 4B](recipes/translategemma/README.md) for text
+  translation and compare greedy decoding with Transformers.
+- Fixed NLLB tokenization and encoder-decoder positions to match Transformers.
+  The [NLLB recipe](recipes/nllb/README.md) includes a parity check.
+- Validation scoring now respects `max_length_ratio`.
+- Added [translation benchmarks](benchmarks/translation/README.md) for
+  throughput and quality across inference engines and [scoring benchmarks](benchmarks/scoring/README.md)
+  comparing native COMET and MetricX with their upstream implementations.
+- Fused Marlin alignment for up to eight decode routes.
+
 ### Prebuilt CUDA wheels
 
 Each release now publishes a prebuilt CUDA wheel next to the pure-Python
@@ -36,7 +51,7 @@ attached to each release. The new
 [Build CUDA Wheels](.github/workflows/build_wheels.yml) workflow cross-compiles
 GPU-less inside the published base image, verifies the embedded
 architectures and metadata, optionally validates the wheel on the
-self-hosted GPU runner (`EOLE_GPU_CI`), and regenerates the index page.
+self-hosted GPU runner (`EOLE_GPU_CI`), and passes the wheel to the publishing workflow on release.
 The release version check in `release.yml` now executes `setup.py` with a
 captured `setup()` call instead of parsing its AST, because the wheel
 variants compute a local version tag.
@@ -109,12 +124,14 @@ evidence.
   (decoder-only and encoder-decoder) and the ctranslate2 engine each
   generate through both the file and the list entry points, asserting one
   `n_best`-sized prediction with finite scores per input sentence, and
-  checking the file the file entry point writes (which the default config
+  checking the output file written by the file entry point (which the default config
   would otherwise drop in the working directory).
 - Fixed the transformed-sample dump filenames of `train`/`build_vocab` in
   `n_sample` mode: on Python 3.11+ the `str`-enum formatting change made
   them `<corpus>.CorpusName.SAMPLE.src` instead of `<corpus>.sample.src`
   (exposed by the new sample-dump journey).
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.7.0...0.7.1)
 
 ## 0.7.0
 
