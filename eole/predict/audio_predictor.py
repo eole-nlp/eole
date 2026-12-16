@@ -197,6 +197,12 @@ class AudioPredictor(Translator):
                 device=device,
             )
         self.tgt_file_prefix = "tgt" in batch
+        if batch["src"].is_cuda:
+            # Limit the Flash SDPA backend change to audio inference.
+            from torch.nn.attention import SDPBackend, sdpa_kernel
+
+            with sdpa_kernel([SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION]):
+                return Translator.predict_batch(self, batch, attn_debug, streamer)
         return Translator.predict_batch(self, batch, attn_debug, streamer)
 
     @staticmethod
@@ -332,7 +338,12 @@ class AudioPredictor(Translator):
         )
 
         sot_step = len(self._decoder_prefix_ids) - len(self._sot_sequence)
-        if step is not None and step == sot_step and self._no_speech_token_id is not None:
+        if (
+            len(self._fallback_temperatures) > 1
+            and step is not None
+            and step == sot_step
+            and self._no_speech_token_id is not None
+        ):
             self._no_speech_prob = log_probs[:, self._no_speech_token_id].exp().mean().item()
 
         # Suppression is skipped in two cases:
