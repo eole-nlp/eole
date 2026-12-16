@@ -5,7 +5,6 @@ engines whose serving path does not expose them."""
 import hashlib
 import json
 from statistics import median
-from time import perf_counter
 
 from benchmarks.translation.measure import percentile, timed
 
