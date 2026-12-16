@@ -423,7 +423,7 @@ EXPECTED_MODEL_CONFIG = {
         "num_experts_per_tok": 0,
         "num_shared_experts": 0,
         "parallel_residual": False,
-        "share_decoder_embeddings": False,
+        "share_decoder_embeddings": True,
         "shared_layer_norm": False,
         "sliding_window": 0,
         "transformer_ff": 128,
