@@ -268,15 +268,17 @@ def tensorify_audio(minibatch, device):
         device: Target device for tensors
 
     Returns:
-        Dictionary of batch tensors with audio-specific fields.
+        Dictionary of batch tensors with audio-specific fields. ``src``
+        carries one waveform tensor per example; timestamp-seeking groups
+        them into one decode batch.
     """
     tensor_batch = {}
     examples = [ex for ex, _ in minibatch]
     indices = [idx for _, idx in minibatch]
 
-    tensor_batch["src"] = examples[0]["src"]
+    tensor_batch["src"] = [ex["src"] for ex in examples]
     tensor_batch["src_type"] = "waveform"
-    tensor_batch["srclen"] = torch.tensor([examples[0]["src"].shape[0]], dtype=torch.long)
+    tensor_batch["srclen"] = torch.tensor([ex["src"].shape[0] for ex in examples], dtype=torch.long)
     tensor_batch["prefix_len"] = None
     tensor_batch["images"] = None
     tensor_batch["left_pad"] = False

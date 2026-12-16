@@ -521,15 +521,15 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         """Audio iteration with training and inference paths.
 
         Training/validation: sort by tgt length, batch, tensorify with mel+text.
-        Inference: yield one waveform at a time for timestamp-seeking.
+        Inference: group ``batch_size`` waveforms per batch for timestamp-seeking.
         """
         if self.task == CorpusTask.INFER:
             from eole.inputters.audio_utils import tensorify_audio
 
             for bucket, bucket_idx in self._bucketing():
                 indexed_bucket = [(ex, idx) for idx, ex in enumerate(bucket)]
-                for item in indexed_bucket:
-                    tensor_batch = tensorify_audio([item], self.device)
+                for minibatch in self._audio_batch_iter(indexed_bucket, self.batch_size):
+                    tensor_batch = tensorify_audio(minibatch, self.device)
                     yield (tensor_batch, bucket_idx)
         else:
             from eole.inputters.audio_utils import tensorify_audio_training
