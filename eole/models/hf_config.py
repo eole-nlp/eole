@@ -578,9 +578,9 @@ def build_config_dict(hf):
     _apply_rope_parameters(model_config, config)
     _validate_required_fields(model_config)
 
-    # Gemma 3 multimodal checkpoints can omit the tied output head and its config flag.
+    # Gemma 3 checkpoints can omit the tied output head and its config flag.
     tie_default = False
-    if arch == "Gemma3ForConditionalGeneration":
+    if arch in ("Gemma3ForConditionalGeneration", "Gemma3ForCausalLM"):
         tie_default = other_config.get("tie_word_embeddings", model_config["share_decoder_embeddings"])
     model_config["share_decoder_embeddings"] = config.get("tie_word_embeddings", tie_default)
 

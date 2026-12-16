@@ -53,7 +53,9 @@ def padded_batch(rows, pad, device):
 class EoleTranslator:
     """Feed the exact same rendered token IDs to the native greedy decoder."""
 
-    def __init__(self, path, tokenizer, limit, device="cuda:0", *, flash=False, context_length=4096):
+    def __init__(
+        self, path, tokenizer, limit, device="cuda:0", *, flash=False, context_length=4096, cpu_backend="native"
+    ):
         from eole.config.run import PredictConfig
         from eole.inference_engine import InferenceEnginePY
 
@@ -75,6 +77,7 @@ class EoleTranslator:
             max_length=limit,
             max_length_ratio=0,
             context_length=context_length,
+            cpu_backend=cpu_backend,
             prefill_cache_size=0,
             report_time=False,
         )
@@ -115,7 +118,7 @@ class HFTranslator:
             .to(device)
         )
 
-    def generate(self, rows):
+    def generate(self, rows, **cache_options):
         import torch
         from transformers import GenerationConfig
 
@@ -129,6 +132,7 @@ class HFTranslator:
             eos_token_id=self.stops,
             pad_token_id=self.pad,
             use_cache=True,
+            **cache_options,
         )
         # Eole configures process-wide CUDA backends. Restore SDPA choices for the reference run.
         from torch.nn.attention import SDPBackend, sdpa_kernel

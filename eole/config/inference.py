@@ -206,6 +206,11 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         default=None, description="Optional calibrated [K, V] scale pair for each decoder layer."
     )
 
+    cpu_backend: Literal["native", "onednn"] = Field(
+        default="native",
+        description="Linear projections for CPU inference. onednn requires FP32 and a system oneDNN shared library.",
+    )
+
     fp8_backend: Literal["native", "marlin"] = Field(
         default="native",
         description="FP8 projections in mixed compressed checkpoints: native W8A8 or "
