@@ -31,12 +31,20 @@ def summarize(report):
     return median(rates), median(times) * 1000, percentile(times, 0.95) * 1000, caps, stable
 
 
+def engine_label(report):
+    options = report.get("environment", {}).get("eole_options", {})
+    if report["engine"] == "eole" and options.get("cpu_backend") == "onednn":
+        return "eole (oneDNN)"
+    return report["engine"]
+
+
 def render(reports):
     spec = reports[0]["comparison"]
     seen = set()
     weights = {}
-    reference = "transformers" if any(r["engine"] == "transformers" for r in reports) else "ct2"
-    baselines = {r["batch"]: r["runs"][0]["ids"] for r in reports if r["engine"] == reference and r["runs"]}
+    engines = {engine_label(r) for r in reports}
+    reference = next(name for name in ("transformers", "ct2", "eole", "eole (oneDNN)", "vllm") if name in engines)
+    baselines = {r["batch"]: r["runs"][0]["ids"] for r in reports if engine_label(r) == reference and r["runs"]}
     lines = [
         "| Engine | Batch | Output tok/s | First pass tokens | p50 ms | p95 ms | "
         f"Cap hits | Stable IDs | Exact vs {reference} |",
@@ -46,6 +54,7 @@ def render(reports):
         name, batch = report["engine"], report["batch"]
         if report["comparison"] != spec or weights.setdefault(name, report["weights"]) != report["weights"]:
             raise ValueError("Mismatched inputs, settings, device or weights")
+        name = engine_label(report)
         if (name, batch) in seen:
             raise ValueError("Duplicate engine and batch")
         seen.add((name, batch))

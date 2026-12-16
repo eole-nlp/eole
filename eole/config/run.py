@@ -198,6 +198,10 @@ class PredictConfig(
         # Not sure we want to call this at every validation
         self._update_with_model_config()
         self.check_self_attn_backend()
+        if self.cpu_backend == "onednn" and (
+            self.engine != "eole" or self.gpu_ranks or self.compute_dtype != torch.float32
+        ):
+            raise ValueError("cpu_backend=onednn requires engine=eole, empty gpu_ranks and compute_dtype=fp32")
         if self.reranking:
             if self.reranking.return_n_best > self.n_best:
                 raise ValueError("reranking.return_n_best exceeds n_best")

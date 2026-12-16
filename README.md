@@ -37,6 +37,12 @@ Follow the [small translation tutorial](recipes/wmt17/README.md#run-the-small-ex
 to build a vocabulary, train a tiny English–German Transformer, and translate
 two sentences with the saved checkpoint. The example uses bundled data.
 
+For faster FP32 CPU prediction on supported machines, try
+`eole predict --cpu_backend onednn --compute_dtype fp32` with your usual
+model and input arguments and no GPU ranks. This optional backend uses
+the system oneDNN shared library for dense linear projections. PyTorch
+remains the default. See the [setup and CPU measurements](benchmarks/genai/README.md#use-onednn-in-eole).
+
 ### Quickstart: serve a small chat model
 
 Use an NVIDIA GPU and a Python environment with [compatible CUDA-enabled

@@ -113,7 +113,7 @@ def benchmark(args):
         from eole import __version__
 
         report["environment"]["eole_source_version"] = __version__
-        options = dict(flash=args.device != "cpu", context_length=CONTEXT)
+        options = dict(flash=args.device != "cpu", context_length=CONTEXT, cpu_backend=args.cpu_backend)
         report["environment"]["eole_options"] = dict(**options, mode=os.getenv("EOLE_COMPILE_MODE"))
     factory = CausalHF if args.engine == "transformers" else ENGINES[args.engine]
     start = perf_counter()
@@ -138,6 +138,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--models", required=True, type=Path)
     parser.add_argument("--engine", required=True, choices=ENGINES)
+    parser.add_argument("--cpu-backend", choices=("native", "onednn"), default="native")
     parser.add_argument("--batch", required=True, choices=(1, 4), type=int)
     parser.add_argument("--device", choices=("cpu", "cuda:0"), default="cuda:0")
     parser.add_argument("--profile", choices=["short", "essays"], help="Default: essays on CUDA, short on CPU")
@@ -145,6 +146,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
+    if args.cpu_backend == "onednn" and (args.engine != "eole" or args.device != "cpu"):
+        parser.error("--cpu-backend onednn requires Eole on CPU")
     args.profile = args.profile or ("short" if args.device == "cpu" else "essays")
     _, args.limit = workload(args.profile, args.limit)
     if args.device == "cpu" and (args.engine not in ("eole", "ct2") or args.batch != 1):

@@ -53,17 +53,27 @@ and do not establish a version-to-version regression.
 
 ## CPU · batch 1, FP32
 
-**Direct oneDNN SGEMM improved Eole throughput by 30.0%** on the
-Ryzen 9 5900X. Prepacking weights with PyTorch's oneDNN operators
-improved it by 25.0%. Both experimental paths matched the original
-Eole and CT2 token IDs on all 12 timed requests. CT2 remained fastest.
+On a Ryzen 9 5900X, **Eole with `cpu_backend=onednn` improved
+throughput by 23.7%** over native PyTorch in a matched rerun. Both
+backends used the same weights and prompt IDs, and returned identical
+token IDs on every timed request. The integrated backend enabled 183
+linear projections.
 
-| Engine and linear implementation | Output tok/s | Median request | Change vs native Eole |
+| Eole CPU backend | Output tok/s | Median request | Slowest request |
 |:--|--:|--:|--:|
-| CT2 4.9.2, default oneDNN | 9.72 | 6.55 s | +50.4% |
-| Eole, native PyTorch | 6.47 | 9.89 s | baseline |
-| Eole, PyTorch prepacked linear | 8.08 | 7.92 s | +25.0% |
-| Eole, direct oneDNN SGEMM | 8.41 | 7.61 s | +30.0% |
+| `native` | 6.38 | 10.04 s | 10.46 s |
+| `onednn` | 7.89 | 8.04 s | 8.34 s |
+
+For comparison, the earlier experiments used benchmark-only projection
+overrides. Use the integrated results above when estimating prediction
+performance.
+
+| Earlier CPU experiment | Output tok/s | Median request |
+|:--|--:|--:|
+| CT2 4.9.2, default oneDNN | 9.72 | 6.55 s |
+| Eole, native PyTorch | 6.47 | 9.89 s |
+| Eole, PyTorch prepacked linear | 8.08 | 7.92 s |
+| Eole, direct oneDNN SGEMM | 8.41 | 7.61 s |
 
 These are separate runs of the **short** workload with identical prompts,
 weights, 12 OpenMP threads and CUDA hidden. The original four prompts
@@ -100,13 +110,37 @@ three timed requests. Compare rates within this table.
 
 The decoder-only change improved throughput more than replacing just
 the vocabulary projection. Changing both gave the best result. Fusion
-alone was within run-to-run variation. For this CPU the first candidate
-for an optimized Eole path is FP32 oneDNN across the decoder and output
-head, with the original tied weight kept for embedding lookup. The
-direct experiment calls the system oneDNN library from Python. The
-packed experiment keeps extra copies of the weights. Neither path is
-enabled in Eole itself. Test more CPU models, thread counts, batch
-sizes and memory costs before choosing a default.
+alone was within run-to-run variation. The packed experiment keeps extra copies of
+the weights. The opt-in Eole backend uses direct SGEMM and keeps the
+original weight for both embedding lookup and vocabulary projection.
+
+### Use oneDNN in Eole
+
+The default `cpu_backend: native` needs no extra library. For eager FP32
+CPU prediction, install a system oneDNN runtime exporting `dnnl_sgemm`.
+PyTorch's built-in MKLDNN support alone does not provide this shared
+library. If discovery fails, set `EOLE_ONEDNN_LIBRARY` to the absolute path
+of a trusted oneDNN library before starting Python. Explicitly requesting
+oneDNN without a usable library raises an error at model setup.
+
+```yaml
+engine: eole
+gpu_ranks: []
+compute_dtype: fp32
+cpu_backend: onednn
+```
+
+The equivalent prediction flags are `--cpu_backend onednn --compute_dtype fp32`.
+Only plain FP32 CPU linear layers are eligible. Custom projections, gradient
+tracking and autocast retain PyTorch's implementation. Check the startup
+log for the number of enabled projections. The benchmark runner below
+selects the same backend as prediction, using the converted weights from
+the reproduction steps.
+
+```bash
+DEVICE=cpu OMP_NUM_THREADS=12 EOLE_CPU_BACKEND=onednn RESULTS="$PWD/gemma-onednn" \
+  bash benchmarks/genai/compare.sh
+```
 
 ## Equal context, different cache layouts
 
@@ -243,7 +277,7 @@ replays the original four-prompt CPU workload. Compare generated IDs
 in the JSON files as well as rates. A change in the order of floating
 point operations can change greedy output even when weights match.
 
-To repeat the two longer CPU checks in the table above, use
+To repeat the two longer experimental CPU checks, use
 
 ```bash
 python -m benchmarks.genai.cpu --models "$MODELS" --output cpu-validation \

@@ -1,7 +1,6 @@
 """Experimental, process-local FP32 CPU projection benchmarks for Gemma 3 1B."""
 
 import argparse
-import ctypes
 import gc
 import json
 from pathlib import Path
@@ -13,30 +12,8 @@ import torch
 from benchmarks.genai.run import SHORT_PROMPTS, measure
 from benchmarks.translation.engines import CTranslate2Translator
 from benchmarks.translation.run import environment
+from eole.modules.onednn import load_sgemm
 from recipes.translategemma.translate import EoleTranslator
-
-
-def sgemm(library):
-    """Use oneDNN's row-major FP32 GEMM for X @ W.T, without repacking W."""
-    fn = ctypes.CDLL(str(library.resolve(strict=True))).dnnl_sgemm
-    dim, scalar, ptr = ctypes.c_int64, ctypes.c_float, ctypes.c_void_p
-    fn.argtypes = [ctypes.c_char, ctypes.c_char, dim, dim, dim, scalar, ptr, dim, ptr, dim, scalar, ptr, dim]
-    fn.restype = ctypes.c_int
-
-    def project(x, weight):
-        if any(t.device.type != "cpu" or t.dtype != torch.float32 or not t.is_contiguous() for t in (x, weight)):
-            raise ValueError("Expected contiguous CPU FP32 inputs")
-        m, k = x.shape
-        n, width = weight.shape
-        if width != k or min(m, n, k) < 1:
-            raise ValueError("Incompatible projection dimensions")
-        out = x.new_empty(m, n)
-        status = fn(b"N", b"T", m, n, k, 1, x.data_ptr(), k, weight.data_ptr(), k, 0, out.data_ptr(), n)
-        if status:
-            raise RuntimeError(f"oneDNN SGEMM failed with status {status}")
-        return out
-
-    return project
 
 
 def projection(weight, kind, gemm):
@@ -112,7 +89,7 @@ def main():
     args = parser.parse_args()
     if args.output.exists() or not 1 <= args.limit <= 256 or args.repeats < 1:
         parser.error("Use a fresh output directory, 1–256 tokens and positive repeats")
-    gemm = sgemm(args.dnnl) if args.dnnl else None
+    gemm = load_sgemm(args.dnnl.resolve(strict=True)) if args.dnnl else None
     variants = {"ct2": None, "native": ("native", "all", False), "fused": ("native", "all", True)}
     for kind in ("mkldnn", "packed", "sgemm"):
         if kind == "sgemm" and not gemm:

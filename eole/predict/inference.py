@@ -269,6 +269,11 @@ def prepare_inference_projections(model, config):
     _prepare_marlin_fp8(model, config)
     # Release native dense/head weights before allocating bounded expert banks.
     prepare_hybrid_experts(model, config)
+    if getattr(config, "cpu_backend", "native") == "onednn":
+        from eole.modules.onednn import prepare_onednn
+
+        count = prepare_onednn(model)
+        logger.info("oneDNN CPU FP32 linear projections: %d", count)
     if dense_quantization != "none":
         logger.info("Runtime %s decoder projections: %d (group size 32)", dense_quantization, dense_count)
 

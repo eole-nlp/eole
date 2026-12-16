@@ -26,19 +26,24 @@ reports=()
 for batch in "${batches[@]}"; do
     for engine in "${engines[@]}"; do
         compile=0
+        engine_options=()
         case "$engine" in
             ct2) py=${CT2_PYTHON:-python} ;;
             transformers) py=${HF_PYTHON:-python} ;;
             vllm) py=${VLLM_PYTHON:-python} ;;
             eole)
                 py=${EOLE_PYTHON:-python}
-                if [[ $device == cuda:0 ]]; then compile=1; fi
+                if [[ $device == cuda:0 ]]; then
+                    compile=1
+                else
+                    engine_options+=(--cpu-backend "${EOLE_CPU_BACKEND:-native}")
+                fi
                 ;;
         esac
         file="$RESULTS/$engine-bs$batch.json"
         EOLE_TORCH_COMPILE="$compile" EOLE_COMPILE_MODE=0 "$py" -m benchmarks.genai.run \
             --models "$MODELS" --device "$device" --batch "$batch" --engine "$engine" \
-            "${options[@]}" --repeats "${REPEATS:-3}" --output "$file"
+            "${options[@]}" "${engine_options[@]}" --repeats "${REPEATS:-3}" --output "$file"
         reports+=("$file")
     done
 done

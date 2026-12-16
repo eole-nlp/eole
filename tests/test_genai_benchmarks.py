@@ -49,6 +49,10 @@ def test_weighted_rate_and_comparison():
     run = dict(seconds=[1, 1, 1, 5], ids=[[3, 4]] * 4)
     profile = dict(engine="ct2", batch=1, runs=[run], comparison=spec, weights={})
     assert summarize(profile) == (1, 1000, 5000, 4, True)
+    native = dict(profile, engine="eole")
+    optimized = dict(native, environment={"eole_options": {"cpu_backend": "onednn"}})
+    assert "eole (oneDNN)" in render([profile, native, optimized])
+    assert "Exact vs eole |" in render([optimized, native])
     with pytest.raises(ValueError, match="Duplicate"):
         render([profile, profile])
     with pytest.raises(ValueError, match="Mismatched"):
