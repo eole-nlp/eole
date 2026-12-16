@@ -135,7 +135,8 @@ setup(
         "safetensors",
         "sentencepiece>=0.1.94,<=0.2.2",
         "subword-nmt>=0.3.7",
-        "tokenizers",
+        # 1.0 removed Tokenizer.encode, decode and enable_truncation.
+        "tokenizers<1",
         f"torch{_TORCH_REQUIREMENT}",
         "torch-optimi",
         "uvicorn",
