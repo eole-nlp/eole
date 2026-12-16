@@ -78,6 +78,11 @@ class DecodingConfig(Config):
         "Set to 0 to disable ratio-based length capping.",
         ge=0,
     )
+    decode_cuda_graph: bool = Field(
+        default=False,
+        description="Experimental request-local CUDA graph for greedy Whisper decoding "
+        "with static FlashAttention caches in compile mode 0 or 2.",
+    )
     context_length: int = Field(
         default=0,
         description="Maximum context length (prefill + generated tokens). "

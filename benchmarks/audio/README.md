@@ -160,3 +160,18 @@ profile that compares chunking strategies, and a second model family
 integrated in Eole. CTranslate2 supports only Whisper for audio and vLLM
 serves Cohere's model from a separate weights repository, so the engine
 columns for a second model differ from Whisper's.
+
+## Experimental Whisper graph replay
+
+Use `EOLE_PROFILE=mode0` for decoder-level compilation or `EOLE_PROFILE=mode2`
+for layer-level compilation. Both enable Inductor CUDA graphs. For an A/B
+comparison run the same sweep twice with different output directories,
+setting `EOLE_DECODE_GRAPH=1` for the second sweep. The equivalent single-run
+flag is `--eole-decode-graph` with `--eole-flash` and compilation enabled.
+
+The predictor option `decode_cuda_graph` defaults to false. Explicit replay
+requires greedy decoding, static FlashAttention caches and prefilled encoder
+KV in every layer. Returning attention or using a coverage penalty disables
+replay. A new request resets the graph, so capture cost is included in warm
+throughput. The benchmark reports successful capture count including warmups
+and rejects requests that never captured or hit capture failures.

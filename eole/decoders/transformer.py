@@ -397,7 +397,7 @@ class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, Decod
             and emb.is_contiguous()
             and self.flash
             and not self.dynamic_shapes
-            and not self.with_cross_attn
+            and (not self.with_cross_attn or getattr(self, "_cross_cache_active", False))
             and not self._speculative_forward
             and self.cache_seqlens is not None
             and isinstance(mask, torch.Tensor)
