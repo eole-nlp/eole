@@ -188,6 +188,20 @@ class AudioPredictor(Translator):
 
     def predict_batch(self, batch, attn_debug, streamer=None):
         """Override to inject decoder prefix tensor into batch."""
+        # Each step consumes one decoder position, including the forced
+        # prefix after the start token. Do not count the prefix twice.
+        capacity = getattr(self.model.decoder, "kvcache_maxsize", None)
+        if capacity is not None and self.max_length > capacity:
+            raise ValueError(
+                f"Whisper max_length ({self.max_length}) exceeds decoder capacity ({capacity}). "
+                "Reduce max_length or increase context_length within the learned position limit."
+            )
+        prefix_length = batch["tgt"].size(1) if "tgt" in batch else len(self._decoder_prefix_ids)
+        if prefix_length > self.max_length:
+            raise ValueError(
+                f"Whisper prefix length ({prefix_length}) leaves no room for generation "
+                f"with max_length={self.max_length}."
+            )
         if "tgt" not in batch and len(self._decoder_prefix_ids) > 1:
             device = batch["src"].device
             batch_size = len(batch["srclen"])

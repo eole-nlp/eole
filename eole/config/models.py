@@ -1140,6 +1140,17 @@ class WhisperModelConfig(TransformerConfig, BaseModelConfig):
     _architecture_name: ClassVar[str] = "whisper"
     _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("audio", "transformer")
 
+    @model_validator(mode="after")
+    def _bound_decoder_positions(self):
+        # Older Whisper conversions store the target limit on the learned
+        # embeddings, leaving the generic 8192-position decoder default.
+        # Apply the bound when loading as well as converting checkpoints.
+        if self.embeddings.position_encoding_type == PositionEncodingType.Learned:
+            positions = self.embeddings.n_positions
+            if positions is not None and 0 < positions < self.decoder.max_position_embeddings:
+                self.decoder.max_position_embeddings = positions
+        return self
+
 
 class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
     """

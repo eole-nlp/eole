@@ -44,6 +44,15 @@ A change in the order of floating point operations (compile, fused kernels,
 BF16) can change greedy token choices even with identical weights; inspect
 transcripts rather than expecting bit-equality across engines.
 
+### Whisper decoder capacity
+
+Eole bounds the decoder KV cache by the learned target positions, typically
+448, including for previously converted checkpoints. The encoder still sees
+the full audio window. A smaller `context_length` can further limit the cache.
+Keep `max_length` within that capacity. Eole counts forced tokens after the
+start token toward `max_length`, so the benchmark adds three forced steps to
+the generated token budget for the standard four-token prefix.
+
 ### Batched audio and Eole
 
 The benchmark pads each clip independently and calls AudioPredictor.predict_batch

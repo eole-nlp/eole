@@ -69,3 +69,25 @@ def test_audio_warmup_skips_repeated_shape(monkeypatch):
     p._warmup_compile_translation(strategy, memory, None)
     mask = decoder._forward_eager.call_args.kwargs["src_pad_mask"]
     assert mask.tolist() == [[[False, False, True, True]], [[False, False, False, False]]]
+
+
+def test_whisper_length_includes_forced_tokens():
+    import pytest
+
+    p = predictor()
+    p.model.decoder = Mock(kvcache_maxsize=8)
+    p._decoder_prefix_ids = [1, 2, 3, 4]
+    p.max_length = 8
+    batch = {"src": torch.zeros(1, 80, 10), "srclen": torch.tensor([10])}
+    with patch("eole.predict.translator.Translator.predict_batch") as translate:
+        p.predict_batch(batch, attn_debug=False)
+        translate.assert_called_once()
+        assert batch["tgt"].tolist() == [[1, 2, 3, 4]]
+        p.max_length = 9
+        with pytest.raises(ValueError, match="exceeds decoder capacity"):
+            p.predict_batch(batch, attn_debug=False)
+        p.max_length = 8
+        batch["tgt"] = torch.ones(1, 9, dtype=torch.long)
+        with pytest.raises(ValueError, match="prefix length"):
+            p.predict_batch(batch, attn_debug=False)
+        translate.assert_called_once()

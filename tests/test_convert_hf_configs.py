@@ -670,6 +670,40 @@ class ConvertHFConfigTest(unittest.TestCase):
                 self.assertEqual(training, PLAIN_TRAINING)
                 self.assertEqual(params, ["weight", "bias"])
 
+    def test_whisper_decoder_capacity_on_conversion_and_reload(self):
+        import torch
+        from eole.config import recursive_model_fields_set
+        from eole.config.inference import InferenceConfig
+        from eole.config.models import WhisperModelConfig
+        from eole.decoders.transformer import TransformerDecoder
+
+        raw, _, _ = self.convert(dict(WHISPER, max_target_positions=96))
+        converted = WhisperModelConfig(**raw)
+        self.assertEqual(converted.decoder.max_position_embeddings, 96)
+        self.assertEqual(converted.encoder.max_source_positions, 1500)
+
+        # Older serialized checkpoints also set the generic limit explicitly.
+        saved = recursive_model_fields_set(converted)
+        self.assertEqual(saved["decoder"]["max_position_embeddings"], 96)
+        saved["decoder"]["max_position_embeddings"] = 8192
+        restored = WhisperModelConfig(**saved)
+        self.assertEqual(restored.decoder.max_position_embeddings, 96)
+        restored.decoder.with_cross_attn = True  # Set by the encoder-decoder model builder.
+        for context, expected in [(0, 96), (64, 64)]:
+            running = InferenceConfig(context_length=context, dynamic_shapes=False)
+            decoder = TransformerDecoder(restored.decoder, running_config=running).eval()
+            with torch.no_grad():
+                decoder._init_cache(
+                    torch.zeros(1, 1, 64), torch.zeros(1, 1, 1, dtype=torch.bool), enc_out=torch.zeros(1, 120, 64)
+                )
+            layer = decoder.transformer_layers[0]
+            self.assertEqual(layer.self_attn.kcache.size(1), expected)
+            self.assertEqual(layer.context_attn.kcache.size(1), 120)
+        with self.assertRaisesRegex(ValueError, "context_length"):
+            TransformerDecoder(restored.decoder, running_config=InferenceConfig(context_length=97))
+        saved["decoder"]["max_position_embeddings"] = 80
+        self.assertEqual(WhisperModelConfig(**saved).decoder.max_position_embeddings, 80)
+
     def test_quantized_configs_pin_their_training_config(self):
         # A real conversion has already loaded the architecture's key map.
         KEY_MAPS["LlamaForCausalLM"]
