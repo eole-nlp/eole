@@ -14,8 +14,9 @@ is out of scope for this profile and belongs to a separate long-form run.
 
 At batch 8, Eole and CTranslate2 (CT2) were within 1% on small. Eole's
 median throughput was 14.1% higher on medium and 11.5% higher on large-v3.
-CT2 used less GPU memory on all three models. Eole had slightly lower word
-error rate (WER) on small and slightly higher WER on medium and large-v3.
+At this batch size CT2 used less GPU memory on all three models. Eole had
+slightly lower word error rate (WER) on small and slightly higher WER on
+medium and large-v3.
 
 These measurements cover **64 FLEURS en_us clips (610.56 seconds)** on one
 RTX 5090. Both engines used BF16, greedy decoding and the same no-timestamps
@@ -29,11 +30,11 @@ pooled across measured batches and include feature extraction through text
 decoding. Peak MiB is sampled whole-device usage. WER uses Whisper English
 normalization. A difference of a few words can move WER on this small sample.
 
-### Batch 8 with automatic Whisper cache sizing
+At both batch sizes, Eole automatically sized the decoder cache to 448
+positions using [#635](https://github.com/eole-nlp/eole/pull/635). No context
+override was set.
 
-Eole used the 448-position decoder cache from [#635](https://github.com/eole-nlp/eole/pull/635)
-without a context override. All 64 transcripts per model matched the earlier
-Eole batch-8 results with the larger cache.
+### Batch 8
 
 | Whisper model | Engine | RTFx | Files/s | p50 ms | p95 ms | Peak MiB | WER % |
 |:--|:--|--:|--:|--:|--:|--:|--:|
@@ -49,21 +50,21 @@ An earlier CT2 large-v3 run on the same clips reached 150.8 RTFx, which
 would put Eole's lead at about 2% for that comparison. Treat the percentages
 above as observations for this workload.
 
-### Batch 1 before the cache change
+### Batch 1
 
-These earlier Eole measurements used the 8,192-position cache from
-[#634](https://github.com/eole-nlp/eole/pull/634). They provide a historical
-reference. Comparing these tables mixes changes in batch size and cache
-capacity, so the ratio does not isolate the effect of batching.
+Eole's median throughput was 8.5% lower than CT2's on small, 6.6% higher
+on medium and 3.0% higher on large-v3. Both engines had the same WER on
+medium and large-v3. Eole's throughput increased by 2.46× on small, 2.54×
+on medium and 2.02× on large-v3 when moving from batch 1 to batch 8.
 
 | Whisper model | Engine | RTFx | Files/s | p50 ms | p95 ms | Peak MiB | WER % |
 |:--|:--|--:|--:|--:|--:|--:|--:|
-| small | Eole | 178.61 | 18.72 | 50.5 | 72.5 | 2,248 | 5.57 |
-| small | CT2 | 201.55 | 21.13 | 44.8 | 65.8 | 1,802 | 5.64 |
-| medium | Eole | 102.23 | 10.72 | 87.6 | 126.1 | 3,792 | 3.85 |
-| medium | CT2 | 101.36 | 10.62 | 89.0 | 127.3 | 3,146 | 3.85 |
-| large-v3 | Eole | 68.91 | 7.22 | 133.1 | 191.1 | 6,252 | 3.71 |
-| large-v3 | CT2 | 73.25 | 7.68 | 125.3 | 178.9 | 5,034 | 3.71 |
+| small | Eole | 182.01 | 19.08 | 50.0 | 69.9 | 1,947 | 5.57 |
+| small | CT2 | 199.03 | 20.86 | 45.3 | 65.0 | 1,802 | 5.64 |
+| medium | Eole | 107.91 | 11.31 | 84.4 | 120.5 | 3,068 | 3.85 |
+| medium | CT2 | 101.26 | 10.61 | 89.4 | 128.1 | 3,146 | 3.85 |
+| large-v3 | Eole | 76.06 | 7.97 | 118.3 | 170.8 | 4,836 | 3.71 |
+| large-v3 | CT2 | 73.88 | 7.74 | 123.0 | 173.7 | 5,066 | 3.71 |
 
 ## Engines
 
