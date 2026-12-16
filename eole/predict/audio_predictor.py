@@ -78,12 +78,6 @@ class AudioPredictor(Translator):
                 f"AudioPredictor requires data_type='audio', got '{config.data_type}'. Check your model config."
             )
 
-        if config.batch_size > 1:
-            self._log(
-                "INFO: batch_size > 1 is ignored for audio; "
-                "files are processed sequentially in timestamp-seeking mode."
-            )
-
         self.suppress_tokens = getattr(model_config, "suppress_tokens", None) or []
         self.begin_suppress_tokens = getattr(model_config, "begin_suppress_tokens", None) or []
         self.no_timestamps_token_id = getattr(model_config, "no_timestamps_token_id", None)
@@ -179,6 +173,19 @@ class AudioPredictor(Translator):
         self._tgt_start_with = self._decoder_prefix_ids[0]
         self.max_length_ratio = 0
 
+        if config.batch_size > 1 and not self._can_batch_audio():
+            self._log(
+                "Decoding files sequentially. Audio batching requires condition_on_previous_text=False, "
+                "no word timestamps and a single fallback temperature (e.g. [0.0])."
+            )
+
+    def _can_batch_audio(self):
+        return (
+            not self.condition_on_previous_text
+            and self.timestamps_output != "word"
+            and len(self._fallback_temperatures) <= 1
+        )
+
     def predict_batch(self, batch, attn_debug, streamer=None):
         """Override to inject decoder prefix tensor into batch."""
         if "tgt" not in batch and len(self._decoder_prefix_ids) > 1:
@@ -212,14 +219,14 @@ class AudioPredictor(Translator):
             for k, v in saved.items():
                 setattr(self, k, v)
 
-    def _extract_result(self, results):
+    def _extract_result(self, results, row=0):
         """Extract decoded tokens, score, and logprob stats from predict_batch output."""
-        token_ids = results["predictions"][0][0].tolist()
+        token_ids = results["predictions"][row][0].tolist()
         prefix_strip = len(self._decoder_prefix_ids) - 1
         token_ids = token_ids[prefix_strip:]
-        raw_score = results["scores"][0][0]
+        raw_score = results["scores"][row][0]
         score = float(raw_score) if hasattr(raw_score, "item") else raw_score
-        n_tok = results["n_text_tokens"][0][0]
+        n_tok = results["n_text_tokens"][row][0]
         return token_ids, score, n_tok
 
     def _decode_with_fallback(self, batch):
@@ -290,6 +297,20 @@ class AudioPredictor(Translator):
                 self._log(f"Fallback: t={t} failed ({', '.join(reasons)}), retrying at t={temperatures[i + 1]}")
 
         return best_token_ids, best_score
+
+    def _decode_with_fallback_batch(self, batch):
+        """Decode a batch of windows once, returning per-row (token_ids, score).
+
+        The temperature-fallback ladder is per file and re-runs the whole
+        request, so batched decoding is only used with a single temperature
+        and makes exactly one call.
+        """
+        results = self.predict_batch(batch, attn_debug=False)
+        rows = []
+        for row in range(len(batch["srclen"])):
+            token_ids, score, _ = self._extract_result(results, row=row)
+            rows.append((token_ids, score))
+        return rows
 
     def _decode_and_generate(
         self,
@@ -364,31 +385,45 @@ class AudioPredictor(Translator):
 
         for batch, bucket_idx in infer_iter:
             if batch.get("src_type") == "waveform":
-                waveform = batch["src"]
-                segments, word_segments = self._predict_with_timestamps(waveform, device)
-                if segments:
-                    avg_score = sum(seg["score"] for seg in segments) / len(segments)
-                else:
-                    avg_score = 0.0
+                waveforms = batch["src"]
+                files = batch.get("audio_file", ["?"] * len(waveforms))
 
-                if self.timestamps_output == "segment":
-                    all_predictions.append([json.dumps(segments)])
-                elif self.timestamps_output == "word":
-                    if self.word_timestamp_heads is None:
-                        raise ValueError(
-                            "Word-level timestamps require word_timestamp_heads "
-                            "in the model config. This model may not "
-                            "support word-level timestamps."
-                        )
-                    all_predictions.append([json.dumps(word_segments)])
-                else:
-                    text = " ".join(seg["text"] for seg in segments)
-                    all_predictions.append([text])
-                all_scores.append([avg_score])
-                all_estim.append([1.0])
+                def record(segments, word_segments, file_label):
+                    if segments:
+                        avg_score = sum(seg["score"] for seg in segments) / len(segments)
+                    else:
+                        avg_score = 0.0
 
-                if self.verbose:
-                    self._log(f"Transcribed {len(segments)} segments from {batch.get('audio_file', ['?'])[0]}")
+                    if self.timestamps_output == "segment":
+                        all_predictions.append([json.dumps(segments)])
+                    elif self.timestamps_output == "word":
+                        if self.word_timestamp_heads is None:
+                            raise ValueError(
+                                "Word-level timestamps require word_timestamp_heads "
+                                "in the model config. This model may not "
+                                "support word-level timestamps."
+                            )
+                        all_predictions.append([json.dumps(word_segments)])
+                    else:
+                        text = " ".join(seg["text"] for seg in segments)
+                        all_predictions.append([text])
+                    all_scores.append([avg_score])
+                    all_estim.append([1.0])
+
+                    if self.verbose:
+                        self._log(f"Transcribed {len(segments)} segments from {file_label}")
+
+                # Batched timestamp-seeking needs one uniform decoder prefix
+                # per row: previous-text conditioning, word timestamps and the
+                # per-file temperature ladder stay on the sequential path.
+                batched = len(waveforms) > 1 and self._can_batch_audio()
+                if batched:
+                    for segments, file_label in zip(self._predict_with_timestamps_batched(waveforms, device), files):
+                        record(segments, [], file_label)
+                else:
+                    for waveform, file_label in zip(waveforms, files):
+                        segments, word_segments = self._predict_with_timestamps(waveform, device)
+                        record(segments, word_segments, file_label)
             else:
                 # Prepend the consumed batch back onto the iterator
                 restored_iter = itertools.chain([(batch, bucket_idx)], infer_iter)
@@ -508,6 +543,75 @@ class AudioPredictor(Translator):
             word_segments[-1]["end"] = audio_duration
 
         return all_segments, word_segments
+
+    def _predict_with_timestamps_batched(self, waveforms, device):
+        """Batched timestamp-seeking transcription.
+
+        Decodes the still-active files together, one chunk window per row.
+        Every row advances by its own timestamp-derived seek delta; rows that
+        run out of audio leave the batch. All rows share the static decoder
+        prefix, so this path requires condition_on_previous_text=False (the
+        sequential path keeps full conditioning support).
+
+        Args:
+            waveforms: list of 1D float tensors of audio samples
+            device: torch device for model inference
+
+        Returns:
+            List (one entry per input file) of segment lists, each segment a
+            {"start", "end", "text", "score"} dict.
+        """
+        if self.no_timestamps_token_id is None:
+            raise ValueError("Timestamp-seeking mode requires no_timestamps_token_id in the model config.")
+        token_beg = self.no_timestamps_token_id + 1
+        dtype = next(self.model.parameters()).dtype
+
+        totals = [waveform.shape[0] for waveform in waveforms]
+        seeks = [0] * len(waveforms)
+        segments_per_file = [[] for _ in waveforms]
+
+        while True:
+            active = [i for i, seek in enumerate(seeks) if seek < totals[i]]
+            if not active:
+                break
+
+            chunks = []
+            for i in active:
+                chunk = waveforms[i][seeks[i] : seeks[i] + self.chunk_samples]
+                if chunk.shape[0] < self.chunk_samples:
+                    chunk = torch.nn.functional.pad(chunk, (0, self.chunk_samples - chunk.shape[0]))
+                chunks.append(chunk)
+
+            mel = log_mel_spectrogram(
+                torch.stack(chunks),
+                self._mel_transform,
+                n_frames=self.n_frames,
+            )
+            batch = {
+                "src": mel.to(device=device, dtype=dtype),
+                "srclen": torch.full((len(active),), self.n_frames, dtype=torch.long, device=device),
+            }
+
+            with torch.no_grad():
+                decoded_rows = self._decode_with_fallback_batch(batch)
+
+            for row, i in enumerate(active):
+                token_ids, score = decoded_rows[row]
+                segments, seek_delta = self._parse_timestamp_tokens(token_ids, seeks[i], token_beg)
+                for seg in segments:
+                    seg["score"] = score
+                segments_per_file[i].extend(segments)
+                if seek_delta <= 0:
+                    seek_delta = self.chunk_samples
+                seeks[i] += seek_delta
+
+        # Clamp each file's last segment end to its actual audio duration
+        for i, segments in enumerate(segments_per_file):
+            audio_duration = round(totals[i] / self.sample_rate, 2)
+            if segments and segments[-1]["end"] > audio_duration:
+                segments[-1]["end"] = audio_duration
+
+        return segments_per_file
 
     def _build_conditioned_prefix(self, prev_tokens):
         """Build decoder prefix with previous text conditioning.
