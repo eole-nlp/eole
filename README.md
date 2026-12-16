@@ -189,7 +189,7 @@ also be used [directly for inference](recipes/hf/README.md); conversion creates 
 
 ## Performance and reproducibility
 
-See the [inference benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) for example scripts and historical results (with incomplete environment metadata), and the [compilation guide](https://github.com/eole-nlp/eole/blob/main/TORCHCOMPILE_README.md) for
+See the [inference benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) for Gemma 3 1B GPU and CPU results and reproduction scripts, and the [compilation guide](https://github.com/eole-nlp/eole/blob/main/TORCHCOMPILE_README.md) for
 `torch.compile` configuration. Separate compilation/warmup from repeated warm
 runs. Throughput depends on model, precision, prompt length, generation length,
 and batch size; benchmark results are not a universal ranking of engines.
