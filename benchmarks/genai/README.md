@@ -53,16 +53,23 @@ and do not establish a version-to-version regression.
 
 ## CPU · batch 1, FP32
 
-On a Ryzen 9 5900X, **Eole with `cpu_backend=onednn` improved
-throughput by 23.7%** over native PyTorch in a matched rerun. Both
-backends used the same weights and prompt IDs, and returned identical
-token IDs on every timed request. The integrated backend enabled 183
-linear projections.
+On a Ryzen 9 5900X, **Eole with `cpu_backend=onednn` reached 8.27
+tokens/s on the rerun**, 29.7% above the original native PyTorch
+baseline. The first oneDNN run was 23.7% faster than that same baseline.
+All runs used identical weights and prompt IDs and returned identical
+token IDs on every timed request. The integrated backend enabled direct
+oneDNN SGEMM on 183 linear projections.
 
 | Eole CPU backend | Output tok/s | Median request | Slowest request |
 |:--|--:|--:|--:|
 | `native` | 6.38 | 10.04 s | 10.46 s |
-| `onednn` | 7.89 | 8.04 s | 8.34 s |
+| `onednn` first run | 7.89 | 8.04 s | 8.34 s |
+| `onednn` rerun | 8.27 | 7.71 s | 7.89 s |
+
+The rerun measured 8.18, 8.32 and 8.27 tokens/s over three passes.
+Other processes used about two logical cores on average during sampling.
+We did not measure background load during the first run, so the cause
+of the difference is uncertain. Percentage changes use unrounded rates.
 
 For comparison, the earlier experiments used benchmark-only projection
 overrides. Use the integrated results above when estimating prediction
