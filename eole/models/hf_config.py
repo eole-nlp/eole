@@ -578,10 +578,16 @@ def build_config_dict(hf):
     _apply_rope_parameters(model_config, config)
     _validate_required_fields(model_config)
 
-    # Gemma 3 checkpoints can omit the tied output head and its config flag.
+    # Some checkpoints omit the tied output head and its config flag. Both
+    # Gemma 3 and Whisper tie the vocabulary projection to the embeddings:
+    # their safetensors commonly ship no separate output weight at all.
     tie_default = False
     if arch in ("Gemma3ForConditionalGeneration", "Gemma3ForCausalLM"):
         tie_default = other_config.get("tie_word_embeddings", model_config["share_decoder_embeddings"])
+    if arch == "WhisperForConditionalGeneration":
+        # proj_out is tied to the decoder embeddings in every Whisper model;
+        # the config usually does not carry tie_word_embeddings.
+        tie_default = True
     model_config["share_decoder_embeddings"] = config.get("tie_word_embeddings", tie_default)
 
     # quantization_config may be at the top level (e.g. Qwen3_5MoeForConditionalGeneration)

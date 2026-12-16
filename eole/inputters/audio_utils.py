@@ -237,21 +237,24 @@ def log_mel_spectrogram(audio, mel_transform, n_frames):
     """Compute Whisper-style log-mel spectrogram for audio preprocessing.
 
     Args:
-        audio: 1D tensor of audio samples (already padded/trimmed to chunk size)
+        audio: 1D tensor of audio samples (already padded/trimmed to chunk
+            size), or a 2D batch ``(batch, samples)`` of such chunks.
         mel_transform: callable mel spectrogram transform
         n_frames: expected number of mel frames to output
 
     Returns:
-        Log-mel spectrogram tensor of shape (n_mels, n_frames).
+        Log-mel spectrogram tensor of shape ``(n_mels, n_frames)`` for one
+        clip, or ``(batch, n_mels, n_frames)`` for a batch.
     """
     mel = mel_transform(audio)
     # With centered STFT, a 30s Whisper chunk produces 3001 frames. Whisper
     # models expect 3000 frames, so this truncation is intentional.
-    mel = mel[:, :n_frames]
+    mel = mel[..., :n_frames]
     # Whisper log-mel normalization (from OpenAI reference implementation):
-    # clamp, log10, cap at 8 dB below peak, then shift/scale to ~[-1, 1]
+    # Clip at 80 dB below each clip's peak across mel bins and frames.
     log_spec = torch.clamp(mel, min=1e-10).log10()
-    log_spec = torch.maximum(log_spec, log_spec.max() - 8.0)
+    peak = log_spec.amax(dim=(-2, -1), keepdim=True)
+    log_spec = torch.maximum(log_spec, peak - 8.0)
     log_spec = (log_spec + 4.0) / 4.0
 
     return log_spec
