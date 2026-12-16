@@ -62,6 +62,7 @@ class EoleTranscriber:
         flash=False,
         cpu_backend="native",
         prefix=None,
+        decode_graph=False,
     ):
         from eole.config.run import PredictConfig
         from eole.inference_engine import InferenceEnginePY
@@ -82,6 +83,7 @@ class EoleTranscriber:
             batch_type="sents",
             batch_size=batch_size,
             beam_size=1,
+            decode_cuda_graph=decode_graph,
             length_penalty="none",
             max_length=limit + len(prefix) - 1,
             max_length_ratio=0,

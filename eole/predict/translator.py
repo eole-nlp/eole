@@ -121,6 +121,9 @@ class Translator(Inference):
         parallel_paths = decode_strategy.parallel_paths  # beam_size
         batch_size = len(batch["srclen"])
 
+        # Teacher-forced scoring must never replay a previous request.
+        self.model.decoder._decode_graph_request_allowed = False
+
         # (1) Run the encoder on the src.
         beg_time = None
         if self.report_time:
@@ -141,6 +144,16 @@ class Translator(Inference):
 
         # (2) prep decode_strategy. Possibly repeat src objects.
         fn_tile, enc_out = self._init_translation_strategy(batch, decode_strategy, enc_out, src_len)
+
+        self.model.decoder._decode_graph_request_allowed = (
+            self.decode_cuda_graph
+            and self.data_type == "audio"
+            and parallel_paths == 1
+            and not decode_strategy.return_attention
+            and not self.global_scorer.has_cov_pen
+            and not self.top_k
+            and not self.top_p
+        )
 
         # (3) Begin decoding step by step:
         # save the initial encoder out for later estimator
@@ -199,8 +212,11 @@ class Translator(Inference):
         assert not isinstance(enc_out, tuple), "torch.compile does not work with Ensembles"
         # Skip the eager forward and duplicate KV projections once this
         # fixed audio shape has been compiled. Step zero initializes fresh KV.
-        if self.data_type == "audio" and EOLE_COMPILE_MODE in ("0", "1"):
-            if tuple(enc_out.shape[:2]) in self.model.decoder.compiled_shapes:
+        if self.data_type == "audio":
+            program = self.model.decoder
+            if EOLE_COMPILE_MODE in ("2", "3"):
+                program = program.transformer_layers[0]
+            if tuple(enc_out.shape[:2]) in program.compiled_shapes:
                 return
         start_wu = time()
         self._log("Warmup started")

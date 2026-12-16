@@ -100,6 +100,7 @@ class DecoderGraph:
         self.fallback = fallback
         self.failed_signatures = set()
         self.capture_stream = None
+        self.capture_count = 0
         self.reset()
 
     def reset(self):
@@ -153,6 +154,7 @@ class DecoderGraph:
             if not self._all_success(error is None):
                 return self._capture_failed(signature, error, graph, emb, tgt_pad_mask, recorded=True)
             self.graph = graph
+            self.capture_count += 1
         else:
             self.inputs[0].copy_(emb)
             self.inputs[1].copy_(tgt_pad_mask)

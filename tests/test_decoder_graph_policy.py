@@ -348,3 +348,36 @@ class TestEffectiveSpeculationPolicy(unittest.TestCase):
                 self.assertEqual(decoder._decode_graph_request_allowed, normal)
                 self.assertEqual(decoder._verify_graph_request_allowed, verify)
                 predictor._log_inference_backends.assert_called_once_with(speculative=verify)
+
+
+class TestCrossAttentionReplay(unittest.TestCase):
+    @torch.no_grad()
+    def test_requires_prefilled_kv_and_no_source_mask(self):
+        decoder = SimpleNamespace(
+            _decode_graph_enabled=True,
+            _decode_graph_request_allowed=True,
+            training=False,
+            flash=True,
+            dynamic_shapes=False,
+            with_cross_attn=True,
+            _speculative_forward=False,
+            cache_seqlens=torch.zeros(2, dtype=torch.int32),
+        )
+        from torch._subclasses.fake_tensor import FakeTensorMode
+
+        with FakeTensorMode():
+            emb = torch.empty(2, 1, 4, device="cuda", dtype=torch.bfloat16)
+            mask = torch.zeros(2, 1, 1, dtype=torch.bool, device="cuda")
+
+            def eligible(**kwargs):
+                return TransformerDecoder._can_replay_decoder(decoder, emb, dict(tgt_pad_mask=mask, **kwargs))
+
+            self.assertFalse(eligible())
+            decoder._cross_cache_active = True
+            self.assertTrue(eligible())
+            self.assertFalse(eligible(src_pad_mask=mask))
+            self.assertFalse(eligible(enc_out=emb))
+            self.assertFalse(eligible(return_attn=True))
+            self.assertFalse(eligible(collect_cross_attns=True))
+            decoder._cross_cache_active = False
+            self.assertFalse(eligible())

@@ -16,6 +16,7 @@ class KVCacheMixin:
 
     def _init_cache(self, emb, pad_mask, enc_out=None):
         self._reset_decode_graph()
+        self._cross_cache_active = False
         self._extended_prepared = False
         if self.ngram_stager is not None:
             self.ngram_stager.reset()
@@ -100,6 +101,15 @@ class KVCacheMixin:
                 if layer.context_attn:
                     layer.context_attn._prefill_cache(enc_out)
 
+        # Check once at prefill. Reorders reset the graph and move both KV tensors.
+        if enc_out is not None and self.with_cross_attn:
+            self._cross_cache_active = all(
+                layer.context_attn is not None
+                and layer.context_attn.kcache is not None
+                and layer.context_attn.vcache is not None
+                for layer in self.transformer_layers
+            )
+
     def _extend_cache(self, threshold=1, addzeros=32):
         if getattr(self, "layer_schedule", None) is not None:
             return  # The visit state owns its cache geometry.
@@ -121,6 +131,7 @@ class KVCacheMixin:
 
     def _disable_cache(self):
         self._reset_decode_graph()
+        self._cross_cache_active = False
         self._extended_sampler = None
         self._extended_prepared = False
         if self.ngram_stager is not None:

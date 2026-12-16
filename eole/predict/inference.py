@@ -428,6 +428,7 @@ class Inference(object):
         self.max_length = config.max_length
         self.max_length_ratio = config.max_length_ratio
         self.context_length = config.context_length
+        self.decode_cuda_graph = getattr(config, "decode_cuda_graph", False)
 
         self.beam_size = config.beam_size
         self.presence_penalty = getattr(config, "presence_penalty", 0.0)
@@ -1055,6 +1056,17 @@ class Inference(object):
 
         if step == 0:
             self.model.decoder._init_cache(emb, tgt_pad_mask, enc_out=enc_out)
+
+        # Cached cross-attention needs only the live per-request KV tensors.
+        if (
+            step is not None
+            and step > 0
+            and src_pad_mask is None
+            and enc_out is not None
+            and self.decode_cuda_graph
+            and getattr(self.model.decoder, "_cross_cache_active", False)
+        ):
+            enc_out = None
 
         decoder_events = None
         if profile_events is not None:

@@ -112,11 +112,18 @@ def benchmark(args):
             flash=args.eole_flash,
             cpu_backend=args.cpu_backend,
             prefix=prefix,
+            decode_graph=args.eole_decode_graph,
         )
+        import eole
+
+        if args.eole_decode_graph and (not eole.EOLE_TORCH_COMPILE or eole.EOLE_COMPILE_MODE not in ("0", "2")):
+            engine.close()
+            raise ValueError("Explicit graph requires compile mode 0 or 2")
         report["environment"]["eole_inference"] = dict(
             compile=bool(__import__("eole").EOLE_TORCH_COMPILE),
             compile_mode=__import__("eole").EOLE_COMPILE_MODE,
             flash=args.eole_flash,
+            decode_graph=args.eole_decode_graph,
             cpu_backend=args.cpu_backend if args.device == "cpu" else None,
         )
     elif args.engine == "ct2":
@@ -137,6 +144,11 @@ def benchmark(args):
                 normalizer=build_normalizer(spec["normalize"]),
                 synchronize=sync,
             )
+        if args.engine == "eole" and args.eole_decode_graph:
+            runner = engine.predictor.model.decoder._decode_graph
+            if runner is None or runner.failed_signatures or runner.capture_count == 0:
+                raise RuntimeError("Explicit replay was requested but no successful capture was observed")
+            report["environment"]["eole_inference"]["captures_including_warmup"] = runner.capture_count
     finally:
         engine.close()
     return report
@@ -161,6 +173,7 @@ def main():
     parser.add_argument("--normalize", choices=["whisper_en", "whisper_basic", "lowercase", "none"])
     parser.add_argument("--cpu-backend", choices=["native", "onednn"], default="native")
     parser.add_argument("--eole-flash", action="store_true", help="Enable FlashAttention for Eole")
+    parser.add_argument("--eole-decode-graph", action="store_true", help="Request explicit Whisper replay")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not args.language:
@@ -171,6 +184,8 @@ def main():
         parser.error("The vLLM engine requires CUDA")
     if args.eole_flash and (args.engine != "eole" or args.device == "cpu"):
         parser.error("--eole-flash requires Eole on CUDA")
+    if args.eole_decode_graph and not args.eole_flash:
+        parser.error("--eole-decode-graph requires --eole-flash")
     if args.cpu_backend != "native" and not (args.engine == "eole" and args.device == "cpu"):
         parser.error("--cpu-backend onednn requires Eole on CPU")
     if min(args.limit, args.repeats, args.batch_size) < 1 or args.warmups < 0 or args.output.exists():
