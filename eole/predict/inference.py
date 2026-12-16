@@ -1025,8 +1025,8 @@ class Inference(object):
         if isinstance(enc_out, tuple):  # ensemble decoding
             src_max_len = enc_out[0].size(1)
             src_pad_mask = sequence_mask(src_len, src_max_len).unsqueeze(1)  # [B, 1, T_src]
-        elif enc_out is not None:
-            src_max_len = enc_out.size(1)  # src_len.max() ce bug était sournois
+        elif enc_out is not None and self.data_type != "audio":
+            src_max_len = enc_out.size(1)
             src_pad_mask = sequence_mask(src_len, src_max_len).unsqueeze(1)  # [B, 1, T_src]
         else:
             src_pad_mask = None
