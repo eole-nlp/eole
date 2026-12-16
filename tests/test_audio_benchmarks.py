@@ -41,7 +41,9 @@ def test_mono_resampled_rejects_other_rates():
     assert mono_resampled([0.5, -0.5], 16000).shape == (2,)
 
 
-def run_measure(transcribe, *, references, seconds, batch_size=1, limit=8, warmups=0, repeats=1, language="en", sync=None):
+def run_measure(
+    transcribe, *, references, seconds, batch_size=1, limit=8, warmups=0, repeats=1, language="en", sync=None
+):
     rows = [
         {"reference": reference, "seconds": second, "waveform": index}
         for index, (reference, second) in enumerate(zip(references, seconds))
