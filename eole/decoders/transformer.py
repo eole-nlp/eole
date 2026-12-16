@@ -759,8 +759,8 @@ class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, Decod
         tgt_pad_mask = kwargs.pop("tgt_pad_mask", None)
         assert tgt_pad_mask is not None, "TransformerDecoder requires a tgt pad mask"
         src_pad_mask = kwargs.pop("src_pad_mask", None)
-        if self.with_cross_attn:
-            assert src_pad_mask is not None, "TransformerDecoder requires a src pad mask"
+        # Fixed audio windows attend to every encoder position.
+        if self.with_cross_attn and src_pad_mask is not None:
             src_pad_mask = src_pad_mask.unsqueeze(1)  # (batch x 1 x 1 x src_len)
             # dim 1 (heads) and 2 (tgt_len) will be broadcasted automatically in MHA
 

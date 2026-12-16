@@ -244,7 +244,9 @@ class TransformerDecoderLayer(nn.Module):
                 enc_out,
                 enc_out,
                 norm_layer_in,
-                attn_mask=~src_pad_mask,
+                # An all-valid source reaches us as None; without an explicit
+                # mask SDPA can pick the Flash kernel for every decode step.
+                attn_mask=None if src_pad_mask is None else ~src_pad_mask,
                 return_attn=return_attn,
                 cache_seqlens=cache_seqlens,
             )
@@ -268,7 +270,9 @@ class TransformerDecoderLayer(nn.Module):
             enc_out,
             enc_out,
             norm_query,
-            attn_mask=~src_pad_mask,
+            # An all-valid source reaches us as None; without an explicit
+            # mask SDPA can pick the Flash kernel for every decode step.
+            attn_mask=None if src_pad_mask is None else ~src_pad_mask,
             return_attn=return_attn,
             cache_seqlens=cache_seqlens,
         )
