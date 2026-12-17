@@ -2,11 +2,33 @@
 
 import os
 import re
+import shutil
+from pathlib import Path
 
 import pyonmttok
 
 from eole.constants import DefaultTokens
 from eole.inputters.vocab_io import get_sentencepiece_vocab
+
+
+def load_alignment_tokenizer(path, config):
+    """The CTC vocabulary is sparse: validate IDs, not the number of entries."""
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_file(str(path))
+    blank = tokenizer.token_to_id(config.word_start_token)
+    if blank != config.vocab_size - 1 or max(tokenizer.get_vocab().values()) >= config.vocab_size:
+        raise ValueError("Alignment tokenizer does not match CTC head classes and blank.")
+    return tokenizer
+
+
+def prepare_alignment_tokenizer(path, config, output_dir):
+    """Bundle the validated alignment tokenizer separately from the decoder's tokenizer."""
+    load_alignment_tokenizer(path, config)
+    destination = Path(output_dir) / "alignment_tokenizer" / "tokenizer.json"
+    if Path(path).resolve() != destination.resolve():
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, destination)
 
 
 def check_tokenizer_config(hf):

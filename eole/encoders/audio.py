@@ -5,12 +5,12 @@ from typing import Optional, Tuple
 import torch
 import torch.nn as nn
 
-from eole.encoders.encoder import EncoderBase
+from eole.encoders.encoder import AudioEncoderBase
 from eole.encoders.transformer import TransformerEncoderLayer
 from eole.constants import LayerNorm
 
 
-class AudioEncoder(EncoderBase):
+class AudioEncoder(AudioEncoderBase):
     """
     Audio encoder: Conv1d stem + learned positional embeddings + transformer layers.
 

@@ -10,6 +10,7 @@ import inspect
 from types import SimpleNamespace
 
 import pytest
+import torch
 
 from eole.predict.beam_search import BeamSearch, BeamSearchLM
 from eole.predict.decode_strategy import (
@@ -61,6 +62,22 @@ def test_no_sampling_option_selects_beam_search():
     assert strategy.beam_size == 5
     assert strategy.max_length == 12
     assert strategy.batch_size == 2
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16])
+def test_forced_tokens_keep_their_score_and_skip_pad_and_eos_rows(dtype):
+    strategy = build(beam_size=1, _tgt_eos_idx=[2, 3], _tgt_pad_idx=-1)
+    prefix = torch.tensor([[1, 4, 5, 6], [1, 2, 3, -1]])
+    strategy.initialize(torch.zeros(2, 4, 8), torch.tensor([4, 3]), target_prefix=prefix)
+    logits = torch.arange(14, dtype=dtype).reshape(2, 7) / 7
+    for token in [4, 5, 6]:
+        actual = strategy.target_prefixing(logits.clone())
+        expected = logits.clone()
+        expected[0] -= 10000
+        expected[0, token] = logits[0, token]
+        torch.testing.assert_close(actual, expected)
+        strategy.alive_seq = torch.cat((strategy.alive_seq, prefix[:, :1]), dim=1)
+    torch.testing.assert_close(strategy.target_prefixing(logits.clone()), logits)
 
 
 def test_top_k_selects_the_sampling_strategy():

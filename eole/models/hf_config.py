@@ -571,6 +571,9 @@ def build_config_dict(hf):
     if vision_config is not None:
         model_config["encoder"] = _vision_encoder_config(vision_config)
     model_config = _apply_arch_overrides(model_config, arch, other_config, config, vision_config)
+    processor_fn = MODEL_OVERRIDES.get(arch, {}).get("processor_from_hf")
+    if processor_fn is not None:
+        model_config.update(processor_fn(model_config, hf.processor_config))
     _apply_whisper_generation_settings(model_config, arch, hf)
     _fill_derived_fields(model_config)
     _patch_rotary_dim(model_config, config)
@@ -723,10 +726,8 @@ def _compressed_quantized_modules(hf, model_config):
 
 
 def check_generation_config(hf):
-    if hf.generation_config is None:
-        return {}
-    generation_config_dict = {}
-    # we probably need a better mapping at some point
+    generation = hf.generation_config or {}
     keys = ["top_k", "top_p", "temperature", "max_length"]
-    generation_config_dict = {key: hf.generation_config[key] for key in keys if key in hf.generation_config}
-    return generation_config_dict
+    settings = {key: generation[key] for key in keys if key in generation}
+    generation_fn = MODEL_OVERRIDES.get(hf.arch, {}).get("generation_from_hf")
+    return generation_fn(settings) if generation_fn is not None else settings

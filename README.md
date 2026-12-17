@@ -185,7 +185,7 @@ checkpoint IDs, loading steps, and the evidence behind each example.
 | Llama and Phi | Llama3.x and Phi2/3 |
 | Translation | [Hy-MT2-7B](recipes/translation/README.md) is the local workspace default. See also [NLLB](recipes/nllb/README.md). |
 | OCR and vision | HunyuanOCR, DeepSeek-OCR, Pixtral, and supported vision-language checkpoints |
-| Speech | Whisper |
+| Speech | Whisper, [Cohere Transcribe 2 and Nano](recipes/cohere_asr_v2/README.md) |
 | Translation scoring | COMET, COMET-KIWI, XCOMET, MetricX, and MetricX-QE |
 
 Support is architecture-specific; this table does not imply every checkpoint,

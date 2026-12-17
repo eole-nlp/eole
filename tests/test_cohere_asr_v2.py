@@ -1,0 +1,428 @@
+"""Cohere Transcribe 2 inference contracts without downloading checkpoints."""
+
+import json
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+import torch
+
+from eole.config import recursive_model_fields_set
+from eole.config.models import AudioFeatureConfig, CohereASRV2ModelConfig, ConformerEncoderConfig, build_model_config
+from eole.config.run import PredictConfig
+from eole.encoders import str2enc
+from eole.encoders.conformer import ConformerEncoder
+from eole.inputters.audio_chunking import AudioChunk, build_audio_chunker
+from eole.inputters.audio_utils import NormalizedLogMel
+from eole.models import AudioEncoderDecoderModel, CheckpointLoader, get_model_class
+from eole.models.hf_checkpoint import HuggingfaceFiles
+from eole.models.hf_config import build_config_dict, check_generation_config
+from eole.models.hf_loader import build_train_config
+from eole.models.hf_mappings import KEY_MAPS, global_weights
+from eole.models.hf_tokenizer_assets import prepare_alignment_tokenizer
+from eole.predict import AudioPredictor, get_infer_class
+from eole.predict.transcription import PromptedTranscriptionPredictor, _join_transcriptions
+from eole.utils.misc import sequence_mask
+
+
+PROMPT = ["▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>", "<|{transcript_mode}|>", "<|{language}|>"]
+
+
+@pytest.fixture(params=[(768, 24, 4), (1280, 48, 8)], ids=["nano", "full"])
+def cohere_hf(tmp_path, request):
+    width, enc_layers, dec_layers = request.param
+    common = dict(
+        num_attention_heads=8, rms_norm_eps=2.44140625e-10, attention_bias=False, rope_parameters={"rope_theta": 10000}
+    )
+    config = dict(
+        architectures=["CohereAsrV2ForConditionalGeneration"],
+        tie_word_embeddings=True,
+        encoder_config=dict(
+            **common,
+            num_hidden_layers=enc_layers,
+            hidden_size=width,
+            intermediate_size=3 * width,
+            mlp_bias=True,
+            attention_output_bias=True,
+            subsampling_conv_channels=256,
+            num_mel_bins=128,
+            subsampling_factor=8,
+            conv_kernel_size=9,
+            convolution_bias=True,
+            feed_forward_residual_scale=0.5,
+        ),
+        decoder_config=dict(
+            **common,
+            num_hidden_layers=dec_layers,
+            hidden_size=1024,
+            head_dim=128,
+            intermediate_size=3072,
+            mlp_bias=False,
+            num_key_value_heads=4,
+            max_position_embeddings=4096,
+        ),
+    )
+    processor = dict(
+        feature_extractor=dict(
+            sampling_rate=16000,
+            feature_size=128,
+            max_audio_clip_s=35,
+            n_fft=512,
+            win_length=400,
+            hop_length=160,
+            preemphasis=0.97,
+            dither=1e-5,
+            overlap_chunk_second=4,
+            min_energy_window_samples=800,
+        ),
+        subsampling_factor=8,
+        prompt_template=PROMPT,
+        prompt_slots={"language": {"values": ["en"], "auto": "unklang"}},
+    )
+    for filename, contents in [
+        ("config", config),
+        ("tokenizer_config", {}),
+        ("processor_config", processor),
+        ("generation_config", {"max_length": 512}),
+    ]:
+        (tmp_path / f"{filename}.json").write_text(json.dumps(contents))
+    return HuggingfaceFiles.fetch(SimpleNamespace(model_dir=str(tmp_path), token=None, output=str(tmp_path / "out")))
+
+
+def test_convert_cohere_dimensions_and_dispatch(cohere_hf):
+    enc = cohere_hf.config["encoder_config"]
+    converted = CohereASRV2ModelConfig(**build_config_dict(cohere_hf)[0])
+    restored = build_model_config(recursive_model_fields_set(converted))
+    assert isinstance(restored, CohereASRV2ModelConfig)
+    assert get_infer_class(restored) is PromptedTranscriptionPredictor
+    assert get_model_class(converted) is AudioEncoderDecoderModel
+    assert str2enc[converted.encoder.encoder_type] is ConformerEncoder
+    assert converted.encoder.hidden_size == enc["hidden_size"]
+    assert converted.encoder.layers == enc["num_hidden_layers"]
+    assert converted.encoder.rope_config.rotary_dim == enc["hidden_size"] // 8
+    assert converted.decoder.hidden_size == 1024
+    assert converted.decoder.layers == cohere_hf.config["decoder_config"]["num_hidden_layers"]
+    assert converted.decoder.heads_kv == 4 and converted.decoder.cross_attn_heads_kv == 8
+    assert converted.decoder.max_position_embeddings == 4096
+    assert converted.share_decoder_embeddings and restored.alignment_head is None
+    mapping = KEY_MAPS[cohere_hf.arch]
+    assert mapping["encoder_projection.weight"] == "transf_decoder._decoder.encoder_bridge.weight"
+    assert mapping["encoder"][".conv.batch_norm.running_var"] == ".conv.batch_norm.running_var"
+    assert not any(callable(value) for value in mapping.values())
+
+
+def test_convert_cohere_processor_and_generation(cohere_hf):
+    converted = CohereASRV2ModelConfig(**build_config_dict(cohere_hf)[0])
+    assert converted.decoder_prompt == PROMPT
+    assert converted.audio_features.chunking.search_window_seconds == 4
+    assert converted.audio_features.chunking.energy_window_samples == 800
+    assert check_generation_config(cohere_hf) == {"max_length": 511, "beam_size": 1, "data_type": "audio"}
+    features = cohere_hf.processor_config["feature_extractor"]
+    del features["overlap_chunk_second"], features["min_energy_window_samples"]
+    defaults = CohereASRV2ModelConfig(**build_config_dict(cohere_hf)[0])
+    assert defaults.audio_features.chunking == AudioFeatureConfig().chunking
+    features["feature_size"] = 80
+    with pytest.raises(ValueError, match="mel bin"):
+        build_config_dict(cohere_hf)
+
+
+def test_cohere_requires_decoder_tokenizer(cohere_hf, tmp_path):
+    with pytest.raises(ValueError, match="tokenizer.json"):
+        build_train_config(cohere_hf, tmp_path)
+    cohere_hf.tokenizer_json = str(tmp_path / "tokenizer.json")
+    (tmp_path / "tokenizer.json").write_text("{}")
+    with pytest.raises(ValueError, match="--tokenizer hf"):
+        build_train_config(cohere_hf, tmp_path, tokenizer_pref="onmt", use_env_path=True)
+    assert not (tmp_path / "bpe.model").exists()
+
+
+@pytest.fixture
+def aligned_hf(cohere_hf):
+    boundary = 18 if cohere_hf.config["encoder_config"]["num_hidden_layers"] == 24 else 24
+    cohere_hf.config["alignment_head_config"] = dict(
+        word_timestamp_layer=8,
+        word_boundary_layer=boundary,
+        hidden_size=256,
+        kernel_size=5,
+        vocab_size=14965,
+        word_boundary_dilations=[1, 2, 4, 8],
+    )
+    cohere_hf.processor_config.update(
+        word_boundary_window_frames=48, word_boundary_penalty=0.05, word_boundary_min_duration_frames=6
+    )
+    return cohere_hf
+
+
+def test_convert_cohere_alignment_config(aligned_hf):
+    model = build_config_dict(aligned_hf)[0]
+    restored = build_model_config(recursive_model_fields_set(CohereASRV2ModelConfig(**model)))
+    head = aligned_hf.config["alignment_head_config"]
+    assert restored.alignment_head.word_boundary_layer == head["word_boundary_layer"]
+    assert restored.alignment_head.word_boundary_window_frames == 48
+    model["alignment_head"]["word_boundary_layer"] = restored.encoder.layers
+    with pytest.raises(ValueError, match="within the encoder"):
+        CohereASRV2ModelConfig(**model)
+
+
+def test_convert_cohere_alignment_weights(aligned_hf):
+    model = build_config_dict(aligned_hf)[0]
+    with pytest.raises(ValueError, match="Missing required checkpoint tensor: aux_ctc"):
+        dict(global_weights(aligned_hf, model))
+    params = ["weight", "bias"]
+    modules = ["enc_proj", "mel_proj", "out"] + [f"blocks.{i}.{m}" for i in range(4) for m in ("norm", "conv", "pw")]
+    keys = {f"aux_ctc.boundary_head.{m}.{p}" for p in params for m in modules}
+    keys.update({"aux_ctc.boundary_head.sub", "aux_ctc.heads.8.net.1.weight", "aux_ctc.heads.8.net.1.bias"})
+    aligned_hf.source_keys = Mock(return_value=keys)
+    weights = {k: v for k, v in global_weights(aligned_hf, model) if k.startswith("alignment_head.")}
+    assert len(weights) == 33
+    assert weights["alignment_head.ctc.weight"] == "aux_ctc.heads.8.net.1.weight"
+    assert weights["alignment_head.boundary.enc_proj.weight"] == (
+        "aux_ctc.boundary_head.enc_proj.weight",
+        ".unsqueeze(-1)",
+    )
+
+
+def test_alignment_tokenizer_is_distinct_and_validated(tmp_path):
+    from tokenizers import Tokenizer, models
+
+    path = tmp_path / "ctc.json"
+    Tokenizer(models.WordLevel({"a": 0, "b": 1, "▁": 2})).save(str(path))
+    output = tmp_path / "converted"
+    config = SimpleNamespace(word_start_token="▁", vocab_size=3)
+    prepare_alignment_tokenizer(path, config, output)
+    assert (output / "alignment_tokenizer/tokenizer.json").read_bytes() == path.read_bytes()
+    assert not (output / "tokenizer.json").exists()
+    config.vocab_size = 4
+    with pytest.raises(ValueError, match="blank"):
+        prepare_alignment_tokenizer(path, config, output)
+
+
+def test_whisper_keeps_its_predictor_and_audio_topology():
+    config = build_model_config({"architecture": "whisper"})
+    assert get_infer_class(config) is AudioPredictor
+    assert get_model_class(config) is AudioEncoderDecoderModel
+
+
+def test_conformer_rejects_even_convolution_kernel():
+    with pytest.raises(ValueError, match="odd kernel"):
+        ConformerEncoderConfig(conv_kernel_size=8)
+
+
+def test_batch_norm_scalar_checkpoint_buffer():
+    norm = torch.nn.BatchNorm1d(4)
+    loader = CheckpointLoader(norm)
+    args = ("conv", norm, "num_batches_tracked", norm.num_batches_tracked, ["conv.num_batches_tracked"])
+    loader._load_param(*args, torch.tensor(23), tp_offset=1)
+    assert norm.num_batches_tracked.item() == 23
+    with pytest.raises(ValueError, match="scalar"):
+        loader._load_param(*args, torch.tensor([23]), tp_offset=0)
+
+
+@torch.inference_mode()
+def test_normalized_features_and_encoder_ignore_padded_frames():
+    generator = torch.Generator().manual_seed(7)
+    frontend = NormalizedLogMel(AudioFeatureConfig(), num_mel_bins=16)
+    waveform = torch.randn(20480, generator=generator)
+    short, short_len = frontend(waveform)
+    long, long_len = frontend(torch.randn(24160, generator=generator))
+    assert torch.equal(short, frontend(waveform)[0])
+    assert short_len == 128 and short.shape == (16, 129)
+    assert not short[:, short_len:].count_nonzero()
+    assert short[:, :short_len].mean(-1).abs().max() < 1e-5
+    assert (short[:, :short_len].std(-1) - 1).abs().max() < 1e-4
+    with pytest.raises(ValueError, match="two feature hops"):
+        frontend(waveform[:319])
+
+    config = ConformerEncoderConfig(
+        hidden_size=16,
+        heads=2,
+        head_dim=8,
+        transformer_ff=32,
+        layers=1,
+        num_mel_bins=16,
+        subsampling_channels=4,
+        position_encoding_type="Rotary",
+        rope_config={},
+        query_norm=True,
+        key_norm=True,
+        mlp_activation_fn="gated-silu",
+    )
+    encoder = ConformerEncoder(config).eval()
+    model = SimpleNamespace(encoder=encoder, encoder_projection=torch.nn.Linear(16, 24, bias=False))
+    for param in encoder.parameters():
+        param.normal_(std=0.1, generator=generator)
+    single, _ = encoder(short[None], pad_mask=sequence_mask(torch.tensor([short_len]), short.size(-1)))
+    # The extra centered STFT frame survives subsampling but is not a valid key.
+    assert single.size(1) == 17
+    padded = torch.nn.functional.pad(short, (0, long.size(-1) - short.size(-1)), value=100)
+    features = torch.stack([padded, long])
+    memory, lengths, hidden = AudioEncoderDecoderModel.encode_audio(
+        model, features, torch.tensor([short_len, long_len])
+    )
+    assert hidden is None
+    model.alignment_head = SimpleNamespace(layers=(0, 0))
+    timed, _, hidden = AudioEncoderDecoderModel.encode_audio(
+        model, features, torch.tensor([short_len, long_len]), with_alignment=True
+    )
+    assert list(hidden) == [0]
+    torch.testing.assert_close(timed, memory)
+    torch.testing.assert_close(encoder.layer_norm(hidden[0][0, :16]), single[0, :16])
+    assert lengths.tolist() == [16, 19] and memory.shape == (2, 19, 24)
+    torch.testing.assert_close(memory[0, :16], model.encoder_projection(single[0, :16]))
+    predictor = object.__new__(PromptedTranscriptionPredictor)
+    predictor.data_type = "audio"
+    mask = predictor._source_padding_mask(memory, lengths)
+    assert mask.shape == (2, 1, 19) and mask.sum(-1).tolist() == [[3], [0]]
+
+
+@pytest.fixture
+def prompted(tmp_path):
+    import pyonmttok
+    from tokenizers import Tokenizer, models
+
+    tokens = ["<unk>", *PROMPT[:4], "<|verbatim|>", "<|clean|>", "<|unklang|>", "<|en|>"]
+    vocab = pyonmttok.build_vocab_from_tokens(tokens)
+    Tokenizer(models.WordLevel(vocab.tokens_to_ids)).save(str(tmp_path / "tokenizer.json"))
+    config = PredictConfig(model_path=str(tmp_path), src="unused", data_type="audio", beam_size=1, max_length=511)
+    model_config = SimpleNamespace(
+        audio_features=AudioFeatureConfig(),
+        encoder=SimpleNamespace(num_mel_bins=128),
+        decoder_prompt=PROMPT,
+        languages=["en"],
+        auto_language_token="unklang",
+        add_estimator=False,
+        estimator_type="average",
+    )
+    return PromptedTranscriptionPredictor(
+        SimpleNamespace(decoder=SimpleNamespace(kvcache_maxsize=512), alignment_head=None),
+        {"src": vocab, "tgt": vocab, "decoder_start_token": PROMPT[0], "specials": {"unk_token": "<unk>"}},
+        config,
+        model_config,
+        global_scorer=SimpleNamespace(has_cov_pen=False),
+        device_id=-1,
+        prepare_projections=False,
+    )
+
+
+def test_prompt_overrides_validate_and_reset_between_requests(prompted):
+    p = prompted
+    p.update_settings(language="en", transcript_mode="clean", timestamps="segment")
+    assert p._prefix == [1, 2, 3, 4, 6, 8]
+    with pytest.raises(ValueError, match="reconvert"):
+        p.update_settings(timestamps="word")
+    for bad in [dict(language="fi"), dict(transcript_mode="raw"), dict(task="translate")]:
+        with pytest.raises(ValueError):
+            p.update_settings(**bad)
+        assert p._prefix == [1, 2, 3, 4, 6, 8]
+    assert p.timestamps_output == "segment"
+    p.aligner = Mock()
+    p.update_settings(timestamps_output="both")
+    assert p.timestamps_output == "both"
+    p.update_settings()
+    assert p._prefix == [1, 2, 3, 4, 5, 7] and p.timestamps_output == "none"
+    assert p.transcript_mode == "verbatim"
+
+
+def test_audio_search_keeps_required_prompt_and_ignores_mel_bin_count(prompted):
+    p = prompted
+    p.update_settings(language="en", tgt_file_prefix=False, max_length_ratio=0.01, report_align=True)
+    p._predict_batch_with_strategy = Mock()
+    p.predict_batch({"src": torch.zeros(2, 128, 400), "srclen": torch.tensor([300, 400])})
+    batch, strategy = p._predict_batch_with_strategy.call_args.args
+    assert strategy.max_length == 511 and not p.report_align
+    p.model.decoder.map_state = Mock()
+    p._init_translation_strategy(batch, strategy, torch.zeros(2, 50, 8), torch.tensor([38, 50]))
+    assert strategy.target_prefix.tolist() == [[2, 3, 4, 5, 8]] * 2
+
+
+def test_cohere_search_overrides_reset_and_invalid_requests_are_atomic(prompted):
+    p = prompted
+    p.update_settings(beam_size=2, n_best=2, max_length=9, language="en", ignore_when_blocking=[PROMPT[0]])
+    assert p._exclusion_idxs == {1}
+    for bad in (dict(max_length=5), dict(max_length=513), dict(n_best=2), dict(top_p=-1), dict(timestamps="word")):
+        with pytest.raises(ValueError):
+            p.update_settings(**bad)
+        assert (p.beam_size, p.n_best, p.max_length, p.language) == (2, 2, 9, "en")
+        assert p._exclusion_idxs == {1}
+    p.update_settings(beam_size=1)
+    assert (p.beam_size, p.n_best, p.max_length, p.language) == (1, 1, 511, None)
+    assert not p._exclusion_idxs
+    p.update_settings(max_length=9, top_k=1, temperature=0.5)
+    p.update_settings()
+    assert (p.max_length, p.top_k, p.temperature) == (511, 0, 1.0)
+
+
+def test_only_word_modes_capture_states_once_before_beam_search():
+    p = object.__new__(PromptedTranscriptionPredictor)
+    p.model = Mock(src_emb=None)
+    memory, lengths = torch.ones(2, 5, 8), torch.tensor([3, 5])
+    for mode in ("none", "segment", "word", "both"):
+        p.timestamps_output = mode
+        batch = {"src": torch.randn(2, 4, 40), "srclen": torch.tensor([24, 40])}
+        hidden = {0: memory} if mode in ("word", "both") else None
+        p.model.encode_audio.return_value = memory, lengths, hidden
+        _, _, actual, sizes = p._run_encoder(batch)
+        assert actual is memory and sizes is lengths
+        assert batch.get("alignment_states") is hidden
+        assert p.model.encode_audio.call_args.kwargs.get("with_alignment", False) == (hidden is not None)
+        p.model.encode_audio.assert_called_once()
+        p.model.reset_mock()
+
+
+def test_mixed_length_chunks_keep_rows_ranks_and_absolute_times():
+    p = object.__new__(PromptedTranscriptionPredictor)
+    audio = AudioFeatureConfig(chunk_length=0.1, chunking={"search_window_seconds": 0})
+    p.chunker = build_audio_chunker(audio)
+    p.sample_rate = audio.sample_rate
+    p._prefix, p.n_best, p._dev = [10, 11, 12], 2, "cpu"
+    p.features = NormalizedLogMel(audio, 16)
+    p.timestamps_output, p.language = "segment", "en"
+    p.tokenizer = Mock()
+    p.tokenizer.decode_batch.side_effect = lambda rows, **kw: [str(ids[0]) for ids in rows]
+    calls = []
+
+    def predict(batch, *args):
+        lengths = batch["srclen"].tolist()
+        calls.append(lengths)
+        return {
+            "predictions": [[torch.tensor([11, 12, n]), torch.tensor([11, 12, n + 1])] for n in lengths],
+            "scores": [[n, n + 1] for n in lengths],
+        }
+
+    p.predict_batch = predict
+    clips = [torch.ones(800), torch.ones(1601)]
+    short, long = list(p._predict_waveforms(clips, False, None))
+    assert calls == [[5, 10], [2]]  # A one-sample tail is padded only for feature extraction.
+    assert short[0] == [5, 6] and long[0] == [6, 7]
+    assert json.loads(short[2][0]) == [dict(start=0, end=0.05, text="5", score=5)]
+    assert json.loads(long[2][1]) == [
+        dict(start=0, end=0.1, text="11", score=11),
+        dict(start=0.1, end=1601 / 16000, text="3", score=3),
+    ]
+    p.timestamps_output = "none"
+    assert [row[2] for row in p._predict_waveforms(clips, False, None)] == [["5", "6"], ["10 2", "11 3"]]
+
+    p.timestamps_output = "both"
+    p.chunker = lambda clip: [AudioChunk(0, 400), AudioChunk(1200, 1600)] if len(clip) > 800 else []
+    p.aligner = Mock()
+    p.aligner.align.side_effect = lambda text, lang, span, project: (
+        [dict(text=text, start=span.start_sample / 16000, end=span.end_sample / 16000)],
+        {},
+    )
+    silent, speech = list(p._predict_waveforms(clips, False, None))
+    assert json.loads(silent[2][0])["words"] == [] and silent[0] == [0, 0]
+    for index, text in enumerate(("2", "3")):
+        payload = json.loads(speech[2][index])
+        assert payload["text"] == f"{text} {text}"
+        assert payload["words"] == [dict(text=text, start=0, end=0.025), dict(text=text, start=0.075, end=0.1)]
+        assert payload["segments"][1]["start"] == 0.075
+        assert payload["meta"] == dict(timestamps="both", language="en", task="transcribe")
+
+
+def test_chunk_joining_uses_language_or_majority_script():
+    assert _join_transcriptions([" one ", "", " two "], "en") == "one two"
+    assert _join_transcriptions(["你好", "世界"], "zh") == "你好世界"
+    assert _join_transcriptions(["これは", "テストです"], "auto") == "これはテストです"
+    assert _join_transcriptions(["안녕", "세계"], None) == "안녕 세계"
+    assert _join_transcriptions(["abc", "日本語"], None) == "abc 日本語"
+    assert _join_transcriptions(["𠀀𠀁", "𠀂a"], None) == "𠀀𠀁𠀂a"
