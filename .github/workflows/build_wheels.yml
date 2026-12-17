@@ -182,7 +182,7 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.event.release.tag_name || 'main' }}
       - name: Download the wheel
-        uses: actions/download-artifact@v5
+        uses: actions/download-artifact@v8
         with:
           name: cuda-wheel
           path: dist
