@@ -1,6 +1,6 @@
 -r requirements.opt.txt
 black==24.10.0
-flake8<7.1
+flake8<7.6
 pyproject-flake8
 pytest
 pytest-timeout
