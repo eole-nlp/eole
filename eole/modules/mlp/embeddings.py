@@ -1,4 +1,4 @@
-""" Embeddings module """
+"""Embeddings module"""
 
 import math
 import torch
@@ -305,9 +305,7 @@ def prepare_pretrained_embeddings(config, vocabs):
     ):
         return
 
-    assert (
-        config.save_data
-    ), "-save_data is required when using \
+    assert config.save_data, "-save_data is required when using \
         pretrained embeddings."
 
     vocs = []

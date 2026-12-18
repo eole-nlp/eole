@@ -1,4 +1,4 @@
-""" Modules for prediction """
+"""Modules for prediction"""
 
 from eole.predict.translator import Translator
 from eole.predict.generator import GeneratorLM
@@ -12,7 +12,6 @@ from eole.decoders.ensemble import EnsembleModel
 from eole.models.registry import get_model_class
 from eole.models.hf_resolver import is_hf_model_directory, is_hf_model_id, resolve_preconverted_eole_hf_repo
 from eole import EOLE_TORCH_COMPILE
-
 
 AUDIO_PREDICTORS = {
     "whisper": AudioPredictor,

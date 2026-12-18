@@ -6,6 +6,7 @@ Measures warm decode throughput for the converted RadixArk checkpoint at
 for the checkpoint preparation, the flags this example sets, and the measured
 numbers.
 """
+
 import os
 from statistics import median
 from time import perf_counter

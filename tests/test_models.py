@@ -321,7 +321,7 @@ tests_model = [
         # ("context_gate", "both"),
     ],
     [
-        (("model", {"architecture": "rnn", "decoder": {"context_gate": "target"}}))
+        ("model", {"architecture": "rnn", "decoder": {"context_gate": "target"}})
         # ("context_gate", "target"),
     ],
     [("model", {"architecture": "rnn", "decoder": {"context_gate": "source"}})],

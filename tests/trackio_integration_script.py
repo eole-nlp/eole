@@ -30,7 +30,6 @@ from eole.config.run import TrainConfig
 from eole.utils.report_manager import build_report_manager
 from eole.utils.statistics import Statistics
 
-
 project = "eole-trackio-it-" + uuid.uuid4().hex[:8]
 run_name = "run"
 workdir = pathlib.Path(os.environ["TRACKIO_IT_WORKDIR"])

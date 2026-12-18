@@ -10,7 +10,6 @@ from .transform import (
     Transform,
 )
 
-
 AVAILABLE_TRANSFORMS = {}
 
 

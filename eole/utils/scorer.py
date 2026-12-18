@@ -9,7 +9,6 @@ from eole.transforms import get_transforms_cls, make_transforms
 from eole.transforms.tokenize import BaseTokenizerConfig
 from eole.utils.misc import clear_gpu_cache
 
-
 SCORER_INFERENCE_DEFAULTS = {
     "transforms": [],
     "optional_eos": [],

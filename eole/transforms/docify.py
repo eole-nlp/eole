@@ -43,9 +43,7 @@ class DocifyTransform(Transform):
     def warm_up(self, vocabs=None):
         super().warm_up(None)
         if self.stride != 1:
-            assert (
-                self.stride % (self.max_context + 1) == 0
-            ), "(max_context+1) must be a multiple \
+            assert self.stride % (self.max_context + 1) == 0, "(max_context+1) must be a multiple \
                  of num_workers * world_size"
 
     def batch_apply(self, batch, is_train=False, stats=None, **kwargs):

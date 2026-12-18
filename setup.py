@@ -5,6 +5,7 @@ setup.py for eole.
 csrc/ is fully self-contained.
 
 """
+
 from os import path, environ
 from setuptools import setup, find_packages
 

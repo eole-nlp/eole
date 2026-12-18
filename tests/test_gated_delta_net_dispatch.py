@@ -12,7 +12,6 @@ from eole.config.models import TransformerDecoderConfig
 from eole.modules.gdn import gated_delta_net as gdn
 from eole.modules.gdn import kernels as gdn_kernels
 
-
 FAST_KERNELS = (
     "causal_conv1d_fn",
     "causal_conv1d_update",

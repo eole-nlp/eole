@@ -1,4 +1,4 @@
-"""  Weights normalization modules  """
+"""Weights normalization modules"""
 
 import torch
 import torch.nn as nn

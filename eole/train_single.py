@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 """Training on a single process."""
+
 import torch
 import sys
 from dataclasses import dataclass

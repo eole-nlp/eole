@@ -14,7 +14,6 @@ from eole.constants import TORCH_DTYPES
 from eole.inputters.vocab_io import save_vocab
 from eole.models.hf_tokenizer_assets import check_sentencepiece_tokenizer, check_special_tokens
 
-
 SUPPORTED_ENCODERS = {"XLMRobertaForMaskedLM", "XLMRobertaXLForMaskedLM"}
 
 

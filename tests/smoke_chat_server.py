@@ -11,7 +11,6 @@ import time
 from huggingface_hub import snapshot_download
 import httpx
 
-
 ROOT = Path(__file__).resolve().parents[1]
 MODEL = "qwen3.5-0.8B"
 REVISION = "2fc06364715b967f1860aea9cf38778875588b17"

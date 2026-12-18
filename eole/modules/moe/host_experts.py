@@ -11,7 +11,6 @@ import tempfile
 import torch
 import torch.nn.functional as F
 
-
 PROJECTIONS = ("gate_up_proj", "up_proj", "down_proj")
 
 

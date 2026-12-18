@@ -8,7 +8,6 @@ from unittest.mock import Mock
 
 import pytest
 
-
 spec = importlib.util.spec_from_file_location(
     "model_validator_recipe", Path(__file__).resolve().parents[1] / "recipes/model-validator/run.py"
 )

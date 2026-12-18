@@ -6,7 +6,6 @@ import torch
 from eole.modules.moe.moe_quant_utils import _moe_align_block_size
 from eole.ops import _CPP_OPS_AVAILABLE
 
-
 pytestmark = pytest.mark.skipif(not _CPP_OPS_AVAILABLE, reason="requires the Eole CUDA extension")
 
 

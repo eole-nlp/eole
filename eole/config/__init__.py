@@ -4,7 +4,6 @@ from collections import OrderedDict
 from eole.config.config import Config
 from eole.utils.logging import logger
 
-
 # default EOLE_MODEL_DIR
 if os.environ.get("EOLE_MODEL_DIR", None) is None:
     os.environ["EOLE_MODEL_DIR"] = os.getcwd()

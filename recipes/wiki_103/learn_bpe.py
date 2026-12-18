@@ -4,7 +4,6 @@ import os
 import pyonmttok
 from argparse import ArgumentParser
 
-
 parser = ArgumentParser()
 parser.add_argument("data_dir")
 args = parser.parse_args()

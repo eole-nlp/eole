@@ -1,4 +1,4 @@
-""" Report manager utility """
+"""Report manager utility"""
 
 import json
 import os
@@ -187,10 +187,8 @@ class ReportMgrBase(object):
             report_stats(Statistics): updated Statistics instance.
         """
         if self.start_time < 0:
-            raise ValueError(
-                """ReportMgr needs to be started
-                                (set 'start_time' or use 'start()'"""
-            )
+            raise ValueError("""ReportMgr needs to be started
+                                (set 'start_time' or use 'start()'""")
 
         if step % self.report_every == 0:
             if multigpu:

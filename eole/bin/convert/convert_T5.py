@@ -18,7 +18,6 @@ from eole.config.training import TrainingConfig
 from eole.config import recursive_model_fields_set
 from eole.bin import BaseBin
 
-
 """
 Special Note to T5 models conversion.
 

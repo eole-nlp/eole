@@ -24,7 +24,6 @@ from eole.predict import AudioPredictor, get_infer_class
 from eole.predict.transcription import PromptedTranscriptionPredictor, _join_transcriptions
 from eole.utils.misc import sequence_mask
 
-
 PROMPT = ["▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>", "<|{transcript_mode}|>", "<|{language}|>"]
 
 

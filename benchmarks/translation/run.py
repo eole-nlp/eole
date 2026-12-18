@@ -19,7 +19,6 @@ from recipes.translategemma.translate import MODEL, REVISION, EoleTranslator, HF
 from .engines import CTranslate2Translator, VLLMTranslator
 from .measure import digest, measure
 
-
 ENGINES = {
     "eole": EoleTranslator,
     "transformers": HFTranslator,

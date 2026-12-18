@@ -367,7 +367,7 @@ class GeneratorLM(Inference):
 
     def _initialize_strategy(self, decode_strategy, src, src_len, target_prefix, batch_size, parallel_paths):
         """Initialise the strategy and size the cache for the whole request."""
-        (fn_tile, src) = decode_strategy.initialize(
+        fn_tile, src = decode_strategy.initialize(
             src,
             src_len,
             target_prefix=target_prefix,

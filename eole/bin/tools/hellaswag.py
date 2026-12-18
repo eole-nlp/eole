@@ -1,5 +1,5 @@
 """
-    Inspired from https://github.com/karpathy/llm.c/blob/master/dev/data/hellaswag.py
+Inspired from https://github.com/karpathy/llm.c/blob/master/dev/data/hellaswag.py
 """
 
 import json

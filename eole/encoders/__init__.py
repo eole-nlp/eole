@@ -8,7 +8,6 @@ from eole.encoders.vision import VisionEncoder
 from eole.encoders.audio import AudioEncoder
 from eole.encoders.conformer import ConformerEncoder
 
-
 str2enc = {
     "rnn": RNNEncoder,
     "brnn": RNNEncoder,
