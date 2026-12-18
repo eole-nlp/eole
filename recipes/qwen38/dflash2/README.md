@@ -319,3 +319,38 @@ records launch order and the **min, median, and max of the process medians**
 for each block size. Use a new output directory for each sweep. If a
 process fails, the command exits and leaves any completed child reports
 for diagnosis.
+
+## Find idle gaps in the decode graph
+
+To profile an exclusive GPU, start from the checkpoint paths, revisions, and
+`common` array under [Reproduce the pinned code comparison](#reproduce-the-pinned-code-comparison).
+Capture a warmed request separately from the unprofiled throughput runs:
+
+```bash
+mkdir -p runs
+nsys profile --trace=cuda,nvtx --cuda-graph-trace=node --sample=none --cpuctxsw=none \
+  --output=runs/dflash2-trace \
+  python recipes/qwen38/dflash2.py "${common[@]}" --mode dflash2 \
+  --drafter checkpoints/qwen38-dflash2 --drafter-origin "$drafter@$drafter_rev" \
+  --drafter-quantization int8 --block-size 10 --repeats 1 --trace-cycles \
+  --output runs/dflash2-profiled.json
+nsys export --type=sqlite --output=runs/dflash2-trace.sqlite runs/dflash2-trace.nsys-rep
+python recipes/qwen38/dflash2_trace.py runs/dflash2-trace.sqlite \
+  --benchmark-report runs/dflash2-profiled.json --output runs/dflash2-idle.json
+```
+
+The analyzer writes an enriched copy of the profiled benchmark JSON with a
+`gpu_trace` section. It matches launch correlations inside the measured NVTX ranges to GPU
+timestamps. Each round spans its first through last attributed GPU activity.
+Busy time is the union of recorded kernel, copy, and memset intervals in that
+CUDA context. Idle time is the uncovered span. The report gives gap count,
+p50, p95, and the maximum gap with its trace timestamps inside each round. It reports between-round idle
+separately. Draft, verify, and commit include kernel counts and the union of
+kernel durations for each annotated phase. Phase totals can overlap and omit
+work launched outside those three phase ranges.
+
+These are gaps in the recorded CUDA context. Other GPU workloads, unrecorded
+activity, and profiling overhead can affect the result. A busy span can still
+be bandwidth-bound or have low occupancy. Keep the same checkpoint, prompt,
+compiler settings, and capture options when comparing traces, and validate any
+speedup in an unprofiled run.
