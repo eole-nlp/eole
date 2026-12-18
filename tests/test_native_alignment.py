@@ -88,6 +88,23 @@ def test_target_normalization_keeps_original_word_text(aligner):
     assert aligner._targets("日本1語2", "auto")[0] == [("日本1", 0, 1), ("語2", 1, 2)]
 
 
+@pytest.mark.parametrize("language", ["zh", "ja", "auto", None])
+def test_byte_fallback_preserves_character_and_token_boundaries(aligner, language):
+    from tokenizers import Tokenizer, decoders, models
+
+    pieces = [f"<0x{byte:02X}>" for byte in range(256)] + ["れ", "た", "れた"]
+    vocab = {piece: i for i, piece in enumerate(pieces)}
+    tokenizer = Tokenizer(models.BPE(vocab, [("れ", "た")], byte_fallback=True))
+    tokenizer.decoder = decoders.ByteFallback()
+    aligner.tokenizer = aligner.ctc_tokenizer = tokenizer
+    aligner.blank = len(vocab)
+
+    text = "磁れた俄亥𠀀"
+    targets, labels = aligner._targets(text, language)
+    assert targets == [("磁", 0, 3), ("れた", 3, 4), ("俄", 4, 7), ("亥", 7, 10), ("𠀀", 10, 14)]
+    assert labels == tokenizer.encode(text).ids
+
+
 def test_absolute_times_and_refinement(aligner):
     def project(classes, length):
         assert classes.tolist() == [1, 2, 4] and length == 16

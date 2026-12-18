@@ -378,32 +378,33 @@ def test_mixed_length_chunks_keep_rows_ranks_and_absolute_times():
     p.features = NormalizedLogMel(audio, 16)
     p.timestamps_output, p.language = "segment", "en"
     p.tokenizer = Mock()
-    p.tokenizer.decode_batch.side_effect = lambda rows, **kw: [str(ids[0]) for ids in rows]
+    p.tokenizer.decode_batch.side_effect = lambda rows, **kw: [chr(ids[0]) for ids in rows]
+    choices = {5: ("XY", [-3, -4]), 10: ("AB", [-1, -2]), 2: ("CD", [-1, -10])}
     calls = []
 
     def predict(batch, *args):
         lengths = batch["srclen"].tolist()
         calls.append(lengths)
         return {
-            "predictions": [[torch.tensor([11, 12, n]), torch.tensor([11, 12, n + 1])] for n in lengths],
-            "scores": [[n, n + 1] for n in lengths],
+            "predictions": [[torch.tensor([11, 12, ord(c)]) for c in choices[n][0]] for n in lengths],
+            "scores": [choices[n][1] for n in lengths],
         }
 
     p.predict_batch = predict
     clips = [torch.ones(800), torch.ones(1601)]
     short, long = list(p._predict_waveforms(clips, False, None))
     assert calls == [[5, 10], [2]]  # A one-sample tail is padded only for feature extraction.
-    assert short[0] == [5, 6] and long[0] == [6, 7]
-    assert json.loads(short[2][0]) == [dict(start=0, end=0.05, text="5", score=5)]
+    assert short[0] == [-3, -4] and long[0] == [-1, -1.5]
+    assert json.loads(short[2][0]) == [dict(start=0, end=0.05, text="X", score=-3)]
     assert json.loads(long[2][1]) == [
-        dict(start=0, end=0.1, text="11", score=11),
-        dict(start=0.1, end=1601 / 16000, text="3", score=3),
+        dict(start=0, end=0.1, text="B", score=-2),
+        dict(start=0.1, end=1601 / 16000, text="C", score=-1),
     ]
     p.timestamps_output = "none"
-    assert [row[2] for row in p._predict_waveforms(clips, False, None)] == [["5", "6"], ["10 2", "11 3"]]
+    assert [row[2] for row in p._predict_waveforms(clips, False, None)] == [["X", "Y"], ["A C", "B C"]]
 
     p.timestamps_output = "both"
-    p.chunker = lambda clip: [AudioChunk(0, 400), AudioChunk(1200, 1600)] if len(clip) > 800 else []
+    p.chunker = lambda clip: [AudioChunk(0, 400), AudioChunk(800, 1600)] if len(clip) > 800 else []
     p.aligner = Mock()
     p.aligner.align.side_effect = lambda text, lang, span, project: (
         [dict(text=text, start=span.start_sample / 16000, end=span.end_sample / 16000)],
@@ -411,18 +412,56 @@ def test_mixed_length_chunks_keep_rows_ranks_and_absolute_times():
     )
     silent, speech = list(p._predict_waveforms(clips, False, None))
     assert json.loads(silent[2][0])["words"] == [] and silent[0] == [0, 0]
-    for index, text in enumerate(("2", "3")):
+    assert speech[0] == [-2, -2.5]
+    for index, text in enumerate(("X", "Y")):
         payload = json.loads(speech[2][index])
-        assert payload["text"] == f"{text} {text}"
-        assert payload["words"] == [dict(text=text, start=0, end=0.025), dict(text=text, start=0.075, end=0.1)]
-        assert payload["segments"][1]["start"] == 0.075
+        assert payload["text"] == f"C {text}"
+        assert payload["words"] == [dict(text="C", start=0, end=0.025), dict(text=text, start=0.05, end=0.1)]
+        assert [s["text"] for s in payload["segments"]] == ["C", text]
+        assert payload["segments"][1]["start"] == 0.05
         assert payload["meta"] == dict(timestamps="both", language="en", task="transcribe")
 
 
-def test_chunk_joining_uses_language_or_majority_script():
+def test_three_chunks_can_change_more_than_one_rank(prompted):
+    p = prompted
+    p.update_settings(beam_size=4, n_best=4)
+    p.chunker = lambda clip: [AudioChunk(i, i + 800) for i in range(0, len(clip), 800)]
+    p.predict_batch = Mock()
+    p._decode_segments = Mock(
+        side_effect=[
+            [(dict(text=c, score=score), []) for c, score in zip(letters, [0, second, -11, -12])]
+            for letters, second in [("ABCD", -2), ("EFGH", -10), ("IJKL", -3)]
+        ]
+    )
+    scores, _, texts = next(p._predict_waveforms([torch.ones(2400)], False, None))
+    assert texts == ["A E I", "B E I", "A E J", "B E J"]
+    assert scores == pytest.approx([0, -2 / 3, -1, -5 / 3])
+
+
+def test_chunk_joining_uses_language_or_adjacent_characters():
     assert _join_transcriptions([" one ", "", " two "], "en") == "one two"
     assert _join_transcriptions(["你好", "世界"], "zh") == "你好世界"
     assert _join_transcriptions(["これは", "テストです"], "auto") == "これはテストです"
     assert _join_transcriptions(["안녕", "세계"], None) == "안녕 세계"
     assert _join_transcriptions(["abc", "日本語"], None) == "abc 日本語"
     assert _join_transcriptions(["𠀀𠀁", "𠀂a"], None) == "𠀀𠀁𠀂a"
+
+
+@pytest.mark.parametrize("language", [None, "auto"])
+def test_mixed_language_chunk_boundaries(language):
+    assert _join_transcriptions(["今天我们讨论人工智能", "New", "York"], language) == "今天我们讨论人工智能 New York"
+    assert _join_transcriptions(["This is English", "你", " ", "好"], language) == "This is English 你好"
+    assert _join_transcriptions(["New York は", "東京", "です today"], language) == "New York は東京です today"
+
+
+@pytest.mark.parametrize("language", [None, "auto"])
+def test_cjk_punctuation_at_chunk_boundaries(language):
+    assert _join_transcriptions(["你好，", "世界。"], language) == "你好，世界。"
+    assert _join_transcriptions(["你好", "，世界。"], language) == "你好，世界。"
+    assert _join_transcriptions(["今日は。", "明日も。"], language) == "今日は。明日も。"
+    assert _join_transcriptions(["彼は", "「", "はい", "」と答えた。"], language) == "彼は「はい」と答えた。"
+    assert _join_transcriptions(["有羽毛,", "会飞。", "29岁的玛拉"], language) == "有羽毛,会飞。29岁的玛拉"
+    assert _join_transcriptions(["Hello,", "世界。"], language) == "Hello, 世界。"
+    assert _join_transcriptions(["你好。", "29 years", "in", "New York"], language) == "你好。 29 years in New York"
+    assert _join_transcriptions(["你好。", "New", "York"], language) == "你好。 New York"
+    assert _join_transcriptions(["Hello,", "world!"], language) == "Hello, world!"

@@ -1,22 +1,53 @@
 """Prompted speech transcription for Cohere Transcribe 2."""
 
-from itertools import zip_longest
+from heapq import nlargest
+from itertools import pairwise, product, zip_longest
+from operator import itemgetter
 from pathlib import Path
+from unicodedata import category, east_asian_width
 
 import torch
 
 from eole.inputters.audio_chunking import build_audio_chunker
 from eole.inputters.audio_utils import NormalizedLogMel
-from eole.predict.alignment.cohere import CohereWordAligner, no_space_language
+from eole.predict.alignment.cohere import CohereWordAligner, is_han_or_kana
 from eole.predict.audio_settings import audio_defaults, audio_request, search_settings
 from eole.predict.audio_timestamps import format_transcription, wants_words
 from eole.predict.translator import Translator
 
 
+def _is_cjk_boundary(chars):
+    # Digits and shared punctuation take their spacing from the adjacent script (29岁 vs 29 years).
+    for char in chars:
+        if char.isdecimal():
+            continue
+        if not category(char).startswith("P"):
+            return is_han_or_kana(char)
+        if east_asian_width(char) in ("W", "F", "H"):
+            return True
+    return False
+
+
 def _join_transcriptions(texts, language):
     texts = [text for text in map(str.strip, texts) if text]
-    joined = " ".join(texts)
-    return "".join(texts) if no_space_language(joined, language) else joined
+    if language not in (None, "auto"):
+        return ("" if language in ("zh", "ja") else " ").join(texts)
+    parts = texts[:1]
+    for left, right in pairwise(texts):
+        if not (_is_cjk_boundary(reversed(left)) and _is_cjk_boundary(right)):
+            parts.append(" ")
+        parts.append(right)
+    return "".join(parts)
+
+
+def _extend_hypotheses(hypotheses, choices, n_best):
+    # Independent chunks give every prefix the same continuations, so pruning by total score is exact.
+    candidates = (
+        (total + segment["score"], history, segment, words)
+        for (total, history), (segment, words) in product(hypotheses, choices)
+    )
+    best = nlargest(n_best, candidates, key=itemgetter(0))
+    return [(total, history + [(segment, words)]) for total, history, segment, words in best]
 
 
 class PromptedTranscriptionPredictor(Translator):
@@ -117,22 +148,24 @@ class PromptedTranscriptionPredictor(Translator):
         if any(len(waveform) < self.features.min_samples for waveform in waveforms):
             raise ValueError("Audio must contain at least two feature hops.")
         spans = [self.chunker(waveform) for waveform in waveforms]
-        captions = [[([], []) for _ in range(self.n_best)] for _ in waveforms]
+        captions = [[(0.0, [])] for _ in waveforms]
         for step in zip_longest(*spans):
             active = [(i, chunk) for i, chunk in enumerate(step) if chunk is not None]
             clips = [waveforms[i][chunk.start_sample : chunk.end_sample] for i, chunk in active]
             result = self.predict_batch(self.features.batch(clips, self._dev), attn_debug, streamer)
             for row, (index, chunk) in enumerate(active):
-                for rank, (segment, words) in enumerate(self._decode_segments(chunk, result, row)):
-                    parts, timed_words = captions[index][rank]
-                    parts.append(segment)
-                    timed_words.extend(words)
+                choices = self._decode_segments(chunk, result, row)
+                captions[index] = _extend_hypotheses(captions[index], choices, self.n_best)
             del result  # Release encoder taps before encoding the next set of chunks.
 
-        for hypotheses in captions:
+        for chunks, hypotheses in zip(spans, captions):
             scores, texts = [], []
-            for segments, words in hypotheses:
-                scores.append(sum(s["score"] for s in segments) / max(1, len(segments)))
+            if not chunks:
+                hypotheses *= self.n_best
+            for total, history in hypotheses:
+                segments = [segment for segment, _ in history]
+                words = [word for _, group in history for word in group]
+                scores.append(total / max(1, len(segments)))
                 text = _join_transcriptions([s["text"] for s in segments], self.language)
                 texts.append(
                     format_transcription(

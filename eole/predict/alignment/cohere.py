@@ -1,6 +1,7 @@
 """Time a generated transcript on the original recording's sample grid."""
 
 import unicodedata
+from itertools import groupby
 
 import numpy as np
 import torch
@@ -25,12 +26,16 @@ _HAN_KANA_RANGES = (
 )
 
 
+def is_han_or_kana(char):
+    code = ord(char)
+    return any(low <= code <= high for low, high in _HAN_KANA_RANGES)
+
+
 def no_space_language(text, language):
     if language not in (None, "auto"):
         return language in ("zh", "ja")
-    letters = [ord(char) for char in text if char.isalpha()]
-    han_kana = sum(any(low <= code <= high for low, high in _HAN_KANA_RANGES) for code in letters)
-    return 2 * han_kana > len(letters)
+    letters = [char for char in text if char.isalpha()]
+    return 2 * sum(map(is_han_or_kana, letters)) > len(letters)
 
 
 class CohereWordAligner:
@@ -48,15 +53,26 @@ class CohereWordAligner:
         self.hop = model_config.audio_features.hop_length
         self.sample_rate = model_config.audio_features.sample_rate
 
-    def _targets(self, text, language):
-        if no_space_language(text, language):
-            pieces = self.tokenizer.encode(text, add_special_tokens=False).tokens
-        else:
+    def _words(self, text, language):
+        decode = self.tokenizer.decoder.decode
+        if not no_space_language(text, language):
             normalized = self.tokenizer.normalizer.normalize_str(text)
-            pieces = [piece for piece, _ in self.splitter.pre_tokenize_str(normalized)]
+            for piece, _ in self.splitter.pre_tokenize_str(normalized):
+                yield decode([piece])
+            return
+
+        pieces = self.tokenizer.encode(text, add_special_tokens=False).tokens
+        for is_bytes, group in groupby(pieces, key=lambda piece: piece.startswith("<0x")):
+            if is_bytes:
+                # Decode each UTF-8 byte run together, then time each recovered character separately.
+                yield from decode(list(group))
+            else:
+                for piece in group:
+                    yield decode([piece])
+
+    def _targets(self, text, language):
         labels, targets = [], []
-        for piece in pieces:
-            word = self.tokenizer.decoder.decode([piece])
+        for word in self._words(text, language):
             value = unicodedata.normalize("NFKC", word).casefold()
             ids = self.ctc_tokenizer.encode(value, add_special_tokens=False).ids
             start = len(labels)
