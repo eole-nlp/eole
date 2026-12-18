@@ -3,7 +3,8 @@
 This is part of the `transforms` paradigm, which allows to apply various processing to inputs before constituting batches to train models on (or predict). `transforms` basically is a `list` of functions that will be applied sequentially to the examples when read from file (or input list).
 Each entry of the `data` configuration can have its own `transforms`, else, some default top-level `transforms` can be set.
 
-For now, `transforms` can only be configured at the general level (apart from a few exceptions like prefix/suffix), in the `transforms_configs` section. 
+Put shared options in `transforms_configs`. See [Data Transforms](../concepts/transforms.md)
+for transform order and corpus-level exceptions.
 
 ### Example
 
@@ -12,7 +13,6 @@ This example applies sentencepiece tokenization with `pyonmttok`, with `nbest=20
 ```yaml
 # <your_config>.yaml
 
-...
 transforms_configs:
     onmt_tokenize:
         # Tokenization options
@@ -22,12 +22,14 @@ transforms_configs:
         tgt_subword_model: examples/subword.spm.model
 
         # Number of candidates for SentencePiece sampling
-        subword_nbest: 20
+        src_subword_nbest: 20
+        tgt_subword_nbest: 20
         # Smoothing parameter for SentencePiece sampling
-        subword_alpha: 0.1
+        src_subword_alpha: 0.1
+        tgt_subword_alpha: 0.1
         # Specific arguments for pyonmttok
-        src_onmttok_kwargs: "{'mode': 'none', 'spacer_annotate': True}"
-        tgt_onmttok_kwargs: "{'mode': 'none', 'spacer_annotate': True}"
+        src_onmttok_kwargs: {mode: none, spacer_annotate: true}
+        tgt_onmttok_kwargs: {mode: none, spacer_annotate: true}
 
 # transforms: [onmt_tokenize] # if you don't need to specify at dataset level
 
@@ -42,7 +44,6 @@ data:
         path_src: toy-ende/src-val.txt
         path_tgt: toy-ende/tgt-val.txt
         transforms: [onmt_tokenize]
-...
 
 ```
 

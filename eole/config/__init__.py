@@ -4,7 +4,6 @@ from collections import OrderedDict
 from eole.config.config import Config
 from eole.utils.logging import logger
 
-
 # default EOLE_MODEL_DIR
 if os.environ.get("EOLE_MODEL_DIR", None) is None:
     os.environ["EOLE_MODEL_DIR"] = os.getcwd()
@@ -78,7 +77,7 @@ def recursive_model_fields_set(model):
     return reorder_fields(fields)
 
 
-def recursive_update_dict(_dict, new_dict, defaults):
+def recursive_update_dict(_dict, new_dict, defaults, silent=False):
     # patch to allow populating previously none keys
     # (e.g. data in finetuned HF converted model)
     if _dict is None:
@@ -89,20 +88,11 @@ def recursive_update_dict(_dict, new_dict, defaults):
             # keep info from checkpoint
             continue
         if isinstance(v, dict):
-            _dict[k] = recursive_update_dict(_dict.get(k, {}), v, defaults.get(k, {}))
+            _dict[k] = recursive_update_dict(_dict.get(k, {}), v, defaults.get(k, {}), silent=silent)
         else:
             default = defaults.get(k, None) if isinstance(defaults, dict) else None
             previous_v = _dict.get(k, default)
-            if v != previous_v:
+            if v != previous_v and not silent and previous_v is not None:
                 logger.info(f"Option: {k}, value: {v}, overriding model: {previous_v}")
             _dict[k] = v
     return _dict
-
-
-def get_non_default_values(parsed_args, defaults):
-    non_default_values = {}
-    # defaults = vars(parse_args())
-    for key, value in vars(parsed_args).items():
-        if value != defaults.get(key, None):
-            non_default_values[key] = value
-    return non_default_values

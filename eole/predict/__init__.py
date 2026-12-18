@@ -1,19 +1,39 @@
-""" Modules for prediction """
+"""Modules for prediction"""
 
 from eole.predict.translator import Translator
 from eole.predict.generator import GeneratorLM
 from eole.predict.encoder import Encoder
 from eole.predict.audio_predictor import AudioPredictor
+from eole.predict.transcription import PromptedTranscriptionPredictor
 from eole.predict.streamer import GenerationStreamer  # noqa: F401
 
 from eole.predict.beam_search import GNMTGlobalScorer
 from eole.decoders.ensemble import EnsembleModel
-from eole.models.model import get_model_class
+from eole.models.registry import get_model_class
+from eole.models.hf_resolver import is_hf_model_directory, is_hf_model_id, resolve_preconverted_eole_hf_repo
 from eole import EOLE_TORCH_COMPILE
+
+AUDIO_PREDICTORS = {
+    "whisper": AudioPredictor,
+    "cohere_asr_v2": PromptedTranscriptionPredictor,
+}
 
 
 def get_infer_class(model_config):
-    # might have more cases later
+    if model_config is None:
+        raise ValueError(
+            "Model config is missing. Cannot select an inference class without a valid EOLE model config. "
+            "Check that model_path resolves to a valid EOLE model directory or supported Hugging Face model."
+        )
+    architecture = getattr(model_config, "architecture", None)
+    if architecture == "transformer_encoder_scorer":
+        from eole.predict.encoder_scorer import EncoderScorer
+
+        return EncoderScorer
+    if architecture == "transformer_encoder_decoder_scorer":
+        from eole.predict.encoder_decoder_scorer import EncoderDecoderScorer
+
+        return EncoderDecoderScorer
     if model_config.decoder is None:
         return Encoder
     elif model_config.encoder is None:
@@ -21,9 +41,14 @@ def get_infer_class(model_config):
     elif model_config.encoder.encoder_type == "vision":
         return GeneratorLM
     elif getattr(model_config.encoder, "data_type", "text") == "audio":
-        return AudioPredictor
+        return AUDIO_PREDICTORS.get(architecture, AudioPredictor)
     else:
         return Translator
+
+
+def _load_local_eole_model(config, device_id):
+    model_class = get_model_class(config.model)
+    return model_class.for_inference(config, device_id)
 
 
 def build_predictor(config, device_id=0, report_score=True, logger=None):
@@ -32,10 +57,22 @@ def build_predictor(config, device_id=0, report_score=True, logger=None):
     if len(config.model_path) > 1:
         # Ensemble case
         model, vocabs, model_config = EnsembleModel.for_inference(config, device_id)
+    elif is_hf_model_id(config.model_path[0]) or is_hf_model_directory(config.model_path[0]):
+        local_model_path = resolve_preconverted_eole_hf_repo(
+            config.model_path[0], token=getattr(config, "hf_token", None)
+        )
+        if local_model_path is not None:
+            config.model_path = [local_model_path]
+            config._update_with_model_config()
+            model, vocabs, model_config = _load_local_eole_model(config, device_id)
+        else:
+            # Direct HuggingFace inference — no pre-conversion required
+            from eole.models.hf_loader import load_hf_model
+
+            model, vocabs, model_config = load_hf_model(config, device_id)
     else:
-        # Single model case
-        model_class = get_model_class(config.model)
-        model, vocabs, model_config = model_class.for_inference(config, device_id)
+        # Single EOLE model case
+        model, vocabs, model_config = _load_local_eole_model(config, device_id)
 
     if EOLE_TORCH_COMPILE:
         import torch._dynamo.config as dynamo_config

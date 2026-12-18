@@ -1,9 +1,10 @@
+import ast
 import os
 import json
 from typing import Dict, List, Any, Literal
 
 from eole.config import recursive_model_fields_set
-from eole.config.config import get_config_dict
+from eole.config.config import Config, get_config_dict
 from eole.config.training import TrainingConfig
 from eole.config.inference import InferenceConfig
 from eole.config.common import MiscConfig, LoggingConfig
@@ -12,6 +13,7 @@ from eole.config.data import (
     DataConfig,
     BaseVocabConfig,
     VocabConfig,
+    CorpusReadingConfig,
     NestedAllTransformsConfig,
 )
 from eole.transforms import get_transforms_cls
@@ -23,18 +25,19 @@ import torch
 
 # Models below somewhat replicate prior opt behavior to facilitate transition
 class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelConfig, TrainingConfig
-    n_sample: int = Field(
-        default=0,
-        description="Number of transformed samples per corpus to use to build the vocabulary. "
-        "Set to -1 to use the full corpora.",
-    )  # not sure how to handle the legacy build_vocab_only flag here (different default value in both cases) # noqa: E501
     verbose: bool = Field(
         default=False,
         description="Print data loading and statistics for all process " "(default only logs the first process shard).",
     )  # not sure this still works
-    model: ModelConfig | None = None  # TypeAdapter handling discrimination directly
-    training: TrainingConfig | None = Field(default_factory=TrainingConfig)
-    inference: InferenceConfig | None = Field(default=None)
+    model: ModelConfig | None = Field(default=None, description="Model configuration: architecture and its dimensions.")
+    training: TrainingConfig | None = Field(
+        default_factory=TrainingConfig,
+        description="Training configuration: optimization, schedules and checkpointing.",
+    )
+    inference: InferenceConfig | None = Field(
+        default=None,
+        description="Inference settings used when the model generates during validation or scoring.",
+    )
 
     def get_model_path(self):
         return self.training.get_model_path()
@@ -58,7 +61,10 @@ class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelC
         if isinstance(v, str):
             if v == "None":
                 return None  # not sure about this patch to allow forcing encoder/decoder to None (e.g. LM) # noqa: E501
-            w = eval(v)
+            try:
+                w = ast.literal_eval(v)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError(f"Invalid literal value: {v!r}") from exc
             return w
         return v
 
@@ -81,42 +87,89 @@ class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelC
                 "You should either finetune from an existing model, "
                 "or specify a model configuration."
             )
-        if self.n_sample != 0:
-            assert (
-                self.save_data
-            ), "-save_data should be set if \
-                want save samples."
+        if self.n_sample != 0 and not self.save_data:
+            raise ValueError("-save_data should be set if you want to save samples.")
         # if torch.cuda.is_available() and len(self.training.gpu_ranks) == 0:
         #     logger.warn("You have a CUDA device, should run with -gpu_ranks")
         return self
 
 
+TrainConfig.model_rebuild()
+
+
+class RerankingConfig(Config):
+    scorer: Literal["EOLE-COMET-KIWI", "EOLE-METRICX-QE"] = Field(
+        description="Reference-free metric used to rank translation candidates."
+    )
+    model_path: str = Field(
+        min_length=1, description="Path or repository ID of the converted quality estimation model."
+    )
+    batch_size: int = Field(default=8, ge=1, description="Maximum number of candidates scored per batch.")
+    weight: float = Field(
+        default=1.0,
+        ge=0,
+        le=1,
+        description="Quality weight from 0 (generation only) to 1 (quality only).",
+    )
+    return_n_best: int = Field(
+        default=1, ge=1, description="Number of reranked candidates to return per source, up to n_best."
+    )
+    device: str | None = Field(
+        default=None, description="Device for quality estimation, selected automatically when omitted."
+    )
+    compute_dtype: Literal["fp32", "fp16", "bf16"] = Field(
+        default="fp32", description="Floating-point precision for quality estimation."
+    )
+    source_path: str | None = Field(default=None, description="Clean sources for prompted translation.")
+    output_jsonl: str | None = Field(default=None, description="Write all candidates with original ranks and scores.")
+
+
 class PredictConfig(
+    CorpusReadingConfig,
     InferenceConfig,
     LoggingConfig,
     MiscConfig,
 ):
-    transforms: List[str] | None = []
-    transforms_configs: NestedAllTransformsConfig | None = Field(default_factory=NestedAllTransformsConfig)
-    skip_empty_level: Literal["silent", "warning", "error"] = Field(
-        default="warning",
-        description="Logging level when encountering empty examples during inference. "
-        "(silent: silently ignore/skip empty examples, "
-        "warning: warn when ignoring/skipping empty examples, "
-        "error: raise an error and stop execution when any empty example)",
+    transforms: List[str] | None = Field(default=[], description="Transforms applied to the input before decoding.")
+    transforms_configs: NestedAllTransformsConfig | None = Field(
+        default_factory=NestedAllTransformsConfig,
+        description="Settings of each transform, keyed by transform name.",
     )
-    # patch to make it work
-    share_vocab: bool | None = False
+    # predict does not inherit BaseVocabConfig, but it must know whether the checkpoint
+    # shares src/tgt vocabularies to rebuild them (see `_update_with_model_config`).
+    share_vocab: bool = Field(default=False, description="Share source and target vocabulary.")
     _all_transform: List[str] | None = None  # might be a cleaner way to do this
-    src_subword_vocab: str | None = None  # patch for CT2 inference engine (to improve later)
-    model: ModelConfig | None = None
+    src_subword_vocab: str | None = Field(
+        default=None, description="Path to the subword vocabulary file used by the CT2 inference engine."
+    )
+    model: ModelConfig | None = Field(
+        default=None,
+        description="Model configuration, read from the checkpoint or the HuggingFace config when omitted.",
+    )
     model_path: str | List[str] = Field(
-        description="Path to model .pt file(s). " "Multiple models can be specified for ensemble decoding."
+        description="Path to model .pt file(s). "
+        "Multiple models can be specified for ensemble decoding. "
+        "Also accepts a HuggingFace model ID (e.g. ``org/model-name``) to run "
+        "inference directly without a prior conversion step."
     )  # some specific (mapping to "models") in legacy code, need to investigate
+    hf_token: str | None = Field(
+        default=None,
+        description="HuggingFace access token for gated or private models. "
+        "Only used when ``model_path`` is a HuggingFace model ID.",
+    )
+    reranking: RerankingConfig | None = Field(default=None, description="Quality estimation for file predictions.")
     src: str = Field(description="Source file to decode (one line per sequence).")
     tgt: str | None = Field(
         default=None,
         description="True target sequences, useful for scoring or prefix decoding.",
+    )
+    ref: str | None = Field(
+        default=None,
+        description="Reference target sequences for reference-based scoring models.",
+    )
+    score_level: Literal["segment", "system"] = Field(
+        default="segment",
+        description="Score output granularity for scorer predictors: segment scores or one aggregate system score.",
     )
     tgt_file_prefix: bool = Field(default=False, description="Generate predictions using provided tgt as prefix.")
     output: str = Field(
@@ -128,11 +181,32 @@ class PredictConfig(
         description="engine to run inference: eole or ct2",
     )
 
+    @field_validator("share_vocab", mode="before")
+    @classmethod
+    def _null_share_vocab_is_false(cls, value):
+        """Keep accepting the ``share_vocab: null`` that existing config files carry.
+
+        This field used to be declared ``bool | None`` here, so a YAML file written
+        against it can hold an explicit null. Such a value never reached the code as
+        a third state (it was falsy, and a checkpoint config overrides it anyway), so
+        it is read as ``False`` rather than rejected.
+        """
+        return False if value is None else value
+
     @model_validator(mode="after")
     def _validate_predict_config(self):
         # Not sure we want to call this at every validation
         self._update_with_model_config()
         self.check_self_attn_backend()
+        if self.cpu_backend == "onednn" and (
+            self.engine != "eole" or self.gpu_ranks or self.compute_dtype != torch.float32
+        ):
+            raise ValueError("cpu_backend=onednn requires engine=eole, empty gpu_ranks and compute_dtype=fp32")
+        if self.reranking:
+            if self.reranking.return_n_best > self.n_best:
+                raise ValueError("reranking.return_n_best exceeds n_best")
+            if self.world_size > 1 or self.report_align:
+                raise ValueError("Reranking requires single-process prediction without alignment annotations")
         # TODO: do we really need this _all_transform?
         if self._all_transform is None:
             self._all_transform = self.transforms
@@ -140,16 +214,46 @@ class PredictConfig(
             logger.warn("You have a CUDA device, should run with -gpu_ranks")
         return self
 
+    def _resolve_model_compute_dtype(self, config_dict, model_config=None, training_config=None):
+        if "compute_dtype" in self.model_fields_set:
+            return self.compute_dtype
+        if (
+            getattr(model_config, "architecture", None) == "transformer_encoder_scorer"
+            and getattr(model_config, "scoring_type", None) == "comet"
+        ):
+            return torch.float16
+        if training_config is not None:
+            return training_config.compute_dtype
+        return self.compute_dtype
+
     def _update_with_model_config(self):
         # Note: in case of ensemble decoding, grabbing the first model's
         # config and artifacts by default
-        os.environ["MODEL_PATH"] = self.model_path[0]
-        config_path = os.path.join(self.model_path[0], "config.json")
+
+        # When model_path is a HuggingFace model ID (no local directory yet),
+        # skip the local-config loading entirely.  All config/vocab/weight
+        # loading will happen later inside load_hf_model() at inference time.
+        # Use the same detection logic as is_hf_model_id() in eole.models.hf_resolver.
+        first_path = self.model_path[0]
+        if (
+            not os.path.isabs(first_path)
+            and not first_path.startswith(".")
+            and "/" in first_path
+            and not os.path.exists(first_path)
+        ):
+            return
+
+        os.environ["MODEL_PATH"] = first_path
+        config_path = os.path.join(first_path, "config.json")
         if os.path.exists(config_path):
             with open(config_path) as f:
                 config_dict = json.loads(os.path.expandvars(f.read()))
         else:
             config_dict = {}
+        from eole.models.hf_resolver import is_hf_model_directory
+
+        if is_hf_model_directory(first_path, config=config_dict):
+            return
         # Filter out Train transforms
         transforms = config_dict.get("transforms", [])
         transforms_cls = get_transforms_cls(transforms)
@@ -165,7 +269,7 @@ class PredictConfig(
             self.__dict__["share_vocab"] = config_dict.get("share_vocab", False)
             # retrieve precision from checkpoint config if not explicitly set
             if "compute_dtype" not in self.model_fields_set:
-                self.compute_dtype = training_config.compute_dtype
+                self.compute_dtype = self._resolve_model_compute_dtype(config_dict, model_config, training_config)
             # quant logic, might be better elsewhere
             if hasattr(training_config, "quant_type") and training_config.quant_type in [
                 "awq_gemm",
@@ -185,6 +289,8 @@ class PredictConfig(
                     autoround_packing_format=training_config.autoround_packing_format,
                     autoround_sym=training_config.autoround_sym,
                     quant_exclude_modules=training_config.quant_exclude_modules,
+                    w_bit=training_config.w_bit,
+                    group_size=training_config.group_size,
                 )
 
             self.update(
@@ -203,8 +309,6 @@ class PredictConfig(
             transforms_configs = recursive_model_fields_set(self.transforms_configs)
             transforms_configs.update(config_dict.get("transforms_configs", {}))
             update_dict["transforms_configs"] = NestedAllTransformsConfig(**transforms_configs)
-        if "compute_dtype" not in self.model_fields_set:
-            self.compute_dtype = config_dict.get("training", {}).get("compute_dtype", "fp16")
         for key, value in config_dict.get("inference", {}).items():
             if key not in self.model_fields_set:
                 update_dict[key] = value
@@ -231,16 +335,17 @@ class BuildVocabConfig(DataConfig, MiscConfig, BaseVocabConfig):  # , AllTransfo
     )
     learn_subwords_size: int = Field(default=32000, description="Number of subwords operations to learn.")
     vocab_sample_queue_size: int = Field(default=20, description="Size of queues used for dumping samples.")
+    # Building a vocabulary only needs a sample of each corpus, whereas training saves
+    # samples only on demand: hence the different default than DataConfig.n_sample.
     n_sample: int = Field(
         default=5000,
         description="Number of transformed samples per corpus to use to build the vocabulary. "
         "Set to -1 to use the full corpora.",
-    )  # not sure how to handle the legacy build_vocab_only flag here (different default value in both cases) # noqa: E501
+    )
 
     # We might want to validate that we have onmt_tokenize transform if learn_subwords...
     @model_validator(mode="after")
     def _validate_build_vocab_config(self):
         if self.learn_subwords:
-            assert "onmt_tokenize" in self.transforms, (
-                "The onmt_tokenizer transform should be set " "and configured to enable learn_subwords."
-            )
+            if "onmt_tokenize" not in self.transforms:
+                raise ValueError("The onmt_tokenizer transform should be set and configured to enable learn_subwords.")

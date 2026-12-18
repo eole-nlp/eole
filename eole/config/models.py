@@ -1,4 +1,5 @@
-from typing import Dict, Union, Literal, Any, Annotated, List
+import ast
+from typing import Dict, Union, Literal, Any, Annotated, List, ClassVar
 from pydantic import (
     Field,
     field_validator,
@@ -13,6 +14,7 @@ from eole.config.config import Config
 
 
 class EmbeddingsConfig(Config):
+    embedding_type: Literal["standard", "roberta"] = Field(default="standard", description="Embedding block type.")
     src_word_vec_size: int = Field(default=512, description="Word embedding size for src.")
     tgt_word_vec_size: int = Field(default=512, description="Word embedding size for tgt.")
     word_vec_size: int = Field(default=-1, description="Word embedding size for src and tgt.")
@@ -45,6 +47,17 @@ class EmbeddingsConfig(Config):
         "Not always necessary, but useful for some model compatibility, e.g. gemma. "
         "https://datascience.stackexchange.com/a/87909",
     )
+    embedding_layer_norm: bool = Field(
+        default=False,
+        description="Apply LayerNorm in embedding block (RoBERTa/XLM-R style).",
+    )
+    token_type_vocab_size: int = Field(
+        default=0,
+        description=(
+            "Token type vocabulary size for RoBERTa-style embedding block. "
+            "Values below 1 are treated as 1, matching all-zero token type ids."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_embeddings(self):
@@ -52,15 +65,17 @@ class EmbeddingsConfig(Config):
             PositionEncodingType.Learned,
             PositionEncodingType.Relative,
         ]:
-            assert self.n_positions is not None, (
-                "n_positions must be set if position_encoding_type "
-                f"is {PositionEncodingType.Learned} or {PositionEncodingType.Relative}"
-            )
+            if self.n_positions is None:
+                raise ValueError(
+                    "n_positions must be set if position_encoding_type "
+                    f"is {PositionEncodingType.Learned} or {PositionEncodingType.Relative}"
+                )
         elif self.position_encoding_type in [
             PositionEncodingType.SinusoidalInterleaved,
             PositionEncodingType.SinusoidalConcat,
         ]:
-            assert not (self.normalize), "embeddings normalization is already handled in PositionalEncoding"
+            if self.normalize:
+                raise ValueError("embeddings normalization is already handled in PositionalEncoding")
         return self
 
 
@@ -120,15 +135,22 @@ class RnnConfig(Config):
 
 
 class RnnEncoderConfig(RnnConfig, EncoderConfig):
-    encoder_type: Literal["rnn", "brnn"] = Field(default="rnn")
+    encoder_type: Literal["rnn", "brnn"] = Field(
+        default="rnn", description="RNN encoder direction: ``rnn`` or ``brnn`` (bidirectional)."
+    )
 
 
 class RnnDecoderConfig(RnnConfig, DecoderConfig):
-    decoder_type: Literal["rnn"] = Field(default="rnn")
+    decoder_type: Literal["rnn"] = Field(
+        default="rnn", description="Decoder layer type. Pins this config to the ``rnn`` decoder."
+    )
     context_gate: Literal["source", "target", "both", None] = Field(
         default=None, description="Type of context gate to use."
     )
-    bidirectional_encoder: bool | None = False
+    bidirectional_encoder: bool | None = Field(
+        default=False,
+        description="Set when the encoder is bidirectional, so the decoder merges its two directions.",
+    )
 
 
 class CnnConfig(Config):
@@ -139,15 +161,21 @@ class CnnConfig(Config):
 
 
 class CnnEncoderConfig(CnnConfig, EncoderConfig):
-    encoder_type: Literal["cnn"] = Field(default="cnn")
+    encoder_type: Literal["cnn"] = Field(
+        default="cnn", description="Encoder layer type. Pins this config to the ``cnn`` encoder."
+    )
 
 
 class CnnDecoderConfig(CnnConfig, DecoderConfig):
-    decoder_type: Literal["cnn"] = Field(default="cnn")
+    decoder_type: Literal["cnn"] = Field(
+        default="cnn", description="Decoder layer type. Pins this config to the ``cnn`` decoder."
+    )
 
 
 class MeanEncoderConfig(EncoderConfig):
-    encoder_type: Literal["mean"] = Field(default="mean")
+    encoder_type: Literal["mean"] = Field(
+        default="mean", description="Encoder layer type. Pins this config to the ``mean`` encoder."
+    )
 
 
 class RotaryPositionConfig(Config):
@@ -200,6 +228,25 @@ class RotaryPositionConfig(Config):
     tmax_index: int = Field(
         default=0,
         description="tmax indexing, 0 for all cases except gemma 3 = 1",
+    )
+    rotary_dim_global: int = Field(
+        default=0,
+        description="Rotary dimension for global (full_attention) layers when different from rotary_dim. "
+        "Used by Gemma4 where full_attention layers use a smaller rotary dimension "
+        "(partial_rotary_factor * global_head_dim). 0 means use rotary_dim or dim_per_head.",
+    )
+    partial_rotary_factor: float = Field(
+        default=0.0,
+        description="Fraction of global_head_dim used for rotation in 'proportional' RoPE (Gemma4 full_attention). "
+        "When > 0, the inv_freq is computed with global_head_dim as denominator and zero-padded so that "
+        "cos/sin covers all global_head_dim dimensions (zero-freq dims get identity rotation). "
+        "0.0 means standard full rotation (no partial rotation).",
+    )
+    multidimensional_rope: bool = Field(
+        default=False,
+        description="Use multidimensional RoPE application matching HF's apply_multidimensional_rope "
+        "(Gemma4 vision encoder). Splits the head into spatial chunks and applies rotate_half "
+        "within each chunk, rather than pairing first-half/second-half as standard RoPE does.",
     )
 
 
@@ -259,14 +306,11 @@ class TransformerConfig(Config):
         "Defaults to add_qkvbias when not set. "
         "Set to False for models like Whisper where K has no bias.",
     )
-    query_norm: bool = Field(
-        default=False,
-    )
-    key_norm: bool = Field(
-        default=False,
-    )
+    query_norm: bool = Field(default=False, description="Apply a LayerNorm to queries before RoPE.")
+    key_norm: bool = Field(default=False, description="Apply a LayerNorm to keys before RoPE.")
+    value_norm: bool = Field(default=False, description="Apply a scale-free RMSNorm to values.")
     qk_norm_post_rope: bool = Field(
-        default=False,
+        default=False, description="Apply the query and key norms after RoPE instead of before it."
     )
     add_final_linear_bias: bool = Field(default=False, description="Add bias to nn.Linear of final_linear in MHA.")
     heads_kv: int | None = Field(
@@ -349,12 +393,110 @@ class TransformerConfig(Config):
 # could eole.encoders.TransformerEncoder class inherit from this? (it seems not unfortunately)
 class TransformerEncoderConfig(TransformerConfig, EncoderConfig):
     encoder_type: Literal["transformer"] = Field(
-        default="transformer"
-    )  # not sure it's fully proper use, but inspired from docs -- https://docs.pydantic.dev/latest/concepts/fields/#discriminator # noqa: E501
+        default="transformer",
+        description="Encoder layer type. Pins this config to the ``transformer`` encoder.",
+    )
+    encoder_layer_style: Literal["standard", "postnorm", "roberta"] = Field(
+        default="standard",
+        description="Encoder layer style: standard pre-norm or post-norm (RoBERTa/XLM-R).",
+    )
+    final_encoder_layer_norm: bool = Field(
+        default=True,
+        description="Apply final encoder LayerNorm after all layers.",
+    )
+
+
+class DSparkConfig(Config):
+    hidden_size: int = Field(description="Width of the drafter's attention, MLP and norm layers.")
+    layers: int = Field(description="Number of drafter transformer layers.")
+    heads: int = Field(description="Query heads of the drafter's self-attention.")
+    kv_heads: int = Field(description="Key/value heads of the drafter's self-attention (queries are repeated).")
+    head_dim: int = Field(description="Width of one drafter attention head.")
+    intermediate_size: int = Field(description="Intermediate width of the drafter's gated MLP layers.")
+    norm_eps: float = Field(description="Epsilon of the drafter's RMS normalization.")
+    rope_theta: float = Field(description="RoPE base used by the drafter's rotary embeddings.")
+    local_layers: list[int] = Field(description="Drafter layer indices whose KV cache is truncated to a window.")
+    sliding_window: int = Field(description="Window length kept in the KV cache of the local drafter layers.")
+    block_size: int = Field(
+        ge=2, description="Draft block length: the anchor plus ``block_size - 1`` masked positions."
+    )
+    markov_rank: int = Field(description="Rank of the Markov draft head's recurrent state.")
+    target_visits: list[int] = Field(
+        description="Target layer visits whose hidden states are mixed into the draft context."
+    )
+
+
+class LoopedDecoderConfig(Config):
+    """Parameters for shared decoder layers with cross-pass residual messages."""
+
+    core_start: int = Field(gt=0, description="First layer of the shared core that is executed repeatedly.")
+    core_end: int = Field(gt=0, description="End (exclusive) of the repeatedly executed shared core.")
+    passes: int = Field(ge=2, description="How many times the shared core is executed.")
+    gate_rank: int = Field(gt=0, description="Bottleneck rank of the cross-pass forget/gain gates.")
+    residual_block_size: int = Field(gt=0, description="Layer stride at which a new residual block starts.")
+    convolution_width: int = Field(
+        ge=2, description="Kernel width of the short convolutions on KV, attention and MoE output."
+    )
+    relative_dim: int = Field(gt=0, description="Width of the per-head relative-position queries.")
+    relative_extent: int = Field(gt=0, description="Number of relative-distance buckets on global-attention layers.")
+    query_clip: float = Field(gt=0, description="Norm clip threshold for attention queries and keys.")
+    relative_clip: float = Field(gt=0, description="Norm clip threshold for the relative-position queries.")
+    log_scale_floor: int = Field(gt=0, description="Token count below which log position scaling stays at 1.")
+    log_scale_alpha: float = Field(ge=0, description="Slope of the log token-position scaling on global layers.")
+    expert_formats: list[Literal["nvfp4", "mxfp8"]] = Field(
+        description="Per-layer MoE expert weight format (``nvfp4`` or ``mxfp8``)."
+    )
+    route_scale: float = Field(gt=0, description="Multiplier on routed expert weights after score renormalization.")
+    gate_softcap: float = Field(gt=0, description="Tanh saturation cap on expert gate pre-activations.")
+    up_softcap: float = Field(gt=0, description="Tanh saturation cap on expert up pre-activations.")
+    logit_softcap: float = Field(gt=0, description="Cap applied to the output logits as ``cap * tanh(logits / cap)``.")
+    output_vocab_size: int = Field(
+        gt=0, description="Vocabulary size kept by the softcapped output head; the rest is masked."
+    )
+    dspark: DSparkConfig | None = Field(default=None, description="DSpark drafter config bundled with the checkpoint.")
+
+
+class GatedResidualConfig(Config):
+    streams: int = Field(ge=2, description="Number of parallel residual streams carried through the layers.")
+    rank: int = Field(gt=0, description="Bottleneck rank of the mix-down and mix-up residual gates.")
+
+
+class IndexedAttentionConfig(Config):
+    group_size: int = Field(gt=0, description="Keys per group averaged into one indexed key entry.")
+    token_budget: int = Field(gt=0, description="Key budget, divided by ``group_size`` to get the kept group count.")
+    heads: int = Field(gt=0, description="Query heads of the drafter's self-attention.")
+    head_dim: int = Field(gt=0, description="Width of one drafter attention head.")
+
+
+class NgramEmbeddingConfig(Config):
+    layers: List[int] = Field(description="Number of drafter transformer layers.")
+    order: int = Field(ge=2, description="N-gram order: how many preceding tokens are hashed per lookup.")
+    heads_per_order: int = Field(gt=0, description="Hash heads per preceding-token shift.")
+    embedding_dim: int = Field(gt=0, description="Total n-gram embedding width, split evenly across hash heads.")
+    shards: int = Field(gt=0, description="Number of host-resident table shards holding the embeddings.")
+    conv_kernel_size: int = Field(gt=0, description="Kernel width of the depthwise convolution over n-gram features.")
+    eos_id: int = Field(ge=0, description="Token id that pads the n-gram history when no token precedes.")
 
 
 class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
-    decoder_type: Literal["transformer"] = Field(default="transformer")
+    decoder_type: Literal["transformer"] = Field(
+        default="transformer", description="Decoder layer type. Pins this config to the ``transformer`` decoder."
+    )
+    cross_attn_heads_kv: int | None = Field(
+        default=None, gt=0, description="Number of cross-attention KV heads, if different from self-attention."
+    )
+    layer_loop: LoopedDecoderConfig | None = Field(
+        None, description="Enable the looped shared-layer stack with cross-pass gates."
+    )
+    gated_residual: GatedResidualConfig | None = Field(
+        None, description="Replace plain residual additions with gated multi-stream residuals."
+    )
+    indexed_attention: IndexedAttentionConfig | None = Field(
+        None, description="Add a grouped-key indexer that selects the keys of self-attention."
+    )
+    ngram_embedding: NgramEmbeddingConfig | None = Field(
+        None, description="Inject hash n-gram embeddings in the chosen layers."
+    )
 
     aan_useffn: bool = Field(default=False, description="Turn on the FFN layer in the AAN decoder.")
     # some guided alignment specific opts were omitted here (put back for backcompat)
@@ -377,9 +519,25 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
     )
     layer_types: List[str] | None = Field(
         default=None,
-        description="Per-layer types for hybrid architectures (e.g. Qwen3.5). "
-        "Supported values: 'full_attention', 'linear_attention'. "
+        description="Per-layer types for hybrid architectures (e.g. Qwen3.5, Gemma4). "
+        "Supported values: 'full_attention', 'sliding_attention', 'linear_attention'. "
         "When None, all layers use full attention.",
+    )
+    global_head_dim: int | None = Field(
+        default=None,
+        description="Head dimension for 'full_attention' layers when different from head_dim. "
+        "Used by Gemma4 where full_attention layers use a larger head_dim than sliding_attention layers.",
+    )
+    global_heads_kv: int | None = Field(
+        default=None,
+        description="Number of KV heads for 'full_attention' layers when different from heads_kv. "
+        "Used by Gemma4. When None, falls back to heads_kv.",
+    )
+    linear_output_gate: Literal["silu", "sigmoid"] = Field(
+        "silu", description="Gate function used in the linear-attention output norm."
+    )
+    linear_recurrent_dtype: Literal["float32", "bfloat16"] | None = Field(
+        None, description="Dtype of the linear-attention recurrent state."
     )
     linear_conv_kernel_dim: int = Field(
         default=4,
@@ -400,6 +558,23 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
     linear_num_value_heads: int = Field(
         default=32,
         description="Number of value heads for linear attention layers (Qwen3.5 GatedDeltaNet).",
+    )
+
+    num_mtp_heads: int = Field(
+        default=0,
+        description="Number of Multi-Token Prediction auxiliary heads (0 = disabled). "
+        "Each head predicts one extra future token during training. "
+        "See https://arxiv.org/abs/2412.19437 (DeepSeek-V3).",
+    )
+    mtp_lambda: float = Field(
+        default=0.1,
+        description="Loss weight applied to the average of MTP auxiliary head losses. "
+        "Only used when num_mtp_heads > 0.",
+    )
+    mtp_emb_norm: bool = Field(
+        default=False,
+        description="Apply an MTP-specific normalization to target embeddings "
+        "before combining them with hidden states.",
     )
 
     @model_validator(mode="after")
@@ -427,25 +602,44 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
         # When head_dim is explicitly set (e.g. Qwen3.5 MoE: head_dim=256,
         # heads=24, hidden_size=5120), the projection size is heads*head_dim
         # which may differ from hidden_size, so skip the divisibility check.
-        if self.head_dim is None:
-            assert (
-                self.hidden_size % self.heads == 0
-            ), "Transformer Model dimension {} must be divisible by the number of heads {}".format(
-                self.hidden_size, self.heads
+        if self.head_dim is None and self.hidden_size % self.heads != 0:
+            raise ValueError(
+                "Transformer Model dimension {} must be divisible by the number of heads {}".format(
+                    self.hidden_size, self.heads
+                )
             )
+        if self.ngram_embedding is not None:
+            layers = self.ngram_embedding.layers
+            if not layers:
+                raise ValueError("ngram_embedding needs at least one layer index")
+            if len(set(layers)) != len(layers):
+                raise ValueError(f"ngram_embedding layer indices must be unique, got {layers}")
+            if min(layers) < 0 or max(layers) >= self.layers:
+                raise ValueError(f"ngram_embedding layer indices must be in [0, {self.layers}), got {layers}")
+        if self.indexed_attention is not None:
+            attention = self.indexed_attention
+            if attention.token_budget < attention.group_size:
+                raise ValueError(
+                    f"indexed_attention token_budget ({attention.token_budget}) must cover at least "
+                    f"one group of {attention.group_size} keys"
+                )
         return self
 
 
 class AudioEncoderConfig(TransformerConfig, EncoderConfig):
     """Configuration for audio encoder."""
 
-    encoder_type: Literal["audio"] = Field(default="audio")
+    encoder_type: Literal["audio"] = Field(
+        default="audio", description="Encoder layer type. Pins this config to the ``audio`` encoder."
+    )
     num_mel_bins: int = Field(default=80, description="Number of mel spectrogram bins.")
     max_source_positions: int = Field(
         default=1500, description="Maximum number of source positions (time frames after conv stem)."
     )
     # Audio encoder uses learned positional embeddings in the encoder itself, not RoPE
-    position_encoding_type: PositionEncodingType | None = Field(default=None)
+    position_encoding_type: PositionEncodingType | None = Field(
+        default=None, description="Position encoding of the audio encoder; ``None`` means self-attention adds none."
+    )
     # Audio signal processing
     sample_rate: int = Field(default=16000, description="Audio sample rate in Hz.")
     chunk_length: int = Field(default=30, description="Audio chunk length in seconds.")
@@ -458,30 +652,117 @@ class AudioEncoderConfig(TransformerConfig, EncoderConfig):
         return "audio"
 
 
+class ConformerEncoderConfig(TransformerConfig, EncoderConfig):
+    encoder_type: Literal["conformer"] = Field(default="conformer", description="FastConformer audio encoder.")
+    num_mel_bins: int = Field(default=128, gt=0, description="Number of input mel bins.")
+    subsampling_channels: int = Field(default=256, gt=0, description="Channels in the convolutional subsampler.")
+    subsampling_factor: Literal[8] = Field(default=8, description="Time reduction from three stride-two convolutions.")
+    conv_kernel_size: int = Field(default=9, gt=0, description="Odd kernel width of the depthwise convolution.")
+    convolution_bias: bool = Field(default=True, description="Add biases in each Conformer convolution block.")
+    feed_forward_residual_scale: float = Field(default=0.5, description="Residual weight of each feed-forward block.")
+
+    @field_validator("conv_kernel_size")
+    @classmethod
+    def _odd_kernel_size(cls, size):
+        if size % 2 == 0:
+            raise ValueError("Conformer convolution requires an odd kernel size.")
+        return size
+
+    @property
+    def data_type(self) -> str:
+        return "audio"
+
+
+class AudioChunkingConfig(Config):
+    strategy: Literal["energy"] = Field(default="energy", description="Split recordings at low-energy boundaries.")
+    search_window_seconds: float = Field(default=5.0, ge=0, description="Seconds to search before the chunk limit.")
+    energy_window_samples: int = Field(default=1600, gt=0, description="Samples per RMS energy measurement.")
+
+
+class AudioAlignmentConfig(Config):
+    """Encoder taps, CTC classes and mel-frame word boundary refinement."""
+
+    word_timestamp_layer: int = Field(ge=0, description="Zero-based encoder block for CTC emissions.")
+    word_boundary_layer: int = Field(ge=0, description="Zero-based encoder block for boundary refinement.")
+    vocab_size: int = Field(gt=1, description="Number of CTC classes including the blank.")
+    word_start_token: str = Field(default="▁", min_length=1, max_length=1, description="Word marker and CTC blank.")
+    hidden_size: int = Field(gt=0, description="Width of the word boundary network.")
+    kernel_size: int = Field(gt=0, description="Odd width of the boundary convolutions.")
+    word_boundary_dilations: list[int] = Field(min_length=1, description="Dilation of each boundary block.")
+    word_boundary_window_frames: int = Field(ge=0, description="Search radius around each coarse CTC boundary.")
+    word_boundary_penalty: float = Field(ge=0, description="Cost per frame away from a CTC boundary.")
+    word_boundary_min_duration_frames: int = Field(gt=0, description="Minimum refined word length in mel frames.")
+
+    @model_validator(mode="after")
+    def validate_convolutions(self):
+        if self.kernel_size % 2 == 0 or min(self.word_boundary_dilations) < 1:
+            raise ValueError("Word boundary convolutions require an odd kernel and positive dilations.")
+        return self
+
+
+class AudioFeatureConfig(Config):
+    chunking: AudioChunkingConfig = Field(default_factory=AudioChunkingConfig, description="Long recording splits.")
+    sample_rate: int = Field(default=16000, gt=0, description="Audio sample rate in Hz.")
+    chunk_length: float = Field(default=35, gt=0, description="Maximum chunk duration in seconds.")
+    n_fft: int = Field(default=512, gt=0, description="FFT size for mel features.")
+    win_length: int = Field(default=400, gt=0, description="Hann window length in samples.")
+    hop_length: int = Field(default=160, gt=0, description="Samples between successive feature frames.")
+    preemphasis: float = Field(default=0.97, description="Pre-emphasis filter coefficient.")
+    dither: float = Field(default=1e-5, ge=0, description="Standard deviation of the waveform dither noise.")
+
+
 class VisionEncoderConfig(TransformerConfig, EncoderConfig):
     """
     Based on mistral-community/pixtral-12b, might evolve later.
     """
 
-    encoder_type: Literal["vision"] = Field(default="vision")
+    encoder_type: Literal["vision"] = Field(
+        default="vision", description="Encoder layer type. Pins this config to the ``vision`` encoder."
+    )
 
     @property
     def data_type(self) -> str:
         return "vision"
 
     # default to Pixtral 12B settings, might change later
-    num_channels: int | None = 3
-    image_size: int | None = 1024
-    patch_size: int | None = 16
-    image_token_id: int | None = 10  # pixtral uses 10, gemma3 uses 262144
+    num_channels: int | None = Field(3, description="Number of channels of the input images (3 for RGB).")
+    image_size: int | None = Field(
+        1024, description="Nominal image side in pixels; sets the patch grid to ``image_size // patch_size``."
+    )
+    patch_size: int | None = Field(
+        16, description="Side length in pixels of one patch, used as convolution kernel and stride."
+    )
+    image_token_id: int | None = Field(
+        10, description="Token id that marks image placeholders in the prompt."
+    )  # pixtral uses 10, gemma3 uses 262144
     image_token_id_list: List[int] | None = Field(default=None, description="includes other image_token ids")
-    mm_tokens_per_image: int | None = 256  # added for gemma3
-    layernorm_pre: bool = True  # True for pixtral/mistral/deepseek False for gemma3/hunyuan
-    layernorm_post: bool = False  # False for pixtral/mistral/deepseek/hunyuan True for gemma3
-    patch_conv_bias: bool = False  # False for pixtral/mistral True for gemma3
+    mm_tokens_per_image: int | None = Field(
+        256, description="Visual tokens produced per image; its square root sets the pooling grid side."
+    )  # added for gemma3
+    layernorm_pre: bool = Field(
+        True, description="Apply the pre-encoder LayerNorm to the patch embeddings."
+    )  # True for pixtral/mistral/deepseek False for gemma3/hunyuan
+    layernorm_post: bool = Field(
+        False, description="Apply a final LayerNorm to the encoder output."
+    )  # False for pixtral/mistral/deepseek/hunyuan True for gemma3
+    patch_conv_bias: bool = Field(
+        False, description="Add a bias to the patch-embedding convolution."
+    )  # False for pixtral/mistral True for gemma3
 
-    encoder_sam: bool = False  # True for DeepSeekOCR (Segment Anything Model as 1st step)
-    use_class_embedding: bool = False
+    encoder_sam: bool = Field(
+        False, description="Run the DeepSeek SAM image encoder as an extra first vision stage."
+    )  # True for DeepSeekOCR (Segment Anything Model as 1st step)
+    use_class_embedding: bool = Field(False, description="Prepend a learned class embedding to the patch sequence.")
+    axial_class_token: bool = Field(
+        False, description="Use a leading class token with axial 2D RoPE and bilinear absolute positions."
+    )
+    layer_scale: bool = Field(False, description="Add learnable per-channel scales to the attention and MLP residuals.")
+    projector_hidden_size: int | None = Field(
+        None, description="Hidden width of the two-layer MLP in the spatial-merge projector."
+    )
+    pooling_kernel_size: int = Field(
+        1, description="Average-pool kernel that downsamples patches in the vision adapter (1 keeps all)."
+    )  # avg-pool kernel for vision adapter (1=no pool, 3=Gemma4)
 
     # Qwen3.5 VL / Qwen3 VL style options
     temporal_patch_size: int = Field(
@@ -495,6 +776,18 @@ class VisionEncoderConfig(TransformerConfig, EncoderConfig):
         "(Qwen3.5 VL uses 2304 = 48×48). When set together with "
         "position_encoding_type=Rotary both absolute embeddings and "
         "2D RoPE are applied.",
+    )
+    position_embedding_size: int | None = Field(
+        default=None,
+        description="Size of the learnable 2D position embedding table per axis "
+        "(Gemma4 uses 10240). When set, a parameter of shape "
+        "[2, position_embedding_size, hidden_size] is created and added to "
+        "patch embeddings using (x, y) patch coordinates.",
+    )
+    standardize: bool = Field(
+        default=False,
+        description="When True, apply learned std_bias/std_scale normalization "
+        "to the encoder output (Gemma4 31B dense model).",
     )
 
 
@@ -516,6 +809,7 @@ class BaseModelConfig(Config):
             MeanEncoderConfig,
             VisionEncoderConfig,
             AudioEncoderConfig,
+            ConformerEncoderConfig,
         ]
         | None
     ) = Field(
@@ -589,6 +883,20 @@ class BaseModelConfig(Config):
         default="average",
         description="Which hidden_states to use to feed the estimator",
     )
+    estimator_layer_mix: Literal["softmax", "sparsemax"] | None = Field(
+        default=None, description="Learned layer mixing for a first-token encoder estimator"
+    )
+    estimator_layer_mix_norm: bool = Field(default=False, description="Normalize each layer before mixing")
+    estimator_hidden_sizes: List[int] | None = Field(
+        default=None,
+        description="Hidden layer sizes of the estimator MLP. Defaults to FeedForward's [3072, 1024]. "
+        "Set explicitly to warm-start a COMET-style estimator head with its original dimensions.",
+    )
+    estimator_activations: str | None = Field(
+        default=None,
+        description="Activation of the estimator hidden layers (e.g. 'Tanh' for COMET heads). "
+        "Defaults to FeedForward's ReLU.",
+    )
 
     left_pad: bool = Field(default=False, description="Enable left-padding, useful for some LLMs.")
     huggingface_model: str | None = Field(default=None, description="Original huggingface model.")
@@ -624,26 +932,49 @@ class BaseModelConfig(Config):
             # not sure about this patch to allow forcing encoder/decoder to None
             if v == "None":
                 return None
-            w = eval(v)
+            try:
+                w = ast.literal_eval(v)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError(f"Invalid literal value: {v!r}") from exc
             return w
         return v
 
-    # @field_validator("decoder", mode="before")
-    # @classmethod
-    # def str_to_dict(cls, v) -> Dict:
-    #     if isinstance(v, str):
-    #         return eval(v)
-    #     return v
+    architecture: str | None = Field(
+        default=None,
+        description="Model architecture, e.g. ``transformer`` or ``transformer_lm``. Selects the model config class.",
+    )
 
-    architecture: str | None = None
+    # Each architecture sets the two attributes below and inherits the validators
+    # that consume them, so the encoder/decoder types are forced in one place.
+    # None leaves the corresponding section untouched.
+    _architecture_name: ClassVar[str] = "custom"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = (None, None)
 
     @model_validator(mode="before")
     @classmethod
     def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
+        """Tag the config with its architecture when the input does not say."""
+        if isinstance(data, dict) and "architecture" not in data:
+            data["architecture"] = cls._architecture_name
+        return data
+
+    @model_validator(mode="before")
+    @classmethod
+    def encoder_decoder_type(cls, data: Any) -> Any:
+        """Force the encoder and decoder types of this architecture.
+
+        A section passed inline (``{"encoder": {...}}``) is completed rather than
+        replaced, so the input may still tune it.
+        """
+        if not isinstance(data, dict):
             return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "custom"
+        for section, section_type in zip(("encoder", "decoder"), cls._encoder_decoder_types):
+            if section_type is None:
+                continue
+            if section in data:
+                data[section][section + "_type"] = section_type
+            else:
+                data[section] = {section + "_type": section_type}
         return data
 
     def update_model_opts(self):
@@ -735,17 +1066,18 @@ class BaseModelConfig(Config):
     def _validate_model_config(self):
         self.update_model_opts()
 
-        # encoder and decoder should be same sizes
-        if self.encoder is not None and self.decoder is not None:
-            if isinstance(self.encoder, (VisionEncoderConfig, AudioEncoderConfig)):
-                pass
-            else:
-                same_size = self.encoder.hidden_size == self.decoder.hidden_size
-                assert same_size, "The encoder and decoder must have the same hidden size for seq2seq models."
+        # Audio and vision encoders may project their states to the decoder width.
+        if (
+            self.encoder is not None
+            and self.decoder is not None
+            and self.encoder.data_type == "text"
+            and self.encoder.hidden_size != self.decoder.hidden_size
+        ):
+            raise ValueError("The encoder and decoder must have the same hidden size for seq2seq models.")
 
         if self.share_embeddings:
             if self.encoder is None or self.decoder is None:
-                raise AssertionError("--share_embeddings is for EncoderDecoder models only.")
+                raise ValueError("--share_embeddings is for EncoderDecoder models only.")
 
         return self
 
@@ -755,66 +1087,27 @@ class CustomModelConfig(TransformerConfig, BaseModelConfig):
     Wrap anything that does not fit a set common architecture.
     """
 
-    architecture: Literal["custom"] = Field(default="custom")
+    architecture: Literal["custom"] = Field(
+        default="custom", description="Model architecture. Pins this config to the ``custom`` model."
+    )
 
 
 class RnnModelConfig(RnnConfig, BaseModelConfig):
-    architecture: Literal["rnn"] = Field(default="rnn")
+    architecture: Literal["rnn"] = Field(
+        default="rnn", description="Model architecture. Pins this config to the ``rnn`` model."
+    )
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "rnn"
-        else:
-            data["encoder"] = {"encoder_type": "rnn"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "rnn"
-        else:
-            data["decoder"] = {"decoder_type": "rnn"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "rnn"
-        return data
+    _architecture_name: ClassVar[str] = "rnn"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("rnn", "rnn")
 
 
 class CnnModelConfig(CnnConfig, BaseModelConfig):
-    architecture: Literal["cnn"] = Field(default="cnn")
+    architecture: Literal["cnn"] = Field(
+        default="cnn", description="Model architecture. Pins this config to the ``cnn`` model."
+    )
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # we shall probably factorize this in BaseModelConfig
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "cnn"
-        else:
-            data["encoder"] = {"encoder_type": "cnn"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "cnn"
-        else:
-            data["decoder"] = {"decoder_type": "cnn"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "cnn"
-        return data
+    _architecture_name: ClassVar[str] = "cnn"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("cnn", "cnn")
 
 
 class TransformerModelConfig(TransformerConfig, BaseModelConfig):
@@ -822,32 +1115,12 @@ class TransformerModelConfig(TransformerConfig, BaseModelConfig):
     Facilitate setting some transformer specific params at model level.
     """
 
-    architecture: Literal["transformer"] = Field(default="transformer")
+    architecture: Literal["transformer"] = Field(
+        default="transformer", description="Model architecture. Pins this config to the ``transformer`` model."
+    )
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "transformer"
-        else:
-            data["encoder"] = {"encoder_type": "transformer"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer"
-        return data
+    _architecture_name: ClassVar[str] = "transformer"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", "transformer")
 
     @model_validator(mode="after")
     def _validate_transformer(self):
@@ -859,31 +1132,15 @@ class TransformerLMModelConfig(TransformerConfig, BaseModelConfig):
     Facilitate setting some transformer specific params at model level.
     """
 
-    architecture: Literal["transformer_lm"] = Field(default="transformer_lm")
+    architecture: Literal["transformer_lm"] = Field(
+        default="transformer_lm", description="Model architecture. Pins this config to the ``transformer_lm`` model."
+    )
 
     # force encoder to None in TransformerLM case
     encoder: None = Field(default=None, description="Major parameters of an encoder.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer_lm"
-        return data
+    _architecture_name: ClassVar[str] = "transformer_lm"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = (None, "transformer")
 
     @model_validator(mode="after")
     def _validate_transformer(self):
@@ -892,34 +1149,15 @@ class TransformerLMModelConfig(TransformerConfig, BaseModelConfig):
 
 
 class VisionTransformerLMModelConfig(TransformerConfig, BaseModelConfig):
-    architecture: Literal["vision_transformer_lm"] = Field(default="vision_transformer_lm")
+    architecture: Literal["vision_transformer_lm"] = Field(
+        default="vision_transformer_lm",
+        description="Model architecture. Pins this config to the ``vision_transformer_lm`` model.",
+    )
 
     adapter: str | None = Field(default="llava", description="Adapter type to use in the model.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "vision"
-        else:
-            data["encoder"] = {"encoder_type": "vision"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "vision_transformer_lm"
-        return data
+    _architecture_name: ClassVar[str] = "vision_transformer_lm"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("vision", "transformer")
 
     @model_validator(mode="after")
     def _validate_vision_transformer(self):
@@ -935,10 +1173,33 @@ class VisionTransformerLMModelConfig(TransformerConfig, BaseModelConfig):
         return self.encoder.patch_size
 
 
+class CohereASRV2ModelConfig(TransformerConfig, BaseModelConfig):
+    """Cohere Transcribe 2 and Nano: FastConformer with a prompted text decoder."""
+
+    architecture: Literal["cohere_asr_v2"] = Field(default="cohere_asr_v2", description="Cohere Transcribe 2 model.")
+    audio_features: AudioFeatureConfig = Field(description="Log-mel feature extraction and chunking settings.")
+    alignment_head: AudioAlignmentConfig | None = Field(default=None, description="Native word timestamp heads.")
+    decoder_prompt: list[str] = Field(min_length=1, description="Prompt tokens including the decoder start token.")
+    languages: list[str] = Field(description="Language codes accepted by the transcription prompt.")
+    auto_language_token: str = Field(description="Language slot value for automatic language recognition.")
+
+    _architecture_name: ClassVar[str] = "cohere_asr_v2"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("conformer", "transformer")
+
+    @model_validator(mode="after")
+    def validate_alignment_layers(self):
+        head = self.alignment_head
+        if head is not None and max(head.word_timestamp_layer, head.word_boundary_layer) >= self.encoder.layers:
+            raise ValueError("Word alignment layers must be within the encoder stack.")
+        return self
+
+
 class WhisperModelConfig(TransformerConfig, BaseModelConfig):
     """Configuration for Whisper speech-to-text models."""
 
-    architecture: Literal["whisper"] = Field(default="whisper")
+    architecture: Literal["whisper"] = Field(
+        default="whisper", description="Model architecture. Pins this config to the ``whisper`` model."
+    )
     suppress_tokens: List[int] | None = Field(
         default=None,
         description="List of token IDs to suppress during audio decoding.",
@@ -961,29 +1222,19 @@ class WhisperModelConfig(TransformerConfig, BaseModelConfig):
         description="Median filter width for word-level timestamp smoothing.",
     )
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "audio"
-        else:
-            data["encoder"] = {"encoder_type": "audio"}
-        if "decoder" in data.keys():
-            data["decoder"]["decoder_type"] = "transformer"
-        else:
-            data["decoder"] = {"decoder_type": "transformer"}
-        return data
+    _architecture_name: ClassVar[str] = "whisper"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("audio", "transformer")
 
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "whisper"
-        return data
+    @model_validator(mode="after")
+    def _bound_decoder_positions(self):
+        # Older Whisper conversions store the target limit on the learned
+        # embeddings, leaving the generic 8192-position decoder default.
+        # Apply the bound when loading as well as converting checkpoints.
+        if self.embeddings.position_encoding_type == PositionEncodingType.Learned:
+            positions = self.embeddings.n_positions
+            if positions is not None and 0 < positions < self.decoder.max_position_embeddings:
+                self.decoder.max_position_embeddings = positions
+        return self
 
 
 class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
@@ -991,31 +1242,16 @@ class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
     Facilitate setting some transformer specific params at model level.
     """
 
-    architecture: Literal["transformer_encoder"] = Field(default="transformer_encoder")
+    architecture: Literal["transformer_encoder"] = Field(
+        default="transformer_encoder",
+        description="Model architecture. Pins this config to the ``transformer_encoder`` model.",
+    )
 
     # force decoder to None in TransformerEncoder case
     decoder: None = Field(default=None, description="Major parameters of a decoder.")
 
-    @model_validator(mode="before")
-    @classmethod
-    def encoder_decoder_type(cls, data: Any) -> Any:
-        # patch to allow transparent setting of encoder/decoder_type
-        if not (isinstance(data, dict)):
-            return data
-        if "encoder" in data.keys():
-            data["encoder"]["encoder_type"] = "transformer"
-        else:
-            data["encoder"] = {"encoder_type": "transformer"}
-        return data
-
-    @model_validator(mode="before")
-    @classmethod
-    def default_architecture(cls, data: Any) -> Any:
-        if not (isinstance(data, dict)):
-            return data
-        if "architecture" not in data.keys():
-            data["architecture"] = "transformer_encoder"
-        return data
+    _architecture_name: ClassVar[str] = "transformer_encoder"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", None)
 
     @model_validator(mode="after")
     def _validate_transformer(self):
@@ -1031,6 +1267,164 @@ class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
         return self
 
 
+class TransformerEncoderScorerModelConfig(BaseModelConfig):
+    architecture: Literal["transformer_encoder_scorer"] = Field(
+        default="transformer_encoder_scorer",
+        description="Model architecture. Pins this config to the ``transformer_encoder_scorer`` model.",
+    )
+    encoder: TransformerEncoderConfig | None = Field(
+        default_factory=TransformerEncoderConfig,
+        description="Transformer encoder settings for encoder scorer models.",
+    )
+    decoder: None = Field(default=None, description="Encoder scorer models do not use a decoder.")
+
+    scoring_type: Literal["comet", "pooled_regression"] = Field(
+        default="comet", description="Scoring path: the COMET head (``comet``) or a pooled regression."
+    )
+    pretrained_model: str = Field(
+        default="xlm-roberta-large",
+        description="HuggingFace encoder repo id recorded when converting a COMET checkpoint.",
+    )
+    class_identifier: Literal[
+        "regression_metric", "referenceless_regression_metric", "unified_metric", "xcomet_metric"
+    ] = Field(
+        default="regression_metric",
+        description="Metric family whose score head is built: regression, unified or XCOMET.",
+    )
+    requires_reference: bool = Field(
+        default=True, description="Build reference-side features and require reference ids at prediction."
+    )
+    pool: Literal["avg", "max", "cls"] = Field(
+        default="avg", description="Sentence pooling over tokens: ``avg``, ``max`` or ``cls``."
+    )
+    layer: str = Field(
+        default="mix", description="Encoder layer feeding the scorer, or ``mix`` for a learned mix of all layers."
+    )
+    layer_transformation: Literal["softmax", "sparsemax"] = Field(
+        default="softmax", description="Normalization of the learned layer-mix weights: ``softmax`` or ``sparsemax``."
+    )
+    layer_norm: bool = Field(default=False, description="Normalize each layer representation before weighting it.")
+    input_segments: List[str] = Field(
+        default_factory=lambda: ["mt", "src", "ref"],
+        description="Segments concatenated into the scorer input, in order (mt, src, ref).",
+    )
+    word_layer: int | None = Field(default=None, description="Hidden-state layer used for the XCOMET error-tag logits.")
+    error_labels: List[str] = Field(
+        default_factory=lambda: ["minor", "major", "critical"],
+        description="Severity labels decoded into error tags, from minor to critical.",
+    )
+    input_weights_spans: List[float] = Field(
+        default_factory=lambda: [0.1667, 0.3333, 0.5],
+        description="Per-segment weights averaging the three error-probability views.",
+    )
+    score_weights: List[float] = Field(
+        default_factory=lambda: [0.12, 0.33, 0.33, 0.22],
+        description="Weights of the three regression views and of the MQM term.",
+    )
+    decoding_threshold: float | None = Field(
+        default=None, description="Error probability above which a tag wins over the outside label."
+    )
+    hidden_sizes: List[int] = Field(
+        default_factory=lambda: [3072, 1024], description="Hidden widths of the score regression head."
+    )
+    activations: str = Field(default="Tanh", description="Activation applied in the estimator hidden layers.")
+    final_activation: str | None = Field(
+        default=None, description="Optional activation applied after the estimator output layer."
+    )
+    dropout: float = Field(default=0.1, description="Dropout rate of the estimator head and of the encoder embeddings.")
+    norm_eps: float = Field(default=1e-5, description="LayerNorm epsilon of the encoder embedding layer norm.")
+    encoder_architecture: Literal["XLMRobertaForMaskedLM", "XLMRobertaXLForMaskedLM"] = Field(
+        default="XLMRobertaForMaskedLM",
+        description="Encoder checkpoint layout: ``XLMRobertaForMaskedLM`` or its XL variant.",
+    )
+
+    _architecture_name: ClassVar[str] = "transformer_encoder_scorer"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", None)
+
+    @model_validator(mode="after")
+    def sync_family_fields(self):
+        if self.scoring_type == "comet":
+            expected_requires_reference = self.class_identifier == "regression_metric" or (
+                self.class_identifier == "unified_metric" and "ref" in self.input_segments
+            )
+            if self.requires_reference != expected_requires_reference:
+                object.__setattr__(self, "requires_reference", expected_requires_reference)
+            if self.class_identifier == "xcomet_metric":
+                if self.error_labels != ["minor", "major", "critical"]:
+                    raise ValueError("xcomet_metric expects error_labels=['minor', 'major', 'critical'].")
+                if len(self.input_weights_spans) != 3:
+                    raise ValueError("xcomet_metric expects exactly 3 input_weights_spans values.")
+                if len(self.score_weights) != 4:
+                    raise ValueError("xcomet_metric expects exactly 4 score_weights values.")
+        elif self.scoring_type == "pooled_regression":
+            if len(self.input_segments) != 1:
+                raise ValueError("pooled_regression expects exactly one input segment.")
+            if self.class_identifier == "unified_metric":
+                raise ValueError("pooled_regression does not support class_identifier='unified_metric'.")
+            if self.requires_reference:
+                raise ValueError("pooled_regression should set requires_reference=false.")
+        return self
+
+
+class TransformerEncoderDecoderScorerModelConfig(TransformerModelConfig):
+    architecture: Literal["transformer_encoder_decoder_scorer"] = Field(
+        default="transformer_encoder_decoder_scorer",
+        description="Model architecture. Pins this config to the ``transformer_encoder_decoder_scorer`` model.",
+    )
+    scoring_type: str = Field(
+        default="token_regression", description="Scorer family; the MetricX scorer requires ``metricx``."
+    )
+    input_mode: str = Field(
+        default="reference", description="Declared scoring mode of the checkpoint, used when no mode is given."
+    )
+    default_input_mode: str = Field(
+        default="reference", description="Fallback input mode, which must appear in ``supported_input_modes``."
+    )
+    supported_input_modes: List[str] = Field(
+        default_factory=lambda: ["reference"], description="Input modes this checkpoint accepts; any other is rejected."
+    )
+    input_templates: Dict[str, str] = Field(
+        default_factory=lambda: {"reference": "{src} {tgt} {ref}"},
+        description="Per-mode prompt template, filled with src/tgt/ref before scoring.",
+    )
+    requires_reference: bool = Field(
+        default=True, description="Kept for compatibility; ``input_templates`` decides whether a reference is needed."
+    )
+    strip_eos: bool = Field(default=True, description="Drop a trailing EOS token from the encoded scorer input.")
+    score_token_id: int = Field(default=250089, description="Vocabulary id whose logit is read as the raw score.")
+    score_position: int = Field(default=0, description="Decoder position whose logit supplies the score.")
+    decoder_input_length: int = Field(default=2, description="Number of start tokens fed to the decoder when scoring.")
+    score_min: float = Field(default=0.0, description="Lower clamp bound applied to the returned scores.")
+    score_max: float = Field(default=25.0, description="Upper clamp bound applied to the returned scores.")
+    max_length: int = Field(
+        default=1536, description="Maximum token count of a scorer input; longer inputs are truncated."
+    )
+    output_scale: bool = Field(
+        default=True, description="Scale decoder states by ``hidden_size ** -0.5`` before the output layer."
+    )
+
+    _architecture_name: ClassVar[str] = "transformer_encoder_decoder_scorer"
+
+    @model_validator(mode="after")
+    def validate_decoder_scoring(self):
+        if not self.supported_input_modes:
+            raise ValueError("supported_input_modes must not be empty.")
+        if self.default_input_mode not in self.supported_input_modes:
+            raise ValueError("default_input_mode must be included in supported_input_modes.")
+        if self.input_mode not in self.supported_input_modes:
+            raise ValueError("input_mode must be included in supported_input_modes.")
+        missing_templates = [mode for mode in self.supported_input_modes if mode not in self.input_templates]
+        if missing_templates:
+            raise ValueError("input_templates must define every supported_input_mode.")
+        if self.decoder_input_length < 1:
+            raise ValueError("decoder_input_length must be >= 1.")
+        if self.score_position < 0:
+            raise ValueError("score_position must be >= 0.")
+        if self.score_position >= self.decoder_input_length:
+            raise ValueError("score_position must be < decoder_input_length.")
+        return self
+
+
 # Facilitate transparent instanciation from dumped fields
 # https://stackoverflow.com/a/76538571
 ModelConfig = Annotated[
@@ -1039,7 +1433,10 @@ ModelConfig = Annotated[
         TransformerLMModelConfig,
         VisionTransformerLMModelConfig,
         WhisperModelConfig,
+        CohereASRV2ModelConfig,
         TransformerEncoderModelConfig,
+        TransformerEncoderScorerModelConfig,
+        TransformerEncoderDecoderScorerModelConfig,
         RnnModelConfig,
         CnnModelConfig,
         CustomModelConfig,

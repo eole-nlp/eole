@@ -2,12 +2,11 @@
 # -*- coding: utf-8 -*-
 from __future__ import division
 import os
-import six
 import json
 import torch
 from eole.utils.logging import logger
 from eole.inputters.inputter import dict_to_vocabs
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
 def get_vocabs(model_path):
@@ -51,7 +50,7 @@ def read_embeddings(file_enc, skip_lines=0, filter_set=None):
 
 
 def convert_to_torch_tensor(word_to_float_list_dict, vocab):
-    dim = len(six.next(six.itervalues(word_to_float_list_dict)))
+    dim = len(next(iter(word_to_float_list_dict.values())))
     tensor = torch.zeros((len(vocab), dim))
     for word, values in word_to_float_list_dict.items():
         tensor[vocab[word]] = torch.Tensor(values)
@@ -65,7 +64,6 @@ def calc_vocab_load_stats(vocab, loaded_embed_dict):
     return matching_count, missing_count, percent_matching
 
 
-@register_bin(name="embeddings_to_torch")
 class EmbeddingsToTorch(BaseBin):
     @classmethod
     def add_args(cls, parser):

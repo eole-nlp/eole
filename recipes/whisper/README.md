@@ -87,6 +87,18 @@ eole predict -config whisper_predict.yaml -src ./audio_files.txt -output ./words
 
 Note: word-level timestamps require a model with `alignment_heads` in its `generation_config.json` (e.g. `whisper-base.en`, `whisper-small`, `whisper-large-v3`).
 
+### Combined timestamps
+
+Use `-timestamps both` for one JSON object per input line. `text`, `segments`
+and `words` come from the same decode. Times are in seconds from the start of
+that recording. `meta` includes `timestamps`, `language` and `task`.
+Whisper uses timestamp tokens for segments and cross-attention for words.
+[Cohere Transcribe](../cohere_asr_v2/README.md#timestamps)
+uses the same format with decoding chunks and native word alignment.
+
+Whisper processes files sequentially for `word` and `both`. In lower precision,
+this can change the transcript slightly compared with batched plain-text decoding.
+
 ## Language and task
 
 Multilingual Whisper models support specifying the source language and task.
@@ -158,7 +170,7 @@ To measure WER on the standard LibriSpeech test-clean dataset (~2620 utterances,
 #### 1. Download dataset
 
 ```bash
-cd recipes/whisper/eval
+cd eval  # from recipes/whisper
 bash download_librispeech.sh
 ```
 
@@ -196,7 +208,7 @@ The script normalises text using `EnglishTextNormalizer` from the `whisper-norma
 | `batch_size` | int  | 1        | Batch size (use 1 for audio)                                    |
 | `gpu_ranks` | list | []       | GPU device IDs                                                  |
 | `seed` | int  | -1       | Random seed. Set to 0+ for deterministic fallback sampling      |
-| `timestamps` | str  | "none"   | Output mode: "none", "segment", "word"                          |
+| `timestamps` | str  | "none"   | Output mode: "none", "segment", "word", "both"                  |
 | `language` | str  | null     | Source language code (e.g. "en", "fr", "zh")                    |
 | `task` | str  | null     | "transcribe" or "translate"                                     |
 | `initial_prompt` | str  | null     | Text prompt for decoder conditioning                            |

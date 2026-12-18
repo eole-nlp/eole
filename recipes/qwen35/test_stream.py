@@ -10,6 +10,7 @@ Usage::
 
     EOLE_MODEL_DIR=/path/to/models python recipes/qwen35/test_stream.py
 """
+
 import os
 import sys
 

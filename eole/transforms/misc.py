@@ -245,17 +245,9 @@ class SuffixTransform(Transform):
                 if suffix is not None:
                     logger.debug(f"Get suffix for {c_name}: {suffix}")
                     suffix_dict[c_name] = suffix
-        # suffix as general option for inference
-        if hasattr(config.transforms_configs.prefix, "src_suffix"):
-            if "infer" not in suffix_dict.keys():
-                suffix_dict["infer"] = {}
-            suffix_dict["infer"]["src"] = config.transforms_configs.prefix.src_suffix
-            logger.debug(f"Get suffix for src infer: {config.transforms_configs.prefix.src_suffix}")
-        if hasattr(config.transforms_configs.prefix, "tgt_suffix"):
-            if "infer" not in suffix_dict.keys():
-                suffix_dict["infer"] = {}
-            suffix_dict["infer"]["tgt"] = config.transforms_configs.prefix.tgt_suffix
-            logger.debug(f"Get suffix for tgt infer: {config.transforms_configs.prefix.tgt_suffix}")
+        suffix = config.transforms_configs.suffix
+        if suffix.src_suffix or suffix.tgt_suffix:
+            suffix_dict["infer"] = {"src": suffix.src_suffix or "", "tgt": suffix.tgt_suffix or ""}
 
         return suffix_dict
 
@@ -267,8 +259,8 @@ class SuffixTransform(Transform):
         for _, suffix in suffix_dict.items():
             src_specials.update(suffix["src"].split(" "))
             tgt_specials.update(suffix["tgt"].split(" "))
-        src_specials.remove("")
-        tgt_specials.remove("")
+        src_specials.discard("")
+        tgt_specials.discard("")
         return (src_specials, tgt_specials)
 
     def warm_up(self, vocabs=None):

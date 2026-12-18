@@ -1,5 +1,6 @@
 """Transforms relate to tokenization/subword."""
 
+import ast
 import re
 from eole.utils.logging import logger
 from eole.transforms import register_transform
@@ -12,6 +13,10 @@ from pydantic import model_validator, Field
 class BaseTokenizerConfig(TransformConfig):
     src_subword_model: str | None = Field(default=None, description="Path of subword model for src (or shared).")
     tgt_subword_model: str | None = Field(default=None, description="Path of subword model for tgt.")
+    replace_newline_sentinel: bool = Field(
+        default=True,
+        description="Replace EOLE's internal newline sentinel with a real newline before subword tokenization.",
+    )
 
     src_subword_nbest: int | None = Field(
         default=1,
@@ -86,9 +91,15 @@ class ONMTTokenizerConfig(BaseTokenizerConfig):
     def check_values(self):
         # TODO: this can probably be enhanced
         if isinstance(self.src_onmttok_kwargs, str):
-            self.src_onmttok_kwargs = eval(self.src_onmttok_kwargs)
+            try:
+                self.src_onmttok_kwargs = ast.literal_eval(self.src_onmttok_kwargs)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError("-src_onmttok_kwargs isn't a dict valid string.") from exc
         if isinstance(self.tgt_onmttok_kwargs, str):
-            self.tgt_onmttok_kwargs = eval(self.tgt_onmttok_kwargs)
+            try:
+                self.tgt_onmttok_kwargs = ast.literal_eval(self.tgt_onmttok_kwargs)
+            except (ValueError, SyntaxError) as exc:
+                raise ValueError("-tgt_onmttok_kwargs isn't a dict valid string.") from exc
         if not isinstance(self.src_onmttok_kwargs, dict):
             raise ValueError("-src_onmttok_kwargs isn't a dict valid string.")
         if not isinstance(self.tgt_onmttok_kwargs, dict):
@@ -117,6 +128,7 @@ class TokenizerTransform(Transform):
         self.tgt_subword_vocab = self.config.tgt_subword_vocab
         self.src_vocab_threshold = self.config.src_vocab_threshold
         self.tgt_vocab_threshold = self.config.tgt_vocab_threshold
+        self.replace_newline_sentinel = self.config.replace_newline_sentinel
         # define which attributes are artifacts to be saved
         self.artifacts = [
             "src_subword_model",
@@ -152,7 +164,7 @@ class TokenizerTransform(Transform):
     def tokenize_string(self, string, side="src", is_train=False):
         raise NotImplementedError
 
-    def _tokenize(self, sentence, side="src", is_train=False):
+    def _tokenize(self, sentence, side="src", is_train=False, preserve_trailing_space=True):
         """Tokenize a list of words."""
         assert isinstance(sentence, str), "Tokenizers input need to be a string"
         # This method embeds a custom logic to correctly handle certain placeholders
@@ -175,7 +187,7 @@ class TokenizerTransform(Transform):
                 segmented.append(_sentence)
             else:
                 _sentence_tokens = self.tokenize_string(_sentence, side, is_train)
-                if _sentence[-1] == " ":
+                if preserve_trailing_space and _sentence[-1] == " ":
                     trailingspace = self.tokenize_string(" a", side, is_train)[0][:-1]
                     _sentence_tokens += [trailingspace]
                 segmented.extend(_sentence_tokens)
@@ -257,7 +269,8 @@ class SentencePieceTransform(TokenizerTransform):
         """Apply subword sampling or deterministic subwording"""
         sp_model = self.load_models[side]
         nbest_size = self.tgt_subword_nbest if side == "tgt" else self.src_subword_nbest
-        string = string.replace(DefaultTokens.SEP, "\n")
+        if self.replace_newline_sentinel:
+            string = string.replace(DefaultTokens.SEP, "\n")
         if is_train is False or nbest_size in [0, 1]:
             # derterministic subwording
             tokens = sp_model.encode(string, out_type=str)

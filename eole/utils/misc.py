@@ -9,6 +9,23 @@ import os
 from copy import deepcopy
 
 
+def optional_dependency_error(feature, extra, package):
+    """Build the ImportError raised when an optional dependency is missing.
+
+    Args:
+        feature: what the caller asked for, e.g. "The fuzzymatch transform".
+        extra: pip extra that provides the dependency, e.g. "transforms".
+        package: the missing import name, e.g. "rapidfuzz".
+
+    Returns:
+        :obj:`ImportError`: the caller chains it with ``from`` the original error.
+    """
+    return ImportError(
+        f"{feature} requires {package} from the eole[{extra}] extra. "
+        f'Install it with: python -m pip install "eole[{extra}]"'
+    )
+
+
 class RandomShuffler(object):
     """Use random functions while keeping track of the random state to make it
     reproducible and deterministic.
@@ -77,6 +94,8 @@ def clear_gpu_cache():
         torch.cuda.empty_cache()
     if torch.backends.mps.is_available():
         torch.mps.empty_cache()
+        if hasattr(torch.mps, "clear_graph_cache"):
+            torch.mps.clear_graph_cache()
 
 
 def get_device_type():
@@ -109,7 +128,7 @@ def configure_cuda_backends():
     torch.backends.cuda.enable_cudnn_sdp(False)
 
 
-def get_autocast(enabled=True, device_type="auto"):
+def get_autocast(enabled=True, device_type="auto", dtype=None):
     if not enabled:
         return nullcontext()
 
@@ -117,7 +136,7 @@ def get_autocast(enabled=True, device_type="auto"):
         device_type = get_device_type()
 
     if device_type == "cuda":
-        return torch.amp.autocast("cuda")
+        return torch.amp.autocast("cuda", dtype=dtype or torch.float16)
     elif device_type == "mps":
         return torch.amp.autocast(device_type="mps")
     else:

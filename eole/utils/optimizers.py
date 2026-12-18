@@ -23,7 +23,7 @@ except ImportError:
     OPTIMI_AVAILABLE = False
 
 
-def build_torch_optimizer(model: Module, config: Any) -> TorchOptimizer:
+def build_torch_optimizer(model: Module, config: Any, *, use_optimi: bool = True) -> TorchOptimizer:
     """Builds the PyTorch optimizer.
 
     We use the default parameters for Adam that are suggested by
@@ -40,7 +40,7 @@ def build_torch_optimizer(model: Module, config: Any) -> TorchOptimizer:
     betas = (config.adam_beta1, config.adam_beta2)  # Use tuple instead of list
 
     # Use optimi if available and not using AMP (optimi doesn't support AMP well)
-    optim_module = torch.optim if (config.use_amp or not OPTIMI_AVAILABLE) else optimi
+    optim_module = optimi if use_optimi and OPTIMI_AVAILABLE and not config.use_amp else torch.optim
 
     # Dictionary mapping optimizer names to their configurations
     optimizer_configs = {
@@ -313,6 +313,7 @@ class Optimizer:
         learning_rate_decay_fn: Optional callable for LR scheduling.
         max_grad_norm: Clip gradients to this global norm (0 = no clipping).
         use_amp: Whether to use automatic mixed precision.
+        compute_dtype: Autocast dtype used when AMP is enabled.
     """
 
     def __init__(
@@ -322,6 +323,7 @@ class Optimizer:
         learning_rate_decay_fn: Optional[Callable[[int], float]] = None,
         max_grad_norm: Optional[float] = None,
         use_amp: bool = True,
+        compute_dtype: Optional[torch.dtype] = None,
     ) -> None:
         self._optimizer = optimizer
         self._learning_rate = learning_rate
@@ -330,16 +332,20 @@ class Optimizer:
         self._training_step = 1
         self._decay_step = 1
         self.use_amp = use_amp
+        self.compute_dtype = compute_dtype
         self._scaler: Optional[GradScaler] = None
 
     @classmethod
-    def from_config(cls, model: Module, config: Any, metadata: Optional[dict] = None) -> Optimizer:
+    def from_config(
+        cls, model: Module, config: Any, metadata: Optional[dict] = None, *, use_optimi: bool = True
+    ) -> Optimizer:
         """Build optimizer from configuration.
 
         Args:
             model: The model to optimize.
             config: The configuration object.
             metadata: Optional checkpoint metadata to load states from.
+            use_optimi: Allow the optional Optimi backend.
 
         Returns:
             An Optimizer instance.
@@ -355,17 +361,18 @@ class Optimizer:
         use_amp = running_config.use_amp and running_config.compute_dtype in [torch.float16, torch.bfloat16]
 
         optimizer = cls(
-            build_torch_optimizer(model, running_config),
+            build_torch_optimizer(model, running_config, use_optimi=use_optimi),
             running_config.learning_rate,
             learning_rate_decay_fn=make_learning_rate_decay_fn(config, running_config),
             max_grad_norm=running_config.max_grad_norm,
             use_amp=use_amp,
+            compute_dtype=running_config.compute_dtype,
         )
 
-        # Initialize GradScaler for AMP
+        # Initialize GradScaler for AMP using the model's device
         if use_amp:
-            # Modern API: torch.amp.GradScaler with device specification
-            optimizer._scaler = GradScaler("cuda")
+            device_type = next(model.parameters()).device.type
+            optimizer._scaler = GradScaler(device_type)
 
         if optim_state_dict:
             optimizer.load_state_dict(optim_state_dict)

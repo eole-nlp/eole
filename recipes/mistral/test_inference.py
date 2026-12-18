@@ -49,45 +49,45 @@ def build_test_inputs():
     return [
         {
             "text": sys_prmt + "[INST]Convert the image to markdown. Tables should be in html.\n{image1}[/INST]",
-            "images": {"image1": "eole/tests/data/images/deepseekpaper.png"},
+            "images": {"image1": "tests/data/images/deepseekpaper.png"},
         },
         {
             "text": sys_prmt + "[INST]Convert the image to markdown. Tables should be in html.\n{image1}[/INST]",
-            "images": {"image1": "eole/tests/data/images/deepseekpapertable.png"},
+            "images": {"image1": "tests/data/images/deepseekpapertable.png"},
         },
         # {
         #     "text": "<s>[INST]Is this person really big, or is this building just super small?\n{image1}[/INST]",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/pisa_2.jpg"
+        #         "image1": "../../tests/data/images/pisa_2.jpg"
         #     }
         # },
         # {
         #     "text": "<s>[INST]Combine information in both the tables into a single markdown table\n{image1}\n{image2}[/INST]",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/table1.png",
-        #         "image2": "../../eole/tests/data/images/table2.png"
+        #         "image1": "../../tests/data/images/table1.png",
+        #         "image2": "../../tests/data/images/table2.png"
         #     }
         # },
         # {
         #     "text": "<s>[INST]Combine information in both the tables into a single markdown table\n{image1}[/INST]",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/multi-images.png"
+        #         "image1": "../../tests/data/images/multi-images.png"
         #     }
         # },
         # {
         #     "text": "<s>[INST]Describe the images.\n{image1}\n{image2}\n{image3}\n{image4}[/INST]",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/image1.png",
-        #         "image2": "../../eole/tests/data/images/image2.png",
-        #         "image3": "../../eole/tests/data/images/image3.png",
-        #         "image4": "../../eole/tests/data/images/image4.png",
+        #         "image1": "../../tests/data/images/image1.png",
+        #         "image2": "../../tests/data/images/image2.png",
+        #         "image3": "../../tests/data/images/image3.png",
+        #         "image4": "../../tests/data/images/image4.png",
         #     }
         # },
         # {
         #     "text": "<s>[INST]Combine information in both the tables into a single markdown table\n{image1}{image2}[/INST]",
         #     "images": {
-        #         "image1": "../../eole/tests/data/images/table1.png",
-        #         "image2": "../../eole/tests/data/images/table2.png"
+        #         "image1": "../../tests/data/images/table1.png",
+        #         "image2": "../../tests/data/images/table2.png"
         #     }
         # },
     ]

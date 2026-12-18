@@ -50,3 +50,11 @@ class EncoderBase(nn.Module, ABC):
         """
         # Default implementation - subclasses override as needed
         pass
+
+
+class AudioEncoderBase(EncoderBase):
+    """Encode mel features directly, without source token embeddings."""
+
+    def output_lengths(self, lengths, enc_out):
+        """Fixed audio windows use every output frame. Variable-length encoders override this."""
+        return torch.full((enc_out.size(0),), enc_out.size(1), device=enc_out.device, dtype=torch.long)

@@ -1,11 +1,39 @@
 import torch
-from typing import List, Literal, Union
-from pydantic import Field, field_validator
+from typing import Any, Dict, List, Literal, Union
+from pydantic import Field, PrivateAttr, field_validator
 from importlib import import_module
 from eole.config.config import Config, get_config_dict
 from eole.constants import TORCH_DTYPES
 
 # from eole.utils.logging import logger
+
+
+def cuda_capability():
+    """Return the ``(major, minor)`` capability of the current CUDA device, or ``None``.
+
+    Configuration is validated in environments that have no usable GPU at all:
+    ``--check-config`` on a machine without a driver, a container that exposes a
+    device count but cannot open the device, a CPU-only torch build. Torch raises
+    ``RuntimeError`` from ``get_device_capability`` in exactly those cases, so
+    every failure mode has to mean "no CUDA" here rather than escape as a
+    validation error.
+    """
+    if torch.version.cuda is None:  # CPU-only build
+        return None
+    try:
+        if not torch.cuda.is_available() or torch.cuda.device_count() < 1:
+            return None
+        return torch.cuda.get_device_capability()
+    except (ImportError, RuntimeError, AssertionError):
+        return None
+
+
+def flash_attn_available():
+    """True when the installed flash-attn exports the entry point eole calls."""
+    try:
+        return hasattr(import_module("flash_attn"), "flash_attn_func")
+    except ImportError:
+        return False
 
 
 class DistributedConfig(Config):
@@ -55,10 +83,11 @@ class LoRaConfig(Config):
 class QuantizeConfig(Config):
     # Quantization related options (previously in MiscConfig)
     quant_layers: List[str] = Field(
-        default=[], description="List of layers to be compressed in 4/8bit."
+        default=[],
+        description="Modules to quantize: bare leaf names, exact model-root paths, or shell-style glob patterns.",
     )  # validate against list of layers names ?
-    quant_type: Literal["", "bnb_8bit", "bnb_FP4", "bnb_NF4", "awq_gemm", "awq_gemv", "autoround", "gguf"] = Field(
-        default="", description="Type of compression."
+    quant_type: Literal["", "bnb_8bit", "bnb_FP4", "bnb_NF4", "awq_gemm", "awq_gemv", "autoround", "gguf", "nvfp4"] = (
+        Field(default="", description="Type of compression.")
     )
     w_bit: int = Field(default=4, description="W_bit quantization")  # single authorized value for now actually
     group_size: int = Field(default=128, description="Group size quantization.")  # same
@@ -75,7 +104,7 @@ class QuantizeConfig(Config):
     )
     quant_exclude_modules: List[str] = Field(
         default=[],
-        description="List of parent module names whose entire subtrees must not be quantized, "
+        description="Excluded module names, model-root paths, or glob patterns. Excluded parents skip their subtrees, "
         "even if child layers appear in quant_layers. Used for AutoRound models where some parent "
         "modules (e.g. shared_experts in MoE) were kept in fp16 during quantization.",
     )
@@ -97,6 +126,12 @@ class LoggingConfig(Config):
     valid_metrics: List[str] = Field(
         default=[], description="List of names of additional validation metrics."
     )  # should probably be validated properly (or in some registry/enum)
+    scorer_modules: List[str] = Field(
+        default=[], description="Python modules to import for custom scorer registration."
+    )
+    scorer_configs: Dict[str, Any] = Field(
+        default_factory=dict, description="Namespaced configuration for custom validation scorers."
+    )
     wer_normalize: str = Field(
         default="none",
         description="WER normalization mode: none, lowercase, whisper_en, whisper_basic.",
@@ -105,13 +140,53 @@ class LoggingConfig(Config):
         default=None,
         description=(
             "COMET model name or local path to use for COMET/COMET-KIWI scoring. "
-            "Defaults to Unbabel/wmt22-comet-da for COMET and "
-            "Unbabel/wmt22-cometkiwi-da for COMET-KIWI when not set."
+            "Defaults to Unbabel/wmt22-comet-da for COMET, "
+            "Unbabel/wmt22-cometkiwi-da for COMET-KIWI, "
+            "eole-nlp/wmt22-comet-da-eole-fp16 for EOLE-COMET, "
+            "eole-nlp/wmt23-cometkiwi-da-xl-eole-fp16 for EOLE-COMET-KIWI, and "
+            "and eole-nlp/xcomet-xl-eole-fp16 for EOLE-XCOMET when not set."
         ),
     )
     comet_batch_size: int = Field(
         default=64,
         description="Batch size used when running COMET/COMET-KIWI scoring.",
+    )
+    comet_device: str | None = Field(
+        default=None,
+        description=(
+            "Device used for COMET/EOLE-COMET scoring (for example: 'cpu', 'mps', 'cuda', 'cuda:0'). "
+            "When unset, EOLE picks cuda, then mps, then cpu."
+        ),
+    )
+    comet_compute_dtype: Literal["fp32", "fp16", "bf16"] = Field(
+        default="fp16",
+        description="Compute dtype used for COMET/EOLE-COMET scoring.",
+    )
+    metricx_model: str | None = Field(
+        default=None,
+        description=(
+            "MetricX model name or local path to use for EOLE-METRICX scoring. "
+            "Defaults to eole-nlp/metricx-24-hybrid-large-v2p6-eole."
+        ),
+    )
+    metricx_batch_size: int = Field(default=8, description="Batch size used when running EOLE-METRICX scoring.")
+    metricx_device: str | None = Field(
+        default=None,
+        description="Device used for EOLE-METRICX scoring (for example: 'cpu', 'mps', 'cuda', 'cuda:0').",
+    )
+    metricx_compute_dtype: Literal["fp32", "fp16", "bf16"] = Field(
+        default="fp32",
+        description=(
+            "Compute dtype used when loading EOLE-METRICX validation scorers. "
+            "Defaults to fp32 for stable validation; use bf16 explicitly for CUDA speed/memory."
+        ),
+    )
+    metricx_replace_newline_sentinel: bool = Field(
+        default=True,
+        description=(
+            "Replace EOLE's internal newline sentinel with a real newline before EOLE-METRICX tokenization. "
+            "Disable for native MetricX/paper-score parity on literal input files."
+        ),
     )
     scoring_debug: bool = Field(default=False, description="Dump src/ref/pred of the current batch.")
     dump_preds: str | None = Field(default=None, description="Folder to dump predictions to.")
@@ -120,9 +195,40 @@ class LoggingConfig(Config):
         default="runs/eole",
         description="Log directory for tensorboard (also the name of the run).",
     )
-    tensorboard_log_dir_dated: str | None = (
-        None  # field dynamically populated in build_report_manager, might improve later
+    tensorboard_log_dir_dated: str | None = Field(
+        default=None,
+        description="Dated run directory under ``tensorboard_log_dir``. Filled in by the report manager.",
     )
+    trackio: bool = Field(default=False, description="Use trackio for experiment tracking during training.")
+    trackio_project: str = Field(default="eole", description="Trackio project name.")
+    trackio_run_name: str | None = Field(default=None, description="Trackio run name. Auto-generated if not set.")
+    trackio_space_id: str | None = Field(
+        default=None,
+        description="HuggingFace Space ID for remote trackio dashboard (e.g. 'username/space_id').",
+    )
+    trackio_bucket_id: str | None = Field(
+        default=None,
+        description="HuggingFace Bucket ID for metric persistence.",
+    )
+    trackio_group: str | None = Field(default=None, description="Trackio group to organize related runs together.")
+    trackio_auto_log_cpu: bool | None = Field(
+        default=None,
+        description="Log CPU/RAM/disk/network/sensor metrics. None = auto-detect (requires psutil).",
+    )
+    trackio_auto_log_gpu: bool | None = Field(
+        default=None,
+        description="Log GPU metrics. None = auto-detect (requires nvidia-ml-py or psutil for Apple Silicon).",
+    )
+    trackio_system_log_interval: float = Field(
+        default=10.0,
+        gt=0,
+        description="Interval in seconds between automatic system (CPU/GPU) metric logs.",
+    )
+    trackio_log_config_artifact: bool = Field(
+        default=True, description="Upload the run config as a file artifact against the trackio run."
+    )
+    # Path of the YAML file this config was built from (see RunBin.build_config).
+    _config_file: str | None = PrivateAttr(default=None)
 
 
 class RunningConfig(DistributedConfig):
@@ -163,17 +269,20 @@ class RunningConfig(DistributedConfig):
         return v
 
     def check_self_attn_backend(self):
-        try:
-            flash_pack = import_module("flash_attn")
-            if (
-                hasattr(flash_pack, "flash_attn_func")
-                and torch.cuda.is_available()
-                and torch.cuda.get_device_capability()[0] >= 8
-                and self.self_attn_backend == "flash"
-                and self.compute_dtype in [torch.float16, torch.bfloat16]
-            ):
-                pass
-            else:
-                self.__dict__["self_attn_backend"] = "pytorch"
-        except ImportError:
-            self.__dict__["self_attn_backend"] = "pytorch"
+        # Only consult the driver when flash-attention is actually a candidate,
+        # so an fp32 or explicitly torch-backed configuration stays offline.
+        if (
+            self.self_attn_backend == "flash"
+            and self.compute_dtype in [torch.float16, torch.bfloat16]
+            and self.flash_attention_usable()
+        ):
+            return
+        self.__dict__["self_attn_backend"] = "pytorch"
+
+    def flash_attention_usable(self):
+        # Check the library before the driver: probing CUDA initializes the
+        # context, which an installation without flash-attn never needs.
+        if not flash_attn_available():
+            return False
+        capability = cuda_capability()
+        return capability is not None and capability[0] >= 8

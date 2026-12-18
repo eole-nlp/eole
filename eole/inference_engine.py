@@ -4,10 +4,12 @@ from typing import List, Tuple, Optional, Dict, Any
 from time import time
 import torch
 
+from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.constants import CorpusTask, DefaultTokens, ModelType, InferenceConstants
+from eole.inputters.audio_utils import load_audio
 from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
 from eole.utils.logging import init_logger
-from eole.utils.misc import get_device_type, configure_cuda_backends
+from eole.utils.misc import get_device_type, configure_cuda_backends, optional_dependency_error
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe
 from eole.predict import build_predictor  # moved to top-level (faster)
 
@@ -72,6 +74,10 @@ class InferenceEngine:
         else:
             scores, estims, preds = self.infer_file_parallel()
 
+        if getattr(self.config, "reranking", None) is not None:
+            from eole.predict.rerank import rerank_file
+
+            scores, estims, preds = rerank_file(self.config, scores, estims, preds)
         flatten_scores, flatten_estims, flatten_preds = self._flatten_results(scores, estims, preds)
         self._write_predictions_to_file(flatten_scores, flatten_estims, flatten_preds, self.config.output)
 
@@ -189,6 +195,7 @@ class InferenceEnginePY(InferenceEngine):
     """
 
     def __init__(self, config):
+        self.continuous = None
         super().__init__(config)
         self.logger = init_logger(config.log_file)
         t0 = time()
@@ -201,6 +208,47 @@ class InferenceEnginePY(InferenceEngine):
             self._initialize_single_process()
 
         self.logger.info("Build and loading model took %.2f sec." % (time() - t0))
+
+    @torch.inference_mode()
+    def align_audio(
+        self,
+        audio: str | os.PathLike | torch.Tensor,
+        text: str,
+        *,
+        language: str | None = None,
+        refine_word_timestamps: bool | None = None,
+    ) -> dict:
+        """Time a supplied transcript without running the transcription decoder.
+
+        Args:
+            audio: File path or mono floating-point waveform at the model's sample rate.
+            text: One transcript for the entire recording, in the spoken language.
+            language: Language code or 'auto'. Omit to use the configured language.
+            refine_word_timestamps: Override boundary refinement. False selects CTC-only timing.
+
+        Returns:
+            A dict with the original text, words in absolute seconds, alignment_error and unaligned_words.
+        """
+
+        if self.config.world_size > 1 or self.continuous is not None:
+            raise ValueError("Reference alignment requires a single-process, non-continuous engine.")
+        if not hasattr(self.predictor, "align_audio"):
+            raise ValueError("This model does not support reference transcript alignment.")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Reference alignment requires a non-empty transcript.")
+        if isinstance(audio, (str, os.PathLike)):
+            audio = load_audio(os.fspath(audio), sample_rate=self.predictor.sample_rate)
+        if not isinstance(audio, torch.Tensor) or audio.ndim != 1 or not audio.is_floating_point():
+            raise ValueError("Expected an audio path or a mono floating-point waveform.")
+        return self.predictor.align_audio(audio, text, language=language, refine_word_timestamps=refine_word_timestamps)
+
+    def start_continuous(self, **options):
+        if self.config.world_size > 1 or self.continuous is not None:
+            raise ValueError("Continuous serving requires one fresh single-process engine")
+        from eole.server.continuous import ContinuousService
+
+        self.continuous = ContinuousService(self, **options)
+        self.continuous.start()
 
     def _initialize_multiprocessing(self):
         """Initialize multiprocessing components for parallel inference."""
@@ -255,36 +303,28 @@ class InferenceEnginePY(InferenceEngine):
         self.transforms = make_transforms(self.config, self.transforms_cls, self.vocabs)
         self.transform_pipe = TransformPipe.build_from(self.transforms.values())
 
-        # Create a persistent thread pool whose workers are pre-initialised
-        # with CUDA graph infrastructure.  Using a long-lived pool (rather
-        # than a fresh thread per request) ensures that the TLS initialised
-        # during warmup persists for every subsequent request.
+        # Keep inference and its CUDA graph state on one persistent worker.
         self._thread_pool = self._make_thread_pool()
 
     def _make_thread_pool(self):
-        """Create a ``ThreadPoolExecutor`` with per-thread CUDA graph warmup.
+        """Keep inference on one persistent worker; decoder caches are shared.
 
-        Using a persistent pool (rather than spawning a fresh thread per
-        request) means the CUDA-graph TLS and Triton kernel cache that the
-        initializer sets up survive across requests.  A pool size of 1
-        serialises inference, which is required because the KV cache belongs
-        to a single model instance.
+        Initialize graph-tree TLS for legacy compiled paths after model switches.
+        Compilation/warmup stays request-scoped and is included in its timings.
         """
         import concurrent.futures
 
-        def _thread_init():
-            # Run warmup_compile inside this worker thread.  For mode "0"
-            # this captures a dummy CUDA graph, initialising PyTorch's C++
-            # CUDA-graph TLS for the thread.  For mode "1" it pre-warms
-            # Triton kernel compilation.
-            # if hasattr(self.predictor, "warmup_compile"):
-            #    self.predictor.warmup_compile()
-            pass
+        from eole.utils.decoder_graph import initialize_cuda_graph_thread
 
+        initializer = (
+            initialize_cuda_graph_thread
+            if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ("0", "2") and torch.cuda.is_available()
+            else None
+        )
         return concurrent.futures.ThreadPoolExecutor(
             max_workers=1,
             thread_name_prefix="eole-infer",
-            initializer=_thread_init,
+            initializer=initializer,
         )
 
     @torch.inference_mode()
@@ -293,6 +333,8 @@ class InferenceEnginePY(InferenceEngine):
     ) -> Tuple[List[List[float]], Optional[List[List[float]]], List[List[str]]]:
         """Run prediction on inference iterator."""
         settings = settings or {}
+        if getattr(self, "continuous", None) is not None:
+            raise ValueError("This engine is reserved for continuous Responses serving")
         self.predictor.update_settings(**settings)
 
         scores, estims, preds = self.predictor._predict(
@@ -307,6 +349,8 @@ class InferenceEnginePY(InferenceEngine):
 
     def _score(self, infer_iter, settings: Optional[Dict[str, Any]] = None):
         """Run scoring on inference iterator."""
+        if getattr(self, "continuous", None) is not None:
+            raise ValueError("This engine is reserved for continuous Responses serving")
         settings = settings or {}
         self.predictor.update_settings(**settings)
 
@@ -315,7 +359,14 @@ class InferenceEnginePY(InferenceEngine):
 
         return self.predictor._score(infer_iter)
 
-    def infer_list_stream(self, src: str, settings: Optional[Dict[str, Any]] = None):
+    def infer_list_stream(
+        self,
+        src: str,
+        settings: Optional[Dict[str, Any]] = None,
+        generation_stats: Optional[Dict[str, Any]] = None,
+        cancel_event=None,
+        preserve_special_tokens=False,
+    ):
         """Stream inference results for a single input string.
 
         Runs inference in a persistent thread-pool worker and yields decoded
@@ -330,6 +381,12 @@ class InferenceEnginePY(InferenceEngine):
             src (str): A single input string.
             settings (dict, optional): Override inference settings such as
                 ``temperature``, ``max_length``, ``top_k``, ``top_p``.
+            generation_stats (dict, optional): Filled by the inference worker
+                with exact emitted-token count, stop reason and request timings.
+                When supplied, terminal EOS tokens are omitted from text.
+            preserve_special_tokens (bool): Retain HF tokenizer structured output markers.
+            cancel_event (threading.Event, optional): Cooperative stop signal;
+                cancellation waits for the current forward/warmup to finish.
 
         Yields:
             str: Decoded text chunks produced by the model.
@@ -344,7 +401,12 @@ class InferenceEnginePY(InferenceEngine):
                 print(chunk, end="", flush=True)
             print()
         """
-        from eole.predict.streamer import GenerationStreamer
+        if getattr(self, "continuous", None) is not None:
+            yield from self.continuous.stream(src, settings, generation_stats, cancel_event, preserve_special_tokens)
+            return
+
+        from eole.predict.streamer import GenerationStreamer, GenerationCancelled
+        from time import perf_counter
 
         if self.config.world_size > 1:
             raise NotImplementedError("infer_list_stream is not supported in parallel (world_size > 1) mode.")
@@ -354,18 +416,83 @@ class InferenceEnginePY(InferenceEngine):
         streamer = GenerationStreamer(
             vocabs=self.vocabs,
             transform_pipe=self.transform_pipe,
+            eos_token_ids=self.predictor._tgt_eos_idx if generation_stats is not None else (),
+            cancel_event=cancel_event,
+            preserve_special_tokens=preserve_special_tokens,
+            timeout=600.0,
         )
 
         exception_holder = []
+        submitted = perf_counter()
 
         def _run_inference():
+            started = perf_counter()
+            previous_settings = (
+                {key: getattr(self.predictor, key) for key in (settings or {}) if hasattr(self.predictor, key)}
+                if cancel_event is not None
+                else {}
+            )
+            self.predictor.decode_timings = []
+            self.predictor.warmup_time = []
+            self.predictor._speculative_drafted_tokens = 0
             try:
+                if streamer.cancelled:
+                    raise GenerationCancelled()
                 infer_iter = self._build_inference_iterator(src=[src])
                 self._predict(infer_iter, settings=settings, streamer=streamer)
+            except GenerationCancelled:
+                streamer.end()
             except Exception as exc:  # noqa: BLE001
-                self.logger.error(f"Streaming inference failed: {exc}")
+                self.logger.exception("Streaming inference failed (%s): %s", type(exc).__name__, exc)
+                # Failed prefill/decode skips GeneratorLM's normal cache teardown.
+                # Clear persistent states in this same inference worker before
+                # another request can reuse the model. Do not retain the failed
+                # forward's traceback: its locals can keep GPU tensors alive.
+                exc = exc.with_traceback(None)
+                try:
+                    model = self.predictor.model
+                    model.decoder._disable_cache()
+                    if hasattr(model, "clear_mtp_cache"):
+                        model.clear_mtp_cache()
+                    if torch.cuda.is_available():
+                        torch.cuda.empty_cache()
+                except Exception as cleanup_exc:
+                    self.logger.warning(f"Streaming failure cleanup failed: {cleanup_exc}")
                 exception_holder.append(exc)
                 streamer.end()
+            finally:
+                if generation_stats is not None:
+                    timings = getattr(self.predictor, "decode_timings", [])
+                    seconds = sum(seconds for _, seconds in timings)
+                    tokens = sum(tokens for tokens, _ in timings)
+                    drafted = getattr(self.predictor, "_speculative_drafted_tokens", 0)
+                    generation_stats.update(
+                        queue_seconds=started - submitted,
+                        output_tokens=streamer.token_count,
+                        stream_first_token_time=streamer.first_token_time,
+                        stream_last_token_time=streamer.last_token_time,
+                        stopped_on_eos=streamer.last_token_id in streamer.eos_token_ids,
+                        cancelled=streamer.cancelled,
+                        decode_seconds=seconds if timings else None,
+                        decode_tokens=tokens if timings else None,
+                        decode_tokens_per_second=tokens / seconds if seconds > 0 else None,
+                        first_token_seconds=(
+                            (streamer.first_token_time - started) if streamer.first_token_time else None
+                        ),
+                        warmup_seconds=sum(getattr(self.predictor, "warmup_time", [])),
+                        speculation_mode=(
+                            "dflash2"
+                            if drafted and getattr(self.predictor, "dflash2", None) is not None
+                            else "mtp" if drafted else "off"
+                        ),
+                        mtp_active=drafted > 0,
+                        mtp_acceptance=(
+                            getattr(self.predictor, "_speculative_accepted_tokens", 0) / drafted if drafted else None
+                        ),
+                    )
+
+                for key, value in previous_settings.items():
+                    setattr(self.predictor, key, value)
 
         future = self._thread_pool.submit(_run_inference)
 
@@ -485,10 +612,16 @@ class InferenceEnginePY(InferenceEngine):
 
     def terminate(self):
         """Terminate all worker processes and the inference thread pool."""
+        if getattr(self, "continuous", None) is not None:
+            self.continuous.close()
+            self.continuous = None
         if hasattr(self, "_thread_pool"):
             self._thread_pool.shutdown(wait=True)
 
         if self.config.world_size <= 1:
+            runtime = getattr(getattr(getattr(self, "predictor", None), "model", None), "_expert_runtime", None)
+            if runtime is not None:
+                runtime.close()
             return
 
         # Ask workers to stop
@@ -616,7 +749,10 @@ class InferenceEngineCT2(InferenceEngine):
 
     def _build_ct2_predictor(self):
         """Build CT2 generator or translator."""
-        import ctranslate2
+        try:
+            import ctranslate2
+        except ImportError as error:
+            raise optional_dependency_error("The CTranslate2 backend", "ct2", "ctranslate2") from error
 
         if self.model_type == ModelType.DECODER:
             return ctranslate2.Generator(

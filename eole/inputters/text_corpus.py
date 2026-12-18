@@ -2,6 +2,7 @@
 
 import os
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.constants import CorpusName, CorpusTask
 from eole.transforms import TransformPipe
 from eole.inputters.text_utils import transform_bucket
@@ -120,6 +121,11 @@ class ImageTextCorpus(object):
 
     def load(self, offset=0, stride=1):
         def make_ex(item):
+            # Text-only API calls remain valid for a vision-enabled model.
+            # ImageTextCorpusIterator formats image placeholders, so preserve
+            # literal braces in ordinary strings (e.g. JSON or code).
+            if isinstance(item, str):
+                item = {"text": item.replace("{", "{{").replace("}", "}}"), "images": {}}
             example = {"text": item["text"], "images": item.get("images", {})}
             return example
 
@@ -157,7 +163,10 @@ class ParallelCorpus(object):
         Match the last '/field' to get the language / score field
         Potentially a config_name field between dataset_name and last field
         """
-        from datasets import load_dataset
+        try:
+            from datasets import load_dataset
+        except ImportError as error:
+            raise optional_dependency_error("Loading a Hugging Face dataset", "train", "datasets") from error
 
         parts = hf_string.replace("hf://", "").split("/")
         dataset_name = "/".join(parts[:2])
@@ -336,14 +345,10 @@ class ParallelCorpusIterator(object):
             example["cid_line_number"] = line_number
             example["cid"] = self.cid
             if "align" in example:
-                example["align"] = example["align"].split(" ")
+                example["align"] = example["align"].split()
             if example["tgt"] is not None:
                 example["tgt"] = example["tgt"]
-                if (
-                    len(example["src"]) == 0
-                    or len(example["tgt"]) == 0
-                    or ("align" in example and example["align"] == 0)
-                ):
+                if len(example["src"]) == 0 or len(example["tgt"]) == 0:
                     # empty example: skip
                     empty_msg = f"Empty line  in {self.cid}#{line_number}."
                     if self.skip_empty_level == "error":
@@ -376,6 +381,8 @@ class ImageTextCorpusIterator(object):
         image_patch_size=16,
         image_size=1024,
         adapter="llava",
+        pooling_kernel_size=1,
+        mm_tokens_per_image=280,
     ):
         self.cid = corpus.id
         self.corpus = corpus
@@ -389,6 +396,8 @@ class ImageTextCorpusIterator(object):
         self.image_patch_size = image_patch_size
         self.image_size = image_size
         self.adapter = adapter
+        self.pooling_kernel_size = pooling_kernel_size
+        self.mm_tokens_per_image = mm_tokens_per_image
 
     def _process(self, stream):
         from eole.inputters.image_utils import process_image
@@ -397,7 +406,12 @@ class ImageTextCorpusIterator(object):
             # process images
             processed_images = {
                 k: process_image(
-                    v, adapter=self.adapter, image_patch_size=self.image_patch_size, image_size=self.image_size
+                    v,
+                    adapter=self.adapter,
+                    image_patch_size=self.image_patch_size,
+                    image_size=self.image_size,
+                    pooling_kernel_size=self.pooling_kernel_size,
+                    mm_tokens_per_image=self.mm_tokens_per_image,
                 )
                 for k, v in example.get("images", {}).items()
             }
@@ -434,6 +448,8 @@ def build_corpora_iters(
     image_patch_size=16,
     image_size=1024,
     adapter="llava",
+    pooling_kernel_size=1,
+    mm_tokens_per_image=280,
     sample_rate=16000,
     num_mel_bins=80,
     n_fft=400,
@@ -479,6 +495,8 @@ def build_corpora_iters(
                 image_patch_size=image_patch_size,
                 image_size=image_size,
                 adapter=adapter,
+                pooling_kernel_size=pooling_kernel_size,
+                mm_tokens_per_image=mm_tokens_per_image,
             )
         elif isinstance(corpus, AudioCorpus):
             corpus_iter = AudioCorpusIterator(
@@ -512,7 +530,7 @@ def save_transformed_sample(config, transforms, n_sample=3):
     sample_path = os.path.join(config.save_data, "samples", CorpusName.SAMPLE)
     os.makedirs(sample_path, exist_ok=True)
     for c_name, c_iter in datasets_iterables.items():
-        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE))
+        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE.value))
         with open(dest_base + ".src", "w", encoding="utf-8") as f_src, open(
             dest_base + ".tgt", "w", encoding="utf-8"
         ) as f_tgt:

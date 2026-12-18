@@ -80,7 +80,7 @@ class InferenceConstants:
 
 def fused_gated_gelu(x):
     d = x.shape[-1] // 2
-    if use_ops:
+    if use_ops and x.is_cuda:
         output_shape = x.shape[:-1] + (d,)
         out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
         gelu_and_mul(out, x)
@@ -90,7 +90,7 @@ def fused_gated_gelu(x):
 
 def fused_gated_silu(x):
     d = x.shape[-1] // 2
-    if use_ops:
+    if use_ops and x.is_cuda:
         output_shape = x.shape[:-1] + (d,)
         out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
         silu_and_mul(out, x)
@@ -100,7 +100,7 @@ def fused_gated_silu(x):
 
 def fused_gated_gelu_tanh(x):
     d = x.shape[-1] // 2
-    if use_ops:
+    if use_ops and x.is_cuda:
         output_shape = x.shape[:-1] + (d,)
         out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
         gelu_tanh_and_mul(out, x)
@@ -108,7 +108,6 @@ def fused_gated_gelu_tanh(x):
     return F.gelu(x[..., :d], approximate="tanh") * x[..., d:]
 
 
-@torch.jit.script
 def quick_gelu(x):
     return x * torch.sigmoid(1.702 * x)
 
@@ -176,11 +175,11 @@ class LazyLayerNormDict:
 
         # Lazy import only when first accessed
         if key == "rms" and self._registry[key] is None:
-            from eole.modules.rmsnorm import RMSNorm
+            from eole.modules.attention.rmsnorm import RMSNorm
 
             self._registry[key] = RMSNorm
         elif key == "gemma-rms" and self._registry[key] is None:
-            from eole.modules.rmsnorm import GemmaRMSNorm
+            from eole.modules.attention.rmsnorm import GemmaRMSNorm
 
             self._registry[key] = GemmaRMSNorm
 

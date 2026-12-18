@@ -1,14 +1,11 @@
-model_path: "nllb-1.3b"
-transforms: ["onmt_tokenize", "prefix"]
+model_path: "./nllb-1.3b-onmt"
+transforms: ["onmt_tokenize", "prefix", "suffix"]
 transforms_configs:
   prefix:
-    src_prefix: "</s> eng_Latn"
+    src_prefix: "eng_Latn"
     tgt_prefix: "deu_Latn"
-  # onmt_tokenize config will be retrieved from the model config
-  # onmt_tokenize:
-  #   src_subword_type: "sentencepiece"
-  #   gpt2_pretok: false
-  #   src_subword_model: ./nllb-1.3b/sentencepiece.bpe.model
+  suffix:
+    src_suffix: "</s>"
 
 tgt_file_prefix: true
 

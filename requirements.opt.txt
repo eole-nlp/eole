@@ -1,6 +1,4 @@
-rapidfuzz
+pandas
 scipy
-bitsandbytes>=0.41.2
-spacy
-gradio
+bitsandbytes>=0.50.2
 pyarrow

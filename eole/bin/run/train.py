@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 """Train models with dynamic data."""
+
 import torch
 from functools import partial
 from typing import List
@@ -12,8 +13,7 @@ from eole.utils.logging import init_logger, logger
 from argparse import ArgumentParser
 from eole.train_single import main as single_main
 from eole.config.run import TrainConfig
-from eole.bin import register_bin
-from eole.bin.run import RunBin
+from eole.bin.run.base import RunBin
 
 
 class TrainingMode(Enum):
@@ -116,6 +116,18 @@ class TrainingSetup:
 
     def _validate_config(self):
         """Validate configuration before training."""
+        running = self.config.training
+        if running.comet_data is not None:
+            if running.world_size != 1 or len(running.gpu_ranks) > 1:
+                raise ValueError("COMET feature extraction and export require one process")
+            if not running.train_from or not running.model_path:
+                raise ValueError("COMET training requires training.train_from and training.model_path")
+            if running.compute_dtype != torch.float16 or running.save_format != "safetensors":
+                raise ValueError("COMET training requires an FP16 safetensors export")
+            if running.batch_type != "sents" or running.single_pass or running.rl_algorithm or running.early_stopping:
+                raise ValueError("COMET training uses sampled sentence pairs and fixed-step WMT25 selection")
+            if min(running.train_steps, running.batch_size, running.valid_batch_size) < 1:
+                raise ValueError("COMET training steps and batch sizes must be positive")
         logger.info("Validating vocabulary configuration...")
         self.config._validate_vocab_config()
 
@@ -165,7 +177,6 @@ def _log_training_summary(config: TrainConfig):
     logger.info("=" * 60)
 
 
-@register_bin(name="train")
 class Train(RunBin):
     """Training command-line interface."""
 

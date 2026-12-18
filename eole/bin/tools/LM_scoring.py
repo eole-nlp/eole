@@ -20,15 +20,13 @@ Corpus PPL is reported in the log.
 import codecs
 import math
 
-from eole.bin import register_bin
-from eole.bin.run import RunBin
+from eole.bin.run.base import RunBin
 from eole.config.run import PredictConfig
 from eole.inference_engine import InferenceEnginePY
 from eole.utils.logging import init_logger, logger
 from eole.utils.misc import set_random_seed, use_gpu
 
 
-@register_bin(name="LM_scoring")
 class LMScoring(RunBin):
     """Compute perplexity of a language model on a dataset.
 

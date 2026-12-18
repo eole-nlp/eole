@@ -295,7 +295,7 @@ def parse_align_idx(align_pharaoh):
     Raises:
         ValueError: If alignment format is invalid
     """
-    align_pairs = align_pharaoh.strip().split(" ")
+    align_pairs = align_pharaoh.split()
     parsed_alignments = []
 
     for align_pair in align_pairs:
@@ -417,7 +417,7 @@ def tensorify(vocabs, minibatch, device, left_pad=False):
                 # Store as [batch_idx, tgt_idx+1, src_idx]
                 sparse_indices.append([batch_idx, tgt_idx + 1, src_idx])
 
-        tensor_batch["align"] = torch.tensor(sparse_indices, dtype=torch.long, device=device)
+        tensor_batch["align"] = torch.tensor(sparse_indices, dtype=torch.long, device=device).reshape(-1, 3)
 
     # Process source vocabulary mapping if present
     if "src_map" in examples[0]:
@@ -458,7 +458,7 @@ def tensorify(vocabs, minibatch, device, left_pad=False):
             torch.tensor(img_data, device=device, dtype=torch.float32)
             for ex in examples
             for img_data in ex["images"].values()
-        ]
+        ] or None
     else:
         tensor_batch["images"] = None
 

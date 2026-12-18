@@ -1,0 +1,982 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Eole · Local workspace</title>
+    <link rel="icon" href="/ui/assets/favicon.svg" />
+    <link rel="stylesheet" href="/ui/assets/app.css?v=benchmark-2" />
+    <script src="/ui/assets/workspace.js" defer></script>
+    <script src="/ui/assets/benchmark.js" defer></script>
+    <script src="/ui/assets/app.js?v=benchmark-2" defer></script>
+    <script src="/ui/assets/translator.js" defer></script>
+    <script src="/ui/assets/knowledge.js" defer></script>
+    <link rel="stylesheet" href="/ui/assets/knowledge.css" />
+    <script src="/ui/assets/katex.min.js" defer></script>
+    <script src="/ui/assets/ocr_render.js" defer></script>
+    <script src="/ui/assets/ocr.js" defer></script>
+    <link rel="stylesheet" href="/ui/assets/ocr.css" />
+    <link rel="stylesheet" href="/ui/assets/translator.css" />
+  </head>
+  <body>
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="Eole home"
+        ><svg viewBox="0 0 32 32" aria-hidden="true">
+          <path d="M5 9h15c7 0 7-7 2-7M5 16h22M5 23h15c7 0 7 7 2 7" /></svg
+        ><span>eole<span class="brand-label">LOCAL WORKSPACE</span></span></a
+      >
+      <button class="new-chat" id="new-chat">
+        <span>＋</span> New conversation <kbd>⌘ K</kbd>
+      </button>
+      <div class="sidebar-label">WORKSPACE</div>
+      <button
+        id="mobile-history"
+        class="mobile-history"
+        aria-label="Conversations"
+        aria-expanded="false"
+      >
+        ☰
+      </button>
+      <nav aria-label="Workspace">
+        <button class="nav-item selected" data-view="chat">
+          <span>◌</span> Chat</button
+        ><button class="nav-item" data-view="translate">
+          <span>⇄</span> Translate</button
+        ><button class="nav-item" data-view="ocr">
+          <span>▤</span> Documents (OCR)</button
+        ><button class="nav-item" data-view="knowledge">
+          <span>▧</span> Knowledge (RAG)</button
+        ><button class="nav-item" data-view="monitor">
+          <span>▥</span> Monitor</button
+        ><button class="nav-item" data-view="benchmark">
+          <span>↗</span> Benchmark</button
+        ><button class="nav-item" data-view="connect">
+          <span>⌘</span> API & setup
+        </button>
+      </nav>
+      <div class="sidebar-label history-label">
+        CONVERSATIONS
+        <button
+          id="export-chat"
+          title="Export current chat"
+          aria-label="Export current chat"
+        >
+          ↓
+        </button>
+      </div>
+      <div id="history" class="history"></div>
+      <div class="sidebar-bottom">
+        <div class="connection">
+          <span class="dot" id="connection-dot"></span
+          ><span id="connection-text">Connecting to Eole</span>
+        </div>
+        <div class="version">
+          <span id="version">LOCAL INFERENCE</span
+          ><button id="theme" aria-label="Toggle dark theme">◐</button>
+        </div>
+      </div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar">
+        <div class="breadcrumb">
+          Workspace <span>/</span> <strong id="view-title">Chat</strong>
+        </div>
+        <div class="topbar-right">
+          <span class="privacy">◎ On your machine</span
+          ><a href="/docs" target="_blank" rel="noopener">API docs ↗</a>
+        </div>
+      </header>
+      <main>
+        <section id="view-ocr" class="view ocr-view" hidden>
+          <div class="translation-heading">
+            <div>
+              <span class="eyebrow">DOCUMENT INTELLIGENCE</span>
+              <h1>From pages to possibilities.</h1>
+              <p>
+                Extract readable Markdown from PDFs and images. Entirely on your
+                machine.
+              </p>
+            </div>
+            <span class="translation-badge">LOCAL OCR</span>
+          </div>
+          <div class="ocr-toolbar">
+            <label
+              >OCR model<select
+                id="ocr-model"
+                aria-label="OCR model"
+              ></select></label
+            ><label
+              >Output tokens / page<input
+                id="ocr-limit"
+                type="number"
+                min="1"
+                max="16384"
+                value="4096" /></label
+            ><button id="ocr-current" class="quiet-button">Process page</button
+            ><button id="ocr-all" class="primary-button">
+              Process all pages</button
+            ><button id="ocr-stop" class="quiet-button" hidden>Stop</button>
+          </div>
+          <div
+            id="ocr-status"
+            class="ocr-status"
+            role="status"
+            aria-live="polite"
+          >
+            Drop a document to begin · PDF, PNG, JPEG or WebP · up to 50 pages /
+            20 MB per file
+          </div>
+          <div class="ocr-grid">
+            <div class="ocr-panel" id="ocr-document-area">
+              <div class="ocr-panel-heading">
+                <strong id="ocr-name">Original document</strong
+                ><label
+                  ><input id="ocr-overlay" type="checkbox" checked />
+                  <span id="ocr-layout-label">Layout</span></label
+                ><label
+                  >Zoom
+                  <select id="ocr-zoom">
+                    <option value="100">Fit</option>
+                    <option value="150">150%</option>
+                    <option value="200">200%</option>
+                  </select></label
+                >
+              </div>
+              <div
+                id="ocr-dropzone"
+                class="ocr-dropzone"
+                role="button"
+                tabindex="0"
+                aria-label="Drop PDF or images here, or click to browse"
+              >
+                <span class="ocr-drop-icon" aria-hidden="true">↥</span>
+                <strong>Drop PDF or images here</strong
+                ><span>or click to browse · PDF, PNG, JPEG, WebP</span>
+                <input
+                  id="ocr-file"
+                  type="file"
+                  accept=".pdf,image/png,image/jpeg,image/webp"
+                  multiple
+                  hidden
+                />
+              </div>
+              <div class="ocr-preview" id="ocr-preview">
+                <div class="ocr-empty">
+                  ▤
+                  <h2>Your document, page by page</h2>
+                  <p>
+                    Drop a PDF or images above to preview and extract their
+                    contents.
+                  </p>
+                </div>
+              </div>
+              <div class="ocr-navigation">
+                <button
+                  id="ocr-prev"
+                  class="quiet-button"
+                  aria-label="Previous page"
+                >
+                  ←</button
+                ><span id="ocr-page-count">No pages</span
+                ><button
+                  id="ocr-next"
+                  class="quiet-button"
+                  aria-label="Next page"
+                >
+                  →
+                </button>
+              </div>
+              <div
+                id="ocr-thumbnails"
+                class="ocr-thumbnails"
+                aria-label="Document pages"
+              ></div>
+            </div>
+            <div class="ocr-panel">
+              <div class="ocr-panel-heading">
+                <div class="ocr-tabs">
+                  <button
+                    id="ocr-rendered"
+                    class="quiet-button"
+                    aria-pressed="true"
+                  >
+                    Markdown</button
+                  ><button
+                    id="ocr-source"
+                    class="quiet-button"
+                    aria-pressed="false"
+                  >
+                    Source</button
+                  ><button
+                    id="ocr-raw"
+                    class="quiet-button"
+                    aria-pressed="false"
+                  >
+                    Raw OCR
+                  </button>
+                </div>
+                <button id="ocr-copy" class="quiet-button">Copy</button>
+              </div>
+              <div id="ocr-output" class="message-body ocr-output">
+                <div class="ocr-empty">
+                  <h2>A clean reading space</h2>
+                  <p>
+                    Extracted headings, paragraphs and tables will appear here.
+                  </p>
+                </div>
+              </div>
+              <div class="ocr-export">
+                <button id="ocr-download" class="quiet-button">
+                  ↓ Page Markdown</button
+                ><button id="ocr-download-all" class="quiet-button">
+                  ↓ Complete document</button
+                ><button id="ocr-clear" class="quiet-button">Clear</button>
+              </div>
+            </div>
+          </div>
+          <div id="ocr-metrics" class="ocr-metrics">
+            Page-by-page processing · results stay in this browser tab · no
+            document files saved on the server
+          </div>
+        </section>
+
+        <section id="view-chat" class="view chat-view">
+          <div class="chat-toolbar">
+            <div>
+              <select id="model" aria-label="Model">
+                <option>Loading models…</option>
+              </select>
+              <div id="model-caption" class="small muted">
+                Connecting to the inference server
+              </div>
+            </div>
+            <button
+              id="settings-toggle"
+              class="quiet-button"
+              aria-expanded="true"
+              aria-controls="settings"
+            >
+              ⚙ Generation settings
+            </button>
+          </div>
+          <div class="settings" id="settings">
+            <label
+              >Mode<select id="preset">
+                <option value="fast">Fast · greedy</option>
+                <option value="creative">Creative · sampling</option>
+              </select></label
+            ><label
+              >LM head<select id="head-quantization">
+                <option value="none">Native · original dtype</option>
+                <option value="int8">INT8</option>
+                <option value="int4" selected>INT4 · fastest</option>
+              </select></label
+            ><label
+              >Speculation<select id="speculation">
+                <option value="off">Off</option>
+                <option value="mtp">MTP</option>
+                <option value="dflash2">DFlash2</option>
+              </select></label
+            ><label id="draft-precision-label" hidden
+              >DFlash2 projections<select id="draft-precision">
+                <option value="none">BF16 · native</option>
+                <option value="int8">INT8 · packed</option>
+              </select></label
+            ><label
+              >Output limit<input
+                id="max-tokens"
+                type="number"
+                value="16384"
+                min="1"
+                max="32768" /></label
+            ><label
+              >Temperature<input
+                id="temperature"
+                type="number"
+                value="0.7"
+                min="0"
+                max="2"
+                step="0.1" /></label
+            ><label class="check"
+              ><input id="thinking" type="checkbox" /> Enable thinking</label
+            >
+            <p id="speculation-note" aria-live="polite"></p>
+            <p>
+              Fast mode uses deterministic selection. Speculation is confirmed
+              after generation. Output must fit the remaining context. Changing
+              LM head precision or DFlash2 settings reloads the model on the
+              next request and may repeat warmup. That request can take much
+              longer to show its first token, especially when new compilation is
+              needed. Later requests reuse the prepared engine. INT8/INT4
+              require single-GPU CUDA, FP16/BF16 and an unquantized, bias-free
+              head. Quantization can change output.
+            </p>
+          </div>
+          <div id="messages" class="messages" aria-live="polite">
+            <div class="welcome" id="welcome">
+              <span class="eyebrow">YOUR MODELS. YOUR MACHINE.</span>
+              <h1>A little space<br />for big ideas.</h1>
+              <p>
+                Write, build, and explore with local AI.<br />See exactly how
+                your model performs along the way.
+              </p>
+              <div class="suggestions">
+                <button
+                  data-prompt="Explain how speculative decoding works, using a simple example."
+                >
+                  <span>01</span><strong>Understand something</strong
+                  ><small>Make a complex idea feel simple ↗</small></button
+                ><button
+                  data-prompt="Write a Python binary search function with type hints and explain its edge cases."
+                >
+                  <span>02</span><strong>Build something</strong
+                  ><small>Turn a thought into working code ↗</small></button
+                ><button
+                  data-prompt="Generate a 500 word text talking about George Orwell."
+                >
+                  <span>03</span><strong>Watch it fly</strong
+                  ><small>A longer answer to explore speed ↗</small>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="composer-wrap">
+            <div class="composer">
+              <div class="attachment" id="attachment" hidden></div>
+              <div
+                id="chat-image-attachments"
+                class="chat-images"
+                aria-label="Image attachments"
+              ></div>
+              <textarea
+                id="prompt"
+                aria-label="Message"
+                placeholder="What would you like to work on?"
+                rows="2"
+              ></textarea>
+              <div class="composer-bar">
+                <div>
+                  <button
+                    id="attach"
+                    class="icon-button"
+                    aria-label="Attach an image or text file"
+                  >
+                    ＋</button
+                  ><input
+                    type="file"
+                    id="file"
+                    multiple
+                    accept=".txt,.md,.py,.js,.ts,.json,.csv,.yaml,.yml,.html,.css,.log"
+                    hidden
+                  /><span class="small muted" id="image-hint"
+                    >Shift + Enter for a new line</span
+                  >
+                </div>
+                <button id="send" class="primary-button">
+                  Send message <span>↑</span></button
+                ><button id="stop" class="stop-button" hidden>
+                  ■ Stop generation
+                </button>
+              </div>
+            </div>
+            <div class="composer-note">
+              <span id="context-note"
+                >Conversations are saved in this browser.</span
+              ><span id="run-state">Ready when you are</span>
+            </div>
+          </div>
+        </section>
+        <section id="view-translate" class="view translation-view" hidden>
+          <div class="translation-heading">
+            <div>
+              <span class="eyebrow">A WORLD OF WORDS</span>
+              <h1>Make yourself understood.</h1>
+              <p>Thoughtful translation. Entirely on your machine.</p>
+            </div>
+            <span class="translation-badge">⇄ &nbsp; LOCAL TRANSLATION</span>
+          </div>
+          <div class="translation-topline">
+            <div
+              class="translation-tabs"
+              role="group"
+              aria-label="Translation workflow"
+            >
+              <button class="active" data-tr-mode="text">Text</button
+              ><button data-tr-mode="files">Files</button
+              ><button data-tr-mode="saved">History & saved</button>
+            </div>
+            <select id="tr-model" aria-label="Translation model">
+              <option>Loading models…</option>
+            </select>
+          </div>
+          <div id="tr-workbench">
+            <div id="tr-files" class="panel translation-files" hidden>
+              <div>
+                <h2>Bring your words with you.</h2>
+                <p>
+                  Import text, subtitles, JSON, DOCX or PDF. Document imports
+                  extract text locally; downloads are plain text, without the
+                  original document layout.
+                </p>
+                <small
+                  >TXT · MD · SRT · VTT · JSON · DOCX · PDF &nbsp; / &nbsp; up
+                  to 8 files, 80,000 characters each</small
+                >
+              </div>
+              <button id="tr-upload" class="primary primary-button">
+                ＋ Choose files</button
+              ><input
+                id="tr-file-input"
+                type="file"
+                accept=".txt,.md,.markdown,.srt,.vtt,.json,.docx,.pdf"
+                multiple
+                hidden
+              />
+              <div id="tr-file-list"></div>
+            </div>
+            <div class="translation-languages">
+              <label
+                >FROM<select
+                  id="tr-source"
+                  aria-label="Source language"
+                ></select></label
+              ><button
+                id="tr-swap"
+                class="quiet-button"
+                aria-label="Swap languages"
+              >
+                ⇄</button
+              ><label
+                >TO<select id="tr-target" aria-label="Target language"></select
+              ></label>
+            </div>
+            <div class="translation-editors">
+              <div class="translation-editor">
+                <div class="translation-editor-head">
+                  <span>Original</span>
+                  <div>
+                    <button id="tr-example" class="quiet-button">
+                      Try an example</button
+                    ><button
+                      id="tr-clear"
+                      class="quiet-button"
+                      aria-label="Clear source"
+                    >
+                      ×
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  id="tr-input"
+                  aria-label="Source text"
+                  dir="auto"
+                  placeholder="Type or paste the text you want to translate…"
+                  maxlength="80000"
+                ></textarea>
+                <div class="translation-editor-foot">
+                  <span id="tr-count">0 characters</span
+                  ><select id="tr-format" aria-label="Input format">
+                    <option value="text">Plain text</option>
+                    <option value="markdown">Markdown</option>
+                    <option value="srt">SubRip (.srt)</option>
+                    <option value="vtt">WebVTT (.vtt)</option>
+                    <option value="json">JSON values</option>
+                  </select>
+                </div>
+              </div>
+              <div class="translation-editor output">
+                <div class="translation-editor-head">
+                  <span
+                    >Translation
+                    <small id="tr-result-label"
+                      >Ready for your words</small
+                    ></span
+                  ><button id="tr-copy" class="quiet-button" disabled>
+                    Copy
+                  </button>
+                </div>
+                <textarea
+                  id="tr-output"
+                  aria-label="Translated text"
+                  dir="auto"
+                  placeholder="Your translation will appear here. You can refine it before copying or downloading."
+                ></textarea>
+                <div class="translation-editor-foot">
+                  <span id="tr-output-count">Editable result</span>
+                  <div>
+                    <button id="tr-save" class="quiet-button" disabled>
+                      ☆ Save</button
+                    ><button id="tr-download" class="quiet-button" disabled>
+                      ↓ Download
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="translation-actionbar">
+              <div>
+                <span id="tr-status" role="status"
+                  >Choose a language. Keep your meaning.</span
+                ><small id="tr-model-note"
+                  >Paragraphs stay in order. Auto infers the source language.
+                  Your settings guide tone and terminology.</small
+                >
+              </div>
+              <button id="tr-stop" class="quiet-button" hidden>
+                ■ Stop translation</button
+              ><button id="tr-alternative" class="quiet-button" disabled>
+                Another version</button
+              ><button id="tr-run" class="primary primary-button">
+                Translate <span>↗</span>
+              </button>
+            </div>
+            <div id="tr-metrics" class="translation-metrics" hidden></div>
+            <details class="translation-options panel">
+              <summary>
+                <span>Make it yours</span
+                ><small>Tone, context & terminology</small><span>＋</span>
+              </summary>
+              <div class="translation-options-grid">
+                <div>
+                  <div class="translation-options-row">
+                    <label
+                      >Tone<select id="tr-tone">
+                        <option value="default">Match the original</option>
+                        <option value="formal">Formal</option>
+                        <option value="informal">Informal</option>
+                      </select></label
+                    ><label
+                      >Output limit / segment<input
+                        id="tr-limit"
+                        type="number"
+                        value="4096"
+                        min="1"
+                        max="32768"
+                    /></label>
+                  </div>
+                  <label
+                    >Context & instructions<textarea
+                      id="tr-context"
+                      maxlength="4000"
+                      placeholder="For a customer support email. Keep product names in English…"
+                    ></textarea>
+                  </label>
+                  <p>
+                    Style and terminology guide the model; review the result for
+                    critical work.
+                  </p>
+                </div>
+                <div>
+                  <label
+                    >Glossary
+                    <span class="muted"
+                      >one source = translation pair per line</span
+                    ><textarea
+                      id="tr-glossary"
+                      placeholder="workspace = espace de travail&#10;deployment = déploiement"
+                    ></textarea>
+                  </label>
+                  <div class="glossary-actions">
+                    <button id="tr-glossary-import" class="quiet-button">
+                      ↑ Import TSV</button
+                    ><button id="tr-glossary-export" class="quiet-button">
+                      ↓ Export TSV</button
+                    ><input
+                      id="tr-glossary-file"
+                      type="file"
+                      accept=".tsv,.txt"
+                      hidden
+                    /><span id="tr-terms" class="muted">0 terms</span>
+                  </div>
+                  <p>
+                    Glossaries and context are saved locally in this browser.
+                  </p>
+                </div>
+              </div>
+            </details>
+            <div class="translation-bottom">
+              <span>↵ &nbsp; Ctrl / ⌘ + Enter to translate</span
+              ><button id="tr-bilingual" class="quiet-button" disabled>
+                ↓ Bilingual CSV</button
+              ><button id="tr-project" class="quiet-button" disabled>
+                ↓ Translation project
+              </button>
+            </div>
+          </div>
+          <div id="tr-saved" class="panel" hidden>
+            <div class="translation-saved-head">
+              <div>
+                <h2>Words worth keeping.</h2>
+                <p>
+                  Recent work and your phrasebook, stored only in this browser.
+                </p>
+              </div>
+              <button id="tr-export-history" class="quiet-button">
+                ↓ Export history
+              </button>
+            </div>
+            <div class="translation-history-tools">
+              <input
+                id="tr-search"
+                type="search"
+                aria-label="Search translations"
+                placeholder="Find a word, phrase, or language…"
+              /><label
+                ><input id="tr-only-saved" type="checkbox" /> Saved only</label
+              >
+            </div>
+            <div id="tr-history"></div>
+          </div>
+        </section>
+
+        <section id="view-knowledge" class="view knowledge-view" hidden>
+          <div class="knowledge-heading">
+            <div>
+              <span class="eyebrow">YOUR DOCUMENTS, IN CONTEXT</span>
+              <h1>A little knowledge goes a long way.</h1>
+              <p class="muted">Ask your documents. Follow the evidence.</p>
+            </div>
+            <div class="knowledge-local">
+              <span class="dot"></span> Local retrieval · GPU embeddings by
+              default
+            </div>
+          </div>
+          <div class="knowledge-layout">
+            <aside class="knowledge-library panel">
+              <div class="knowledge-section-label">YOUR LIBRARY</div>
+              <label for="kg-collection">Collection</label
+              ><select
+                id="kg-collection"
+                aria-label="Knowledge collection"
+              ></select>
+              <div class="knowledge-library-actions">
+                <button id="kg-new" class="quiet-button">
+                  ＋ New collection</button
+                ><button
+                  id="kg-delete"
+                  class="quiet-button"
+                  aria-label="Delete collection"
+                >
+                  Delete
+                </button>
+              </div>
+              <div id="kg-new-form" hidden>
+                <label for="kg-name">Collection name</label
+                ><input
+                  id="kg-name"
+                  maxlength="80"
+                  placeholder="e.g. Research notes"
+                /><button id="kg-create" class="quiet-button">
+                  Create collection
+                </button>
+              </div>
+              <button id="kg-upload" class="knowledge-drop">
+                <span>＋</span><strong>Add your documents</strong
+                ><small
+                  >Drop PDF, DOCX, Markdown or text<br />4 MB per file · 10
+                  documents</small
+                >
+              </button>
+              <input
+                id="kg-file"
+                type="file"
+                accept=".pdf,.docx,.md,.txt"
+                multiple
+                hidden
+              />
+              <div id="kg-documents" class="knowledge-documents"></div>
+              <div class="knowledge-storage">
+                <strong>Temporary, by design.</strong>
+                <p>
+                  Collections stay in server memory for this tab's session. They
+                  remain until you delete them, reset this session, or restart
+                  the server. Keep your original files.
+                </p>
+                <button id="kg-reset" class="quiet-button">
+                  Start a new session
+                </button>
+              </div>
+            </aside>
+            <div class="knowledge-conversation panel">
+              <div class="knowledge-model">
+                <label for="kg-model">Answer model</label
+                ><select
+                  id="kg-model"
+                  aria-label="Knowledge answer model"
+                ></select
+                ><button id="kg-clear" class="quiet-button">
+                  New conversation
+                </button>
+              </div>
+              <div
+                id="kg-messages"
+                class="knowledge-messages"
+                aria-live="polite"
+              >
+                <div class="knowledge-empty">
+                  <span>▧</span>
+                  <h2>Start with a source.</h2>
+                  <p>
+                    Import a document, then ask a question.<br />Answers link
+                    back to the passages they use.
+                  </p>
+                </div>
+              </div>
+              <div class="knowledge-composer">
+                <textarea
+                  id="kg-question"
+                  aria-label="Question about documents"
+                  rows="3"
+                  placeholder="What would you like to find out?"
+                ></textarea>
+                <div>
+                  <label class="small" for="kg-max-tokens"
+                    >Max output
+                    <input
+                      id="kg-max-tokens"
+                      type="number"
+                      min="1"
+                      max="32768"
+                      value="4096" /></label
+                  ><button id="kg-stop" class="stop-button" hidden>
+                    ■ Stop</button
+                  ><button id="kg-ask" class="primary-button">
+                    Ask documents ↑
+                  </button>
+                </div>
+              </div>
+              <div id="kg-status" class="small muted" role="status">
+                Preparing your library…
+              </div>
+            </div>
+            <aside class="knowledge-evidence panel">
+              <div class="knowledge-section-label">BEHIND THE ANSWER</div>
+              <h2>Sources &amp; passages</h2>
+              <p class="small muted">
+                Inspect what was retrieved. A source reference points to a
+                passage, not a guarantee that the answer is correct.
+              </p>
+              <div id="kg-sources">
+                <p class="muted">Retrieved passages appear here.</p>
+              </div>
+              <label class="small"
+                ><input id="kg-embedding-cpu" type="checkbox" /> Use CPU for
+                embeddings</label
+              >
+              <p class="small muted">
+                GPU uses the answer model’s device. Switch to CPU to free GPU
+                memory; existing documents stay indexed.
+              </p>
+              <div id="kg-embedding" class="small muted"></div>
+            </aside>
+          </div>
+        </section>
+        <section id="view-monitor" class="view page-view" hidden>
+          <div class="page-heading">
+            <span class="eyebrow">THE ENGINE ROOM</span>
+            <h1>Every token, in perspective.</h1>
+            <p>
+              Live hardware readings and measured requests from this workspace.
+            </p>
+          </div>
+          <div id="activity" class="activity">
+            <span class="dot"></span><span>Ready for your next idea</span
+            ><small>Inference stays local</small>
+          </div>
+          <div class="metric-grid" id="metrics"></div>
+          <div class="panel">
+            <div class="panel-heading">
+              <h2>Decode performance</h2>
+              <span class="small muted">Recent workspace requests · tok/s</span>
+            </div>
+            <div id="speed-chart" class="speed-chart">
+              <div class="empty-chart">
+                Your first response will start the story.
+              </div>
+            </div>
+          </div>
+          <div id="gpu-details" class="gpu-details"></div>
+          <div class="panel">
+            <div class="panel-heading">
+              <h2>Recent requests</h2>
+              <span class="small muted"
+                >Exact generated IDs, including EOS</span
+              >
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Model / status</th>
+                    <th>Input</th>
+                    <th>Output</th>
+                    <th>First token</th>
+                    <th>Decode</th>
+                    <th>Speculation</th>
+                  </tr>
+                </thead>
+                <tbody id="requests">
+                  <tr>
+                    <td colspan="6" class="empty-cell">
+                      No requests yet. Start a conversation to see real
+                      measurements.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <p class="footnote">
+            Decode speed excludes the first token, prefill, warmup, and final
+            output processing. Hardware readings are sampled separately every
+            two seconds. API requests outside this workspace are not listed.
+          </p>
+        </section>
+        <section id="view-benchmark" class="view page-view" hidden>
+          <div class="page-heading">
+            <span class="eyebrow">MEASURE, DON'T GUESS</span>
+            <h1>Put your setup to the test.</h1>
+            <p>
+              Compare decoding methods across code, English and translation.
+            </p>
+          </div>
+          <div class="benchmark-layout">
+            <div class="panel benchmark-form">
+              <span class="badge">BATCH ONE · GREEDY · WARMED</span>
+              <h2>One model. Several ways to run it.</h2>
+              <p>
+                Uses the model selected in Chat, fixed text-only prompts and
+                thinking disabled. Each workload/profile pair gets one discarded
+                warmup, then repeated measurements. A full comparison can take
+                several minutes; switching profiles may reload and compile.
+              </p>
+              <fieldset id="benchmark-workloads">
+                <legend>Workloads</legend>
+              </fieldset>
+              <fieldset id="benchmark-profiles">
+                <legend>Decoding profiles</legend>
+              </fieldset>
+              <div class="benchmark-controls">
+                <label
+                  >Output tokens<input
+                    id="benchmark-tokens"
+                    type="number"
+                    min="128"
+                    max="4096"
+                    step="128"
+                    value="512"
+                /></label>
+                <label
+                  >Measured repeats<input
+                    id="benchmark-repeats"
+                    type="number"
+                    min="1"
+                    max="5"
+                    value="3"
+                /></label>
+              </div>
+              <p class="small muted">
+                Native heads preserve the model dtype (BF16 for Qwen). DFlash2
+                precision describes its internal projections; vocabulary heads
+                are labelled separately. The checkpoint controls draft count.
+                Results remain here until page reload. The final profile stays
+                loaded; your next Chat request restores its selected settings.
+              </p>
+              <button id="benchmark-run" class="primary-button">
+                Run local benchmark ↗
+              </button>
+              <button id="benchmark-stop" class="stop-button" hidden>
+                ■ Stop benchmark
+              </button>
+              <p id="benchmark-progress" class="small muted">
+                The first warmup can take several minutes.
+              </p>
+            </div>
+            <div class="panel benchmark-result">
+              <span class="eyebrow">YOUR RESULT</span>
+              <div class="big-number" id="benchmark-speed">
+                —<small>tokens / second</small>
+              </div>
+              <p id="benchmark-caption">
+                Run a benchmark to measure your model.
+              </p>
+              <button id="benchmark-download" class="quiet-button" disabled>
+                ↓ Download report
+              </button>
+            </div>
+          </div>
+          <div class="panel benchmark-table">
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Model / workload</th>
+                    <th>Profile</th>
+                    <th>Output cap</th>
+                    <th>Decode tok/s</th>
+                    <th>First token</th>
+                    <th>Acceptance</th>
+                    <th>Runs / status</th>
+                  </tr>
+                </thead>
+                <tbody id="benchmark-runs">
+                  <tr>
+                    <td colspan="7" class="empty-cell">
+                      Choose workloads and profiles, then start the comparison.
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <p class="footnote">
+            This measures post-first-token decode speed, not whole-request
+            throughput or quality. Reload, compilation and warmup are excluded
+            from decode speed. First-token latency is from warmed measurements.
+            Early stops or unexpected decoding modes are retained in the report
+            but prevent a complete fixed-length median. Quantized heads may
+            change output and acceptance. Compare the same workload, model,
+            context, output cap and stopping policy. No speedup is inferred
+            across different texts.
+          </p>
+        </section>
+        <section id="view-connect" class="view page-view" hidden>
+          <div class="page-heading">
+            <span class="eyebrow">MAKE IT YOURS</span>
+            <h1>One engine. Many possibilities.</h1>
+            <p>Use your local Eole server from other applications.</p>
+          </div>
+          <div class="panel">
+            <h2>OpenAI-compatible connection</h2>
+            <p>
+              Point your client at this address and select a configured model.
+            </p>
+            <div class="copy-row">
+              <code id="api-url"></code
+              ><button id="copy-url" class="quiet-button">Copy</button>
+            </div>
+            <p class="small muted">
+              Chat Completions · Responses API · Anthropic Messages
+            </p>
+          </div>
+          <div class="panel">
+            <h2>A quick example</h2>
+            <pre id="api-example"></pre>
+            <button id="copy-example" class="quiet-button">Copy example</button>
+          </div>
+          <div class="panel">
+            <h2>About this workspace</h2>
+            <div id="about" class="about-grid"></div>
+            <p class="small muted">
+              Chats live in this browser's local storage. Clear browser data to
+              remove them. Knowledge collections are temporary server-memory
+              data, isolated by tab session. The server also retains the last 50
+              workspace request metrics in memory.
+            </p>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div id="toast" role="status" class="toast" hidden></div>
+  </body>
+</html>

@@ -1,6 +1,8 @@
 import torch
 from torch.nn.functional import softmax
+from eole.predict.speculative_sampling import apply_token_penalties
 from eole.predict.decode_strategy import DecodeStrategy
+from eole.utils.tensor_parallel import broadcast_from_rank_zero
 
 
 def sample_topp(logits, top_p):
@@ -67,9 +69,9 @@ def sample_with_temperature(logits, temperature, top_k, top_p):
     """
 
     if temperature == 0.0 or top_k == 1:
-        # For temp=0.0, take the argmax to avoid divide-by-zero errors.
-        # top_k=1 is also equivalent to argmax.
-        topk_scores, topk_ids = logits.topk(1, dim=-1)
+        # Match the first-maximum tie rule of fast, graph and speculative argmax.
+        # topk(1) can choose another tied token.
+        topk_scores, topk_ids = logits.max(dim=-1, keepdim=True)
         if temperature > 0:
             topk_scores /= temperature
     else:
@@ -138,6 +140,8 @@ class GreedySearch(DecodeStrategy):
         beam_size,
         ban_unk_token,
         add_estimator=False,
+        presence_penalty=0.0,
+        frequency_penalty=0.0,
     ):
         super(GreedySearch, self).__init__(
             pad,
@@ -156,6 +160,8 @@ class GreedySearch(DecodeStrategy):
             ban_unk_token,
             add_estimator,
         )
+        self.presence_penalty = presence_penalty
+        self.frequency_penalty = frequency_penalty
         self.temperature = temperature
         self.top_k = top_k
         self.top_p = top_p
@@ -177,6 +183,13 @@ class GreedySearch(DecodeStrategy):
 
         self.eos_t = torch.tensor(self.eos).to(device)
         super(GreedySearch, self).initialize(device, target_prefix)
+        # Keep the original forced-prefix mask even after target_prefix stops
+        # being reordered: it is needed throughout generation for penalties.
+        self._penalty_forced_prefix = (
+            self.target_prefix.ne(self.pad) & ~torch.isin(self.target_prefix, self.eos_t)
+            if self.target_prefix is not None
+            else None
+        )
         self.select_indices = torch.arange(self.batch_size * self.beam_size, dtype=torch.long, device=device)
         self.original_batch_idx = fn_tile(torch.arange(self.batch_size, dtype=torch.long, device=device))
         self.beams_scores = torch.zeros((self.batch_size * self.beam_size, 1), dtype=torch.float, device=device)
@@ -204,8 +217,19 @@ class GreedySearch(DecodeStrategy):
             sequence_finished_expanded = self.sequence_finished.unsqueeze(1).expand_as(log_probs)
             log_probs = log_probs.masked_fill(sequence_finished_expanded, -65504)
 
-        topk_ids, topk_scores = sample_with_temperature(log_probs, self.temperature, self.top_k, self.top_p)
+        history = self.alive_seq[:, 1:]
+        history_mask = None
+        if self.presence_penalty or self.frequency_penalty:
+            history_mask = history.ne(self.pad)
+            if self._penalty_forced_prefix is not None:
+                width = min(history.size(1), self._penalty_forced_prefix.size(1))
+                history_mask[:, :width] &= ~self._penalty_forced_prefix[:, :width]
+        sampling_scores = apply_token_penalties(
+            log_probs, history, self.presence_penalty, self.frequency_penalty, history_mask
+        )
+        topk_ids, topk_scores = sample_with_temperature(sampling_scores, self.temperature, self.top_k, self.top_p)
 
+        broadcast_from_rank_zero(topk_ids, self.parallel_gpu)
         return topk_ids, topk_scores
 
     def align_select_indices(self):
@@ -238,6 +262,7 @@ class GreedySearch(DecodeStrategy):
         topk_ids, self.topk_scores = self._pick(log_probs)
         step = len(self)
         raw_log_prob = log_probs.gather(dim=1, index=topk_ids)
+        broadcast_from_rank_zero(raw_log_prob, self.parallel_gpu)
         if self.static_batch_size:
             self.beams_scores = torch.where(
                 self.sequence_finished.unsqueeze(1),
@@ -318,6 +343,8 @@ class GreedySearch(DecodeStrategy):
         if not self.static_batch_size:
             self.select_indices = torch.tensor(non_finished_batch, device=self.alive_seq.device)
             self.alive_seq = self.alive_seq[self.select_indices]
+            if self._penalty_forced_prefix is not None:
+                self._penalty_forced_prefix = self._penalty_forced_prefix[self.select_indices]
             self.beams_scores = self.beams_scores[self.select_indices]
             self.src_len = self.src_len[self.select_indices]
             if self.alive_attn is not None:
@@ -330,6 +357,25 @@ class GreedySearchLM(GreedySearch):
     def update_finished(self):
         super(GreedySearchLM, self).update_finished()
 
+    def advance_speculative(self, token_ids, log_probs, count, finished):
+        """Append an already-verified greedy or sampled token chunk in one state update.
+
+        Tokens have already been selected from the target distribution.
+        Avoid calling ``advance``
+        once per token: that method materializes an EOS tensor as a Python
+        list on every call, synchronizing the GPU repeatedly.
+        """
+        token_ids = token_ids[:, :count]
+        selected_log_probs = log_probs[:, :count, :].gather(2, token_ids.unsqueeze(-1)).squeeze(-1)
+        broadcast_from_rank_zero(selected_log_probs, self.parallel_gpu)
+        self.beams_scores += selected_log_probs.sum(dim=1, keepdim=True)
+        self.alive_seq = torch.cat([self.alive_seq, token_ids], dim=1)
+        self.topk_scores = selected_log_probs[:, -1:]
+        self.is_finished_list = [[finished]]
+        self.src_len += count
+        self.ensure_max_length()
+        return token_ids
+
     def initialize(self, src, src_len, device=None, target_prefix=None):
         """Initialize for decoding."""
 
@@ -340,7 +386,39 @@ class GreedySearchLM(GreedySearch):
 
         return fn_tile, src
 
+    def enable_fast_greedy(self):
+        """Reserve request-local history for unconstrained single-sequence decoding."""
+        self._greedy_tokens = self.alive_seq.new_empty((1, self.alive_seq.size(1) + self.max_length))
+        self._greedy_tokens[:, : self.alive_seq.size(1)].copy_(self.alive_seq)
+        self._greedy_length = self.alive_seq.size(1)
+
+    def _advance_fast_greedy(self, log_probs):
+        ids = log_probs.argmax(-1, keepdim=True)
+        score = log_probs.gather(1, ids)
+        self.topk_scores = score / self.temperature if self.temperature > 0 else score
+        self.beams_scores.add_(score)
+        self._greedy_tokens[:, self._greedy_length : self._greedy_length + 1].copy_(ids)
+        self._greedy_length += 1
+        self.alive_seq = self._greedy_tokens[:, : self._greedy_length]
+        self.is_finished_list = torch.isin(ids, self.eos_t).tolist()
+        self.src_len += 1
+        self.ensure_max_length()
+
+    def advance_greedy_selection(self, ids, score):
+        """Apply the token the graph already selected on device and return its host ID."""
+        self.topk_scores = score / self.temperature if self.temperature > 0 else score
+        self.beams_scores.add_(score)
+        self.alive_seq = torch.cat((self.alive_seq, ids), dim=1)
+        token = int(ids.item())
+        self.is_finished_list = [[token in self.eos]]
+        self.src_len += 1
+        self.ensure_max_length()
+        return token
+
     def advance(self, log_probs, attn):
+        if getattr(self, "_greedy_tokens", None) is not None:
+            self._advance_fast_greedy(log_probs)
+            return
         super(GreedySearchLM, self).advance(log_probs, attn)
 
         # in LM task src_len is associated with currently generated src

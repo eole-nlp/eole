@@ -1,12 +1,16 @@
-docutils==0.21.2
-sphinx==8.2.3
+# Eole uses Python 3.12 for docs until pyonmttok ships Python 3.13 wheels.
+# Sphinx 9.2 adds Docutils 0.23 support and requires Python 3.13.
+docutils==0.22.4; python_version < "3.13"
+docutils==0.23.1; python_version >= "3.13"
+sphinx==9.1.1; python_version < "3.13"
+sphinx==9.2.0; python_version >= "3.13"
 Jinja2==3.1.6
-sphinxcontrib.bibtex==2.6.5
-sphinxcontrib.mermaid==2.0.1
-sphinx-rtd-theme==3.1.0
-myst-parser==4.0.1
-sphinx-argparse==0.5.2
-sphinx_markdown_tables==0.0.17
-autodoc_pydantic==2.2.0
-sphinx_markdown_builder==0.6.10
+sphinxcontrib.bibtex==2.7.0
+sphinxcontrib.mermaid==2.1.1
+sphinx-rtd-theme==3.1.1
+myst-parser==5.2.1
+sphinx-argparse==0.6.1
+sphinx-markdown-tables==0.0.17
+autodoc-pydantic==2.2.0
+sphinx-markdown-builder==0.6.11
 git+https://github.com/francoishernandez/sphinx-github-style@master

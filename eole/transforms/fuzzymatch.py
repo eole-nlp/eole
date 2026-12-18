@@ -1,4 +1,5 @@
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.transforms import register_transform
 from .transform import Transform, TransformConfig
 from pydantic import Field
@@ -63,7 +64,10 @@ class FuzzyMatcher(object):
         return [src_segments, tgt_segments]
 
     def _get_batch_matches(self, batch):
-        from rapidfuzz import fuzz, process
+        try:
+            from rapidfuzz import fuzz, process
+        except ImportError as error:
+            raise optional_dependency_error("The fuzzymatch transform", "transforms", "rapidfuzz") from error
 
         logger.debug(f"Starting fuzzy matching on {len(batch)} examples")
         fuzzy_count = 0
@@ -108,7 +112,7 @@ class FuzzyMatcher(object):
             augmented.extend(plist)
 
         end = time.time()
-        logger.debug(f"FuzzyMatch Transform: Added {fuzzy_count} " f"fuzzies in {end-start} secs")
+        logger.debug(f"FuzzyMatch Transform: Added {fuzzy_count}  fuzzies in {end - start} secs")
 
         return augmented
 

@@ -3,8 +3,7 @@
 
 import sacrebleu
 import codecs
-from eole.bin import BaseBin, register_bin
-
+from eole.bin import BaseBin
 
 # Let's say you have a source file with N sentences in SL - eg: source.sl
 # Translate your file in TL with the -n_best nbest options nbest being
@@ -21,7 +20,6 @@ def chunks(lgth, n):
         yield lgth[i : i + n]
 
 
-@register_bin(name="mbr_bleu")
 class MBRBleu(BaseBin):
     @classmethod
     def add_args(cls, parser):

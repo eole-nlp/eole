@@ -15,11 +15,11 @@ const config: Config = {
 
   // GitHub pages deployment config.
   // If you aren't using GitHub pages, you don't need these.
-  organizationName: 'eole', // Usually your GitHub org/user name.
+  organizationName: 'eole-nlp', // Usually your GitHub org/user name.
   projectName: 'eole', // Usually your repo name.
 
   onBrokenLinks: 'throw',
-  onBrokenMarkdownLinks: 'warn',
+  onBrokenAnchors: 'throw',
 
   // Even if you don't use internationalization, you can use this field to set
   // useful metadata like html lang. For example, if your site is Chinese, you
@@ -49,7 +49,11 @@ const config: Config = {
       },
   ],
 
+  themes: ['@docusaurus/theme-mermaid'],
+
   markdown: {
+    hooks: {onBrokenMarkdownLinks: 'throw'},
+    mermaid: true,
     format: "md",
 
   },
@@ -59,6 +63,7 @@ const config: Config = {
       'classic',
       {
         docs: {
+          path: '../build/site-docs',
           sidebarPath: './sidebars.ts',
           // Please change this to your repo.
           // Remove this to remove the "edit this page" links.
@@ -80,81 +85,45 @@ const config: Config = {
   ],
 
   themeConfig: {
-    // Replace with your project's social card
-    // image: 'img/docusaurus-social-card.jpg',
     colorMode: {
-      defaultMode: 'dark',
-      disableSwitch: false,
-      respectPrefersColorScheme: false,
+      defaultMode: 'light',
+      respectPrefersColorScheme: true,
     },
     navbar: {
-      title: '',
+      title: 'Eole',
       logo: {
-        alt: 'Eole Logo',
+        alt: '',
         src: 'img/eole-logo.png',
       },
       items: [
-        {
-          type: 'docSidebar',
-          sidebarId: 'tutorialSidebar',
-          position: 'left',
-          label: 'Docs',
-        },
-        {
-          type: 'docSidebar',
-          sidebarId: 'apiSidebar',
-          position: 'left',
-          label: 'Reference',
-        },
-        // {to: '/blog', label: 'Blog', position: 'left'},
-        // we'll enable this when we'll start proper versioning
-        // {
-        //   type: 'docsVersionDropdown',
-        //   position: 'right',
-        // },
-        {
-          href: 'https://github.com/eole-nlp/eole',
-          label: 'GitHub',
-          position: 'right',
-        },
+        {to: '/docs/quickstart', label: 'Quickstart', position: 'left'},
+        {to: '/docs/workspace', label: 'Workspace', position: 'left'},
+        {to: '/docs/recipes/', label: 'Recipes', position: 'left'},
+        {type: 'docSidebar', sidebarId: 'apiSidebar', label: 'Reference', position: 'left'},
+        {to: '/docs/contributing', label: 'Contribute', position: 'right'},
+        {href: 'https://github.com/eole-nlp/eole', label: 'GitHub', position: 'right'},
       ],
     },
     footer: {
       links: [
         {
-          title: 'Docs',
+          title: 'Use Eole',
           items: [
-            {
-              label: 'Docs',
-              to: '/docs/',
-            },
+            {label: 'Quickstart', to: '/docs/quickstart'},
+            {label: 'Workspace', to: '/docs/workspace'},
+            {label: 'Recipes', to: '/docs/recipes/'},
           ],
         },
         {
-          title: 'Community',
+          title: 'Build with Eole',
           items: [
-            {
-              label: 'Github',
-              href: 'https://github.com/eole-nlp/eole/discussions',
-            },
-          ],
-        },
-        {
-          title: 'More',
-          items: [
-            // {
-            //   label: 'Blog',
-            //   to: '/blog',
-            // },
-            {
-              label: 'Source',
-              href: 'https://github.com/eole-nlp/eole',
-            },
+            {label: 'Contributor guide', to: '/docs/contributing'},
+            {label: 'GitHub discussions', href: 'https://github.com/eole-nlp/eole/discussions'},
+            {label: 'Source code', href: 'https://github.com/eole-nlp/eole'},
           ],
         },
       ],
-      // copyright: `Copyright © ${new Date().getFullYear()} My Project, Inc. Built with Docusaurus.`,
-      copyright: `EOLE is an open-source toolkit and is licensed under the MIT license.`
+      copyright: 'Eole is open source under the MIT license.',
     },
     prism: {
       theme: prismThemes.github,

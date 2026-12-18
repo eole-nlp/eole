@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 """Training on a single process."""
+
 import torch
 import sys
 from dataclasses import dataclass
@@ -20,8 +21,8 @@ from eole.utils.optimizers import Optimizer
 from eole.utils.misc import set_random_seed, configure_cuda_backends
 from eole.trainer import build_trainer
 from eole.models.model_saver import build_model_saver
-from eole.models.model import get_model_class
-from eole.modules.embeddings import prepare_pretrained_embeddings
+from eole.models.registry import get_model_class
+from eole.modules.mlp.embeddings import prepare_pretrained_embeddings
 from eole.config import (
     recursive_model_fields_set,
     recursive_update_dict,
@@ -114,7 +115,9 @@ class TrainingInitializer:
             new_config.tensorboard_log_dir_dated = metadata_non_defaults["tensorboard_log_dir_dated"]
 
         updated_config = recursive_update_dict(metadata_non_defaults, new_config, defaults)
-        return TrainConfig(**updated_config)
+        config = TrainConfig(**updated_config)
+        config._config_file = self.config._config_file
+        return config
 
     def _log_vocab_info(self, vocabs: Dict, config: TrainConfig):
         """Log vocabulary information."""
@@ -177,6 +180,20 @@ def main(config: TrainConfig, device_id: int):
 
         init_logger(config.log_file, log_level=logging.WARNING)
 
+    if config.training.comet_data is not None:
+        from eole.comet_training import prepare_comet_training
+
+        device = torch.device("cpu" if device_id < 0 else f"cuda:{device_id}")
+        model, vocabs, objective, train_iter, valid_iter, saver = prepare_comet_training(config, device)
+        torch.manual_seed(config.seed)
+        optim = Optimizer.from_config(model, config, use_optimi=False)
+        trainer = build_trainer(config, device_id, model, vocabs, optim, model_saver=saver, batch_objective=objective)
+        steps = config.training.train_steps
+        schedule = config.training.valid_steps
+        validation = set(range(schedule, steps, schedule) if isinstance(schedule, int) else schedule)
+        validation.add(steps)
+        return _run_training(config, trainer, train_iter, valid_iter, validation, save_checkpoint_steps=0)
+
     # Initialize training components
     initializer = TrainingInitializer(config)
     context = initializer.initialize()
@@ -195,23 +212,12 @@ def main(config: TrainConfig, device_id: int):
         device_id=device_id,
     )
 
-    if context.config.training.torch_compile:
-        torch._dynamo.config.cache_size_limit = 16
-        model = torch.compile(model, dynamic=True)
-
     model.count_parameters(log=logger.info)
 
     logger.info(f" * src vocab size = {len(context.vocabs['src'])}")
     logger.info(f" * tgt vocab size = {len(context.vocabs['tgt'])}")
 
-    # Build optimizer
-    optim = Optimizer.from_config(model, context.config, metadata=context.metadata)
-
-    # Build model saver
-    model_saver = build_model_saver(context.config, model, context.vocabs, optim, device_id, context.transforms)
-
-    # Build trainer
-    trainer = build_trainer(context.config, device_id, model, context.vocabs, optim, model_saver=model_saver)
+    trainer = _build_model_trainer(context, device_id, model)
 
     # Build data iterators
     offset, stride = _calculate_parallel_params(device_id, context.config.training)
@@ -234,24 +240,41 @@ def main(config: TrainConfig, device_id: int):
         device_id=device_id,
     )
 
-    # Log training start
-    _log_training_start(context.config.training)
-
-    # Calculate training steps
-    train_steps = _calculate_train_steps(context.config.training.train_steps, context.config.training.single_pass)
-
-    # Start training
-    trainer.train(
+    _run_training(
+        context.config,
+        trainer,
         train_iter,
-        train_steps,
-        save_checkpoint_steps=context.config.training.save_checkpoint_steps,
-        valid_iter=valid_iter,
-        valid_steps=context.config.training.valid_steps,
+        valid_iter,
+        context.config.training.valid_steps,
+        context.config.training.save_checkpoint_steps,
     )
 
-    # Cleanup
-    if trainer.report_manager.tensorboard_writer is not None:
-        trainer.report_manager.tensorboard_writer.close()
+
+def _build_model_trainer(context: TrainingContext, device_id: int, model):
+    # Keep original parameter names for optimizer groups and checkpoints.
+    optim = Optimizer.from_config(model, context.config, metadata=context.metadata)
+    model_saver = build_model_saver(context.config, model, context.vocabs, optim, device_id, context.transforms)
+
+    if context.config.training.torch_compile:
+        torch._dynamo.config.cache_size_limit = 16
+        model = torch.compile(model, dynamic=True)
+
+    return build_trainer(context.config, device_id, model, context.vocabs, optim, model_saver=model_saver)
+
+
+def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_checkpoint_steps):
+    _log_training_start(config.training)
+    train_steps = _calculate_train_steps(config.training.train_steps, config.training.single_pass)
+    try:
+        trainer.train(
+            train_iter,
+            train_steps,
+            save_checkpoint_steps=save_checkpoint_steps,
+            valid_iter=valid_iter,
+            valid_steps=valid_steps,
+        )
+    finally:
+        trainer.report_manager.close()
 
 
 def _calculate_parallel_params(device_id: int, training_config: Any) -> Tuple[int, int]:

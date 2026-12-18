@@ -1,4 +1,5 @@
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.transforms import register_transform
 from .transform import Transform, TransformConfig
 from pydantic import Field
@@ -73,7 +74,10 @@ class InlineTagger(object):
         return dictionary
 
     def _create_automaton(self):
-        import ahocorasick
+        try:
+            import ahocorasick
+        except ImportError as error:
+            raise optional_dependency_error("The inline tags transform", "transforms", "pyahocorasick") from error
 
         automaton = ahocorasick.Automaton()
         for entry in self.internal_dictionary:

@@ -5,12 +5,12 @@ from typing import Optional, Tuple
 import torch
 import torch.nn as nn
 
-from eole.encoders.encoder import EncoderBase
+from eole.encoders.encoder import AudioEncoderBase
 from eole.encoders.transformer import TransformerEncoderLayer
 from eole.constants import LayerNorm
 
 
-class AudioEncoder(EncoderBase):
+class AudioEncoder(AudioEncoderBase):
     """
     Audio encoder: Conv1d stem + learned positional embeddings + transformer layers.
 
@@ -45,9 +45,6 @@ class AudioEncoder(EncoderBase):
 
         self.layer_norm = LayerNorm[encoder_config.layer_norm](hidden_size, eps=encoder_config.norm_eps)
 
-        self._attn_mask_cache = None
-        self._attn_mask_key = None
-
     def forward(
         self, emb: torch.Tensor, pad_mask: Optional[torch.Tensor] = None, **kwargs
     ) -> Tuple[torch.Tensor, None]:
@@ -72,19 +69,14 @@ class AudioEncoder(EncoderBase):
         positions = torch.arange(x.size(1), device=x.device)
         x = x + self.embed_positions(positions)
 
+        # Audio input is fixed-length (zero-padded to the chunk before the mel
+        # transform), so every position is valid: no attention mask is needed,
+        # and SDPA can pick the Flash kernel for these 1500x1500 layers.
         for layer in self.transformer_layers:
-            x = layer(x, attn_mask=self._get_attn_mask(x))
+            x = layer(x, attn_mask=None)
 
         x = self.layer_norm(x)
         return x, None
-
-    def _get_attn_mask(self, x: torch.Tensor) -> torch.Tensor:
-        """Return a cached all-ones attention mask for the given input."""
-        key = (x.size(0), x.size(1), x.device)
-        if self._attn_mask_cache is None or self._attn_mask_key != key:
-            self._attn_mask_cache = torch.ones(x.size(0), 1, 1, x.size(1), device=x.device, dtype=torch.bool)
-            self._attn_mask_key = key
-        return self._attn_mask_cache
 
     def update_dropout(self, dropout: float, attention_dropout: float) -> None:
         """Update dropout rates for all transformer layers."""

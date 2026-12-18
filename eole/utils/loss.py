@@ -7,11 +7,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import eole
-from eole.modules.sparse_losses import SparsemaxLoss
-from eole.modules.sparse_activations import LogSparsemax
+from eole.modules.legacy.sparse_losses import SparsemaxLoss
+from eole.modules.legacy.sparse_activations import LogSparsemax
 from eole.constants import DefaultTokens
 from eole.models.model import DecoderModel
-from eole.utils.misc import get_device
+from eole.utils.misc import get_device, optional_dependency_error
 from eole.utils.attention_entropy import compute_batch_attention_entropy
 
 try:
@@ -51,6 +51,7 @@ class LossCompute(nn.Module):
         lm_prior_lambda=None,
         lm_prior_tau=None,
         lm_prior_model=None,
+        mtp_lambda=0.0,
     ):
         super(LossCompute, self).__init__()
         self.criterion = criterion
@@ -63,6 +64,7 @@ class LossCompute(nn.Module):
         self.lm_prior_lambda = lm_prior_lambda
         self.lm_prior_tau = lm_prior_tau
         self.lm_prior_model = lm_prior_model
+        self.mtp_lambda = mtp_lambda
         self.estimloss = nn.MSELoss(reduction="sum")
 
         self.pad_token = self.vocabs["specials"].get("pad_token", DefaultTokens.PAD)
@@ -129,8 +131,8 @@ class LossCompute(nn.Module):
                         device="cuda",
                         compute_type="float16",
                     )
-                except ImportError:
-                    raise ImportError("Could not import ctranslate2")
+                except ImportError as error:
+                    raise optional_dependency_error("The LM prior model", "ct2", "ctranslate2") from error
         else:
             lm_generator = None
             lm_prior_model = None
@@ -146,6 +148,7 @@ class LossCompute(nn.Module):
             lm_prior_lambda=lm_prior_lambda,
             lm_prior_tau=lm_prior_tau,
             lm_prior_model=lm_prior_model,
+            mtp_lambda=getattr(config.model.decoder, "mtp_lambda", 0.0) if config.model.decoder is not None else 0.0,
         )
 
         # Store attention entropy configuration
@@ -177,6 +180,9 @@ class LossCompute(nn.Module):
         # 0 was resulted by the context attention src_pad_mask
         # So, the correspand position in ref_align should also be 0
         # Therefore, clip align_head to > 1e-18 should be bias free.
+        # In FP16 the clamp floor underflows, making zero-weight entries produce 0 * log(0).
+        if align_head.dtype == torch.float16:
+            align_head = align_head.float()
         align_loss = -align_head.clamp(min=1e-18).log().mul(ref_align).sum()
         align_loss *= self.lambda_align
         return align_loss
@@ -251,16 +257,16 @@ class LossCompute(nn.Module):
 
     def ignore_prompt(self, batch):
         """
-        Mask the prompt in the target side of the batch examples in order
-            to set the loss of the prompt to zero.
-        For finetuning on specific tasks.
-        The end of the prompt must be indicated by `the DefaultTokens.MASK_BEFORE`
-            placeholder.
-        The masks are supposed to be properly handled by the loss criterion
-            (e.g. nn.CrossEntropyLoss ).
+        Mask the prompt on the target side so prompt loss is zero.
+
+        For finetuning on specific tasks, the end of the prompt must be
+        indicated by ``DefaultTokens.MASK_BEFORE`` placeholder.
+
+        Masks are expected to be handled by the loss criterion
+        (e.g. ``nn.CrossEntropyLoss``).
 
         Args:
-            batch: The current batch.
+            batch: Current batch.
         """
         # Create a mask with zeros at prompt positions and ones at answer postions.
         mask = batch["src"].squeeze(dim=-1) == self.padding_idx
@@ -271,22 +277,16 @@ class LossCompute(nn.Module):
         batch["tgt"] += self.padding_idx * (1 - mask.int())
         return batch
 
-    def forward(self, batch, output, attns, estim=None):
-        """Compute the forward loss
+    def _compute_ce_loss(self, output, flat_tgt):
+        """Compute cross-entropy (or sparsemax) loss and return (loss, scores).
 
         Args:
-          batch (batch) : batch of labeled examples
-          output (:obj:`FloatTensor`) :
-              output of decoder model ``(batch, tgt_len, hidden)``
-          attns (dict) : dictionary of attention weights
-              ``(batch, tgt_len, src_len)``
+            output: decoder output ``(batch, tgt_len, hidden)``
+            flat_tgt: flattened target indices ``(batch * tgt_len,)``
 
         Returns:
-            A tuple with the loss and a :obj:`eole.utils.Statistics` instance.
+            Tuple of (loss tensor, scores tensor or None).
         """
-        # take into account here the tgt_shift_index (0 / 1 = LM/NMT)
-        flat_tgt = batch["tgt"][:, self.tgt_shift_index :].contiguous().view(-1)
-
         if self.generator is not None:
             scores = self.generator(self._bottle(output))
             if isinstance(self.criterion, SparsemaxLoss):
@@ -295,56 +295,203 @@ class LossCompute(nn.Module):
         else:
             loss = torch.tensor([0.0], device=output.device)
             scores = None
+        return loss, scores
 
-        if self.lambda_align != 0.0:
-            align_head = attns["align"]
-            if align_head.dtype != loss.dtype:  # Fix FP16
-                align_head = align_head.to(loss.dtype)
-            align_idx = batch["align"]
-            batch_size, pad_tgt_size = batch["tgt"].size()
-            _, pad_src_size = batch["src"].size()
-            align_matrix_size = [batch_size, pad_tgt_size, pad_src_size]
-            ref_align = eole.utils.make_batch_align_matrix(align_idx, align_matrix_size, normalize=True)
-            ref_align = ref_align[:, self.tgt_shift_index :, :]
-            if ref_align.dtype != loss.dtype:
-                ref_align = ref_align.to(loss.dtype)
-            align_loss = self._compute_alignement_loss(align_head=align_head, ref_align=ref_align)
-            loss += align_loss
+    def _compute_align_loss(self, batch, attns, loss):
+        """Compute alignment loss if lambda_align is set.
+
+        Args:
+            batch: current batch dict
+            attns: attention weights dict
+            loss: current accumulated loss tensor
+
+        Returns:
+            Updated loss tensor with alignment loss added.
+        """
+        if self.lambda_align == 0.0 or batch["align"].numel() == 0:
+            return loss
+        align_head = attns["align"]
+        if align_head.dtype != loss.dtype:  # Fix FP16
+            align_head = align_head.to(loss.dtype)
+        align_idx = batch["align"]
+        batch_size, pad_tgt_size = batch["tgt"].size()
+        _, pad_src_size = batch["src"].size()
+        align_matrix_size = [batch_size, pad_tgt_size, pad_src_size]
+        ref_align = eole.utils.make_batch_align_matrix(align_idx, align_matrix_size, normalize=True)
+        ref_align = ref_align[:, self.tgt_shift_index :, :]
+        if ref_align.dtype != loss.dtype:
+            ref_align = ref_align.to(loss.dtype)
+        align_loss = self._compute_alignement_loss(align_head=align_head, ref_align=ref_align)
+        return loss + align_loss
+
+    def _compute_lm_prior_loss(self, output, batch, loss):
+        """Compute LM prior loss (ct2 or native model) if configured.
+
+        Args:
+            output: decoder output
+            batch: current batch dict
+            loss: current accumulated loss tensor
+
+        Returns:
+            Updated loss tensor with LM prior loss added.
+        """
+        if self.lm_generator is not None:
+            lm_loss = self._compute_lm_loss_ct2(output, batch["tgt"])
+            loss = loss + lm_loss * self.lm_prior_lambda
+        if self.lm_prior_model is not None:
+            lm_loss = self._compute_lm_loss(output, batch["tgt"])
+            loss = loss + lm_loss * self.lm_prior_lambda
+        return loss
+
+    def _compute_estim_loss(self, estim, batch, device):
+        """Compute estimator (quality estimation) loss.
+
+        Args:
+            estim: estimator output scalar per sample, or None
+            batch: current batch dict (must contain 'sco' if estim is not None)
+            device: device for the zero tensor fallback
+
+        Returns:
+            Estimator loss tensor.
+        """
+        if estim is not None:
+            batch["sco"] = batch["sco"].to(estim.dtype)
+            return self.estimloss(estim, batch["sco"]).to(estim.dtype)
+        return torch.tensor([0.0], device=device)
+
+    def _compute_attention_entropy(self, attns):
+        """Compute attention entropy for logging if enabled.
+
+        Args:
+            attns: attention weights dict
+
+        Returns:
+            Float attention entropy value (0.0 if disabled or on error).
+        """
+        attention_available = (
+            attns is not None and isinstance(attns, dict) and any(attn is not None for attn in attns.values())
+        )
+        if not (hasattr(self, "log_attention_entropy") and self.log_attention_entropy and attention_available):
+            return 0.0
+        try:
+            return compute_batch_attention_entropy(
+                attns,
+                attention_types=getattr(self, "attention_entropy_types", None),
+                layer_indices=getattr(self, "attention_entropy_layers", None),
+                aggregation_method=getattr(self, "attention_entropy_aggregation", "mean"),
+            )
+        except Exception:
+            return 0.0
+
+    def _compute_mtp_loss(self, mtp_outputs, batch, flat_tgt_shift):
+        """Compute MTP auxiliary loss for all heads.
+
+        For MTP head ``k`` (1-indexed), the target is
+        ``tgt[:, tgt_shift_index + k :]``, i.e. the main target shifted by
+        ``k`` additional positions.
+
+        Positions where the *input* hidden state was computed from a padding
+        token are masked out (set to ``ignore_index``) to avoid spurious
+        training signal from left-padded batches.
+
+        Args:
+            mtp_outputs (list[Tensor]): List of MTP head outputs
+                ``(batch, seq_len_k, hidden)`` for k=1..N.
+            batch (dict): Current batch.
+            flat_tgt_shift (int): The main ``tgt_shift_index`` already applied
+                to the main CE target (0 for LM, 1 for NMT).
+
+        Returns:
+            tuple[Tensor, float, int]: ``(weighted_loss, raw_loss, n_mtp_tokens)``
+            where *weighted_loss* is the gradient-carrying tensor to add to the
+            total loss, *raw_loss* is the unweighted sum of per-head CE losses
+            (as a Python float, independent of ``mtp_lambda`` so that changing
+            the weight does not affect the reported xent), and *n_mtp_tokens*
+            is the total number of non-padding target positions summed across
+            heads, used to normalize *raw_loss* into a per-token metric.
+        """
+        pad_idx = self.criterion.ignore_index
+        mtp_loss = torch.tensor(0.0, device=mtp_outputs[0].device, dtype=mtp_outputs[0].dtype)
+        raw_loss_t = torch.tensor(0.0, device=mtp_outputs[0].device)  # unweighted sum across heads
+        n_mtp_tokens_t = torch.tensor(0, device=mtp_outputs[0].device)  # valid tgt positions across heads
+        num_heads = 0  # heads actually contributing to the loss (some may be skipped below)
+        tgt = batch["tgt"]  # (batch, full_tgt_len)
+        for k, mtp_out in enumerate(mtp_outputs, start=1):
+            # Target for head k: positions [tgt_shift_index + k : ]
+            extra_shift = flat_tgt_shift + k
+            if extra_shift >= tgt.size(1):
+                break
+            # mtp_out may be shorter than tgt (seq_len can differ near end)
+            seq_len_k = mtp_out.size(1)
+            seq_tgt = tgt[:, extra_shift : extra_shift + seq_len_k]  # (B, seq_len_k)
+            # Mask positions where the *input* hidden state was from a padding token.
+            # For decoder-only LMs batch["tgt"] is the input sequence, so positions
+            # [0 : seq_len_k] of tgt are the source tokens that produced h_detached.
+            src_pad = tgt[:, :seq_len_k].eq(pad_idx)  # (B, seq_len_k)
+            seq_tgt = seq_tgt.masked_fill(src_pad, pad_idx)
+            flat_tgt_k = seq_tgt.contiguous().view(-1)
+            head_loss, _ = self._compute_ce_loss(mtp_out, flat_tgt_k)
+            mtp_loss = mtp_loss + head_loss
+            # Accumulate as detached tensors to avoid a host/device sync
+            # (.item()) on every head; convert to Python scalars once after
+            # the loop so multiple heads do not serialize GPU work.
+            raw_loss_t = raw_loss_t + head_loss.detach()
+            n_mtp_tokens_t = n_mtp_tokens_t + flat_tgt_k.ne(pad_idx).sum()
+            num_heads += 1
+        raw_loss = raw_loss_t.item()
+        n_mtp_tokens = n_mtp_tokens_t.item()
+        if num_heads > 0:
+            mtp_loss = mtp_loss * (self.mtp_lambda / num_heads)
+        return mtp_loss, raw_loss, n_mtp_tokens
+
+    def forward(self, batch, output, attns, estim=None, mtp_outputs=None):
+        """Compute the forward loss, composed of CE + auxiliary losses.
+
+        Args:
+          batch (batch) : batch of labeled examples
+          output (:obj:`FloatTensor`) :
+              output of decoder model ``(batch, tgt_len, hidden)``
+          attns (dict) : dictionary of attention weights
+              ``(batch, tgt_len, src_len)``
+          estim: optional estimator output (scalar per sample)
+          mtp_outputs (list[Tensor], optional): list of MTP head outputs
+              from :class:`~eole.models.model.DecoderModel`.
+
+        Returns:
+            A tuple (loss, stats, estimloss) with the total loss,
+            a :obj:`eole.utils.Statistics` instance, and the estimator loss.
+        """
+        # take into account here the tgt_shift_index (0 / 1 = LM/NMT)
+        flat_tgt = batch["tgt"][:, self.tgt_shift_index :].contiguous().view(-1)
+
+        # Core cross-entropy loss
+        loss, scores = self._compute_ce_loss(output, flat_tgt)
+
+        # Auxiliary losses
+        loss = self._compute_align_loss(batch, attns, loss)
 
         if self.lambda_coverage != 0.0:
             coverage_loss = self._compute_coverage_loss(attns["std"], attns["coverage"], flat_tgt)
             loss += coverage_loss
 
-        if self.lm_generator is not None:
-            lm_loss = self._compute_lm_loss_ct2(output, batch["tgt"])
-            loss = loss + lm_loss * self.lm_prior_lambda
+        loss = self._compute_lm_prior_loss(output, batch, loss)
 
-        if self.lm_prior_model is not None:
-            lm_loss = self._compute_lm_loss(output, batch["tgt"])
-            loss = loss + lm_loss * self.lm_prior_lambda
+        # MTP auxiliary loss
+        mtp_loss_val = 0.0
+        mtp_ntokens_val = 0
+        if mtp_outputs is not None and len(mtp_outputs) > 0 and self.mtp_lambda > 0.0:
+            mtp_loss_tensor, mtp_loss_val, mtp_ntokens_val = self._compute_mtp_loss(
+                mtp_outputs, batch, self.tgt_shift_index
+            )
+            loss = loss + mtp_loss_tensor
 
-        if estim is not None:
-            batch["sco"] = batch["sco"].to(estim.dtype)
-            estimloss = self.estimloss(estim, batch["sco"]).to(estim.dtype)
-        else:
-            estimloss = torch.tensor([0.0], device=loss.device)
+        # Estimator loss (separate from main loss, weighted externally)
+        estimloss = self._compute_estim_loss(estim, batch, loss.device)
+
+        # Attention entropy for logging
+        attention_entropy = self._compute_attention_entropy(attns)
+
         n_sents = len(batch["srclen"])
-
-        # Compute attention entropy if attention weights are available and enabled
-        attention_entropy = 0.0
-        attention_available = attns and any(attn is not None for attn in attns.values())
-        if hasattr(self, "log_attention_entropy") and self.log_attention_entropy and attention_available:
-            try:
-                attention_entropy = compute_batch_attention_entropy(
-                    attns,
-                    attention_types=getattr(self, "attention_entropy_types", None),
-                    layer_indices=getattr(self, "attention_entropy_layers", None),
-                    aggregation_method=getattr(self, "attention_entropy_aggregation", "mean"),
-                )
-            except Exception:
-                # If entropy computation fails, default to 0
-                attention_entropy = 0.0
-
         stats = self._stats(
             n_sents,
             loss.sum().item(),
@@ -354,17 +501,35 @@ class LossCompute(nn.Module):
             batch["cid"],
             batch["cid_line_number"],
             attention_entropy,
+            mtp_loss=mtp_loss_val,
+            mtp_ntokens=mtp_ntokens_val,
         )
 
         return loss, stats, estimloss
 
-    def _stats(self, bsz, loss, auxloss, scores, target, cids, cids_idx, attention_entropy=0.0):
+    def _stats(
+        self,
+        bsz,
+        loss,
+        auxloss,
+        scores,
+        target,
+        cids,
+        cids_idx,
+        attention_entropy=0.0,
+        mtp_loss=0.0,
+        mtp_ntokens=0,
+    ):
         """
         Args:
             loss (int): the loss computed by the loss criterion.
             scores (:obj:`FloatTensor`): a score for each possible output
             target (:obj:`FloatTensor`): true targets
             attention_entropy (float): computed attention entropy for this batch
+            mtp_loss (float): MTP auxiliary loss value for this batch
+            mtp_ntokens (int): number of valid (non-padding) MTP target
+                positions summed across heads for this batch, used to
+                normalize ``mtp_loss`` into a per-token metric
 
         Returns:
             :obj:`eole.utils.Statistics` : statistics for this batch.
@@ -396,4 +561,6 @@ class LossCompute(nn.Module):
             data_stats=data,
             attention_entropy=attention_entropy * bsz,  # Scale by batch size
             n_attention_samples=bsz,
+            mtp_loss=mtp_loss,
+            mtp_ntokens=mtp_ntokens,
         )

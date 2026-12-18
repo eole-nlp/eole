@@ -2,6 +2,344 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
+## 0.7.1
+
+### Breaking: the default pip install is lean
+
+`pip install eole` now installs only what the core toolkit needs to train on
+local corpora, predict, convert checkpoints, and serve. Dependencies that were
+already imported lazily moved behind extras, and every optional feature now
+raises an `ImportError` naming the extra that provides it:
+
+| Extra | Restores |
+|---|---|
+| `eole[train]` | `datasets` (Hugging Face corpora) and `tensorboard` (training logs) |
+| `eole[transforms]` | `spacy`, `pyahocorasick`, `fasttext`, `rapidfuzz` — the terminology, inline tags, clean language-id, and fuzzymatch transforms |
+| `eole[ct2]` | `ctranslate2` — the CTranslate2 inference backend |
+| `eole[audio]` | `torchcodec` — speech input |
+| `eole[all]` | all of the above in one command |
+
+`pandas` moved to `requirements.opt.txt` (it serves the MMLU tool and the
+`wiki_103` and `fineweb10B` parse scripts, which already document it), and
+`six` is no longer installed (its single use in `embeddings_to_torch` was
+inlined). The `protobuf` pin widened from `==7.36.2` to `>=7.36.2,<8`. To keep
+the pre-0.7.1 behavior, install with `python -m pip install "eole[all]"`.
+
+### Translation and evaluation
+
+- Rerank n-best translations during file prediction with batched quality
+  estimation. See the [scoring recipe](recipes/scoring/README.md) for the
+  reranking configuration and candidate output format.
+- Convert [TranslateGemma 4B](recipes/translategemma/README.md) for text
+  translation and compare greedy decoding with Transformers.
+- Fixed NLLB tokenization and encoder-decoder positions to match Transformers.
+  The [NLLB recipe](recipes/nllb/README.md) includes a parity check.
+- Validation scoring now respects `max_length_ratio`.
+- Added [translation benchmarks](benchmarks/translation/README.md) for
+  throughput and quality across inference engines and [scoring benchmarks](benchmarks/scoring/README.md)
+  comparing native COMET and MetricX with their upstream implementations.
+- Fused Marlin alignment for up to eight decode routes.
+
+### Prebuilt CUDA wheels
+
+Each release now publishes a prebuilt CUDA wheel next to the pure-Python
+PyPI wheel, for the Docker default PyTorch / CUDA combination (2.15.0 /
+CUDA 13.2, Python 3.12) and the seven Docker architectures (SM 8.0 through
+SM 12.0). The wheel carries the compiled `eole._ops` extension, pins its
+torch line, and installs with the `wheel-index.html` find-links page
+attached to each release. The new
+[Build CUDA Wheels](.github/workflows/build_wheels.yml) workflow cross-compiles
+GPU-less inside the published base image, verifies the embedded
+architectures and metadata, optionally validates the wheel on the
+self-hosted GPU runner (`EOLE_GPU_CI`), and passes the wheel to the publishing workflow on release.
+The release version check in `release.yml` now executes `setup.py` with a
+captured `setup()` call instead of parsing its AST, because the wheel
+variants compute a local version tag.
+
+The wheel workflow is split along its permission boundary: `build_wheels.yml`
+keeps the read-only build and GPU validation so any caller can reuse it, and
+the new `publish_wheels.yml` carries the release-only write steps, called by
+`release.yml` with `contents: write`. A new
+[weekly workflow](.github/workflows/weekly.yml) rebuilds the CUDA wheel from
+`main` — workflow artifacts act as the dev channel, releases stay the only
+find-links channel — and runs the CPU test suite at both ends of the declared
+torch window (2.14.1 and the 2.15.x upper bound, asserted after all
+dependencies install), so the `torch < 2.16` pin is backed by weekly
+evidence.
+
+### Diagnostics
+
+- New `eole doctor` command reports the installed variant, the torch/CUDA
+  build and visible devices, the compiled-kernel and dynamic-quantization
+  availability, and the optional backends by actually importing them. On a
+  GPU machine without the kernels it prints the exact prebuilt-wheel command,
+  with `--require cuda|marlin|int8` flags for deployment validation, and it
+  exits non-zero only when the environment visibly cannot run the quantized
+  routes or when a requested capability is unmet.
+
+### Testing
+
+- The WMT17 CPU quickstart smoke is now a pytest journey
+  (`tests/test_quickstart.py`) instead of two hand-written shell blocks: it
+  learns the recipe BPE codes, builds the vocabulary, trains the 600-step
+  tiny transformer, predicts and scores with sacrebleu, and asserts the
+  output line count plus a BLEU floor. The whole journey runs in seconds on
+  the bundled corpus, so it is part of the regular CPU suite; the
+  minimal-install CI job runs the same test against the lean core install,
+  and the GPU suite skips it via the new `cpu_journey` marker.
+- The hand-written training blocks of the PR workflow are now a pytest
+  journey matrix (`tests/test_training_journeys.py`) instead of eleven
+  sequential shell steps: a session fixture builds the shared vocabulary
+  once, and tiny 10-step trainings cover the RNN (plain, with validation,
+  with coverage attention), the transformer with the alignment loss, all
+  four position encodings (sinusoidal interleaved, relative, rotary, alibi)
+  with BLEU/TER validation scoring, decoder-only language modelling, the
+  `n_sample` transform-dump mode, and `train_from` resumes with a grown
+  vocabulary (`update_vocab`, asserted against the checkpoint's own
+  `vocab.json`). Each journey asserts its checkpoint, and the tensorboard
+  and validation-dump artifacts it asks for. The subprocess helpers the
+  journeys share live in `tests/journey_utils.py`.
+- Removed `tests/pull_request_check.sh`, the unreferenced local copy of the
+  same heritage blocks: it ran `unittest discover` (which no longer collects
+  the pytest-style suite) and plain `flake8` (ignoring the pyproject config).
+  `bash tests/check.sh` remains the single contributor check and is what CI
+  runs.
+- The hand-written prediction blocks of the PR workflow are now prediction
+  journeys (`tests/test_prediction_journeys.py`): greedy and ensemble RNN
+  translation, beam search and near-zero-temperature sampling that
+  reproduce their reference corpus exactly, and decoder-only generation
+  (beam, sampling, nucleus and multi-beam sampling) compared against the
+  golden files, which stay per torch major version for the sampling
+  variants. The journeys assert hypothesis line counts where no golden
+  exists, which the shell steps never checked.
+- The last hand-written shell steps of the PR workflow (the
+  `embeddings_to_torch` and `extract_embeddings` tools) are now tool
+  journeys (`tests/test_tools_journeys.py`): the converted glove tensors
+  must hold one vector row per vocabulary token with the matched vectors
+  in them, and the extracted embedding dumps one line per vocabulary
+  token. The workflow's test job is now `bash tests/check.sh` alone: every
+  heritage shell block has become a pytest journey.
+- `tests/test_inference_engines.py` is now a pytest module instead of the
+  argparse script the workflow invoked three times: the py engine
+  (decoder-only and encoder-decoder) and the ctranslate2 engine each
+  generate through both the file and the list entry points, asserting one
+  `n_best`-sized prediction with finite scores per input sentence, and
+  checking the output file written by the file entry point (which the default config
+  would otherwise drop in the working directory).
+- Fixed the transformed-sample dump filenames of `train`/`build_vocab` in
+  `n_sample` mode: on Python 3.11+ the `str`-enum formatting change made
+  them `<corpus>.CorpusName.SAMPLE.src` instead of `<corpus>.sample.src`
+  (exposed by the new sample-dump journey).
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.7.0...0.7.1)
+
+## 0.7.0
+
+### Getting started
+
+- Redesigned the [documentation](https://eole-nlp.github.io/eole/) around user workflows. Refreshed concepts, FAQs, and the generated API reference, with clearer paths for CPU and NVIDIA inference, the local workspace, RunPod, and contributors. ([#577](https://github.com/eole-nlp/eole/pull/577), [#580](https://github.com/eole-nlp/eole/pull/580), [#596](https://github.com/eole-nlp/eole/pull/596), [#597](https://github.com/eole-nlp/eole/pull/597))
+- Added offline configuration checks for `eole predict` and `eole serve`, validated nested recipe configs, and added a CPU quickstart and an HTTP chat smoke test. ([#578](https://github.com/eole-nlp/eole/pull/578), [#581](https://github.com/eole-nlp/eole/pull/581), [#582](https://github.com/eole-nlp/eole/pull/582), [#594](https://github.com/eole-nlp/eole/pull/594), [#595](https://github.com/eole-nlp/eole/pull/595))
+
+### Models, serving, and evaluation
+
+- Added [Qwen4 NVFP4 text conversion and inference](recipes/qwen4/README.md) and [Inkling 2 Mini text, vision, and DSpark inference](recipes/inkling2/README.md). ([#531](https://github.com/eole-nlp/eole/pull/531), [#542](https://github.com/eole-nlp/eole/pull/542))
+- Added native YAML-driven [COMET-26 adaptation and scoring](recipes/scoring/comet26/README.md), with published checkpoints including [XCOMET-XXL WMT26](https://huggingface.co/eole-nlp/xcomet26-xxl-eole-fp16) and pinned native scoring smoke tests. ([#541](https://github.com/eole-nlp/eole/pull/541), [#584](https://github.com/eole-nlp/eole/pull/584))
+- Exposed server readiness separately from liveness, fixed unknown-model responses on native routes, and published a tuned Codex serving profile with prefix-reuse measurements. ([#529](https://github.com/eole-nlp/eole/pull/529), [#530](https://github.com/eole-nlp/eole/pull/530), [#590](https://github.com/eole-nlp/eole/pull/590), [#592](https://github.com/eole-nlp/eole/pull/592))
+- Made the pinned DFlash2 comparison reproducible from archived results and added interleaved process repeats with min, median, and max throughput. ([#593](https://github.com/eole-nlp/eole/pull/593), [#598](https://github.com/eole-nlp/eole/pull/598), [#599](https://github.com/eole-nlp/eole/pull/599))
+
+### Reliability and development
+
+- Hardened config parsing, added deterministic Triton kernel parity coverage, and fixed GDN gate-softplus and resident FP16 MoE activation dispatch. CUDA preflight tolerates unavailable probes, and the Inductor cache defaults to a persistent cache location. ([#539](https://github.com/eole-nlp/eole/pull/539), [#573](https://github.com/eole-nlp/eole/pull/573), [#600](https://github.com/eole-nlp/eole/pull/600), [#601](https://github.com/eole-nlp/eole/pull/601), [#602](https://github.com/eole-nlp/eole/pull/602), [#604](https://github.com/eole-nlp/eole/pull/604))
+- Documented the architecture and reorganized internal module imports, CLI registration, model conversion and checkpoint loading, and server handlers. Downstream code importing internal modules should consult the [architecture map](docs/ARCHITECTURE.md) for the new locations. ([#533](https://github.com/eole-nlp/eole/pull/533), [#544](https://github.com/eole-nlp/eole/pull/544), [#545](https://github.com/eole-nlp/eole/pull/545), [#552](https://github.com/eole-nlp/eole/pull/552), [#555](https://github.com/eole-nlp/eole/pull/555), [#588](https://github.com/eole-nlp/eole/pull/588))
+- Added pinned checkpoint conversion and generation smoke tests and reproducible fork GPU validation. Patched `cross-spawn` and `websocket-driver` in the documentation build. ([#583](https://github.com/eole-nlp/eole/pull/583), [#589](https://github.com/eole-nlp/eole/pull/589), [#605](https://github.com/eole-nlp/eole/pull/605))
+
+Build the full Eole and RunPod images from the same `0.7.0` release commit.
+After GPU validation, update the existing public RunPod template using the
+[publishing checklist](recipes/runpod/MAINTAINERS.md#publish-a-release).
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.6.8...0.7.0)
+
+## 0.6.8
+
+* Add continuous batching for the OpenAI Responses API with greedy, MTP and DFlash2 modes, batched DFlash2 drafting and reusable prompt prefixes ([#517](https://github.com/eole-nlp/eole/pull/517), [#519](https://github.com/eole-nlp/eole/pull/519), [#520](https://github.com/eole-nlp/eole/pull/520), [#521](https://github.com/eole-nlp/eole/pull/521), [#523](https://github.com/eole-nlp/eole/pull/523)).
+* Add opt-in FP8 KV storage to standalone inference and continuous serving, with optional per-layer scales and a calibration recipe ([#524](https://github.com/eole-nlp/eole/pull/524)).
+* Support NVFP4 and mixed NVFP4/FP8 checkpoints on SM120, with FlashInfer NVFP4 and CUDA W8A8 or Marlin W8A16 FP8 projections ([#514](https://github.com/eole-nlp/eole/pull/514)).
+* Add CPU INT8 MoE expert execution and adaptive GPU expert caching for floating-point and GPTQ INT4 checkpoints. Add runtime INT8 decoder projections and improve GDN and hybrid decoder execution ([#506](https://github.com/eole-nlp/eole/pull/506)–[#510](https://github.com/eole-nlp/eole/pull/510), [#512](https://github.com/eole-nlp/eole/pull/512), [#513](https://github.com/eole-nlp/eole/pull/513)).
+* Support non-power-of-two DFlash2 block sizes and cancel generation when streaming clients disconnect ([#505](https://github.com/eole-nlp/eole/pull/505), [#518](https://github.com/eole-nlp/eole/pull/518)).
+* Refresh the recipe index and Qwen examples, consolidate the WMT tutorial, and retire the standalone Gradio apps and EuroLLM recipe. Use the local workspace for translation with Hunyuan-MT ([#525](https://github.com/eole-nlp/eole/pull/525), [#526](https://github.com/eole-nlp/eole/pull/526)).
+* Support PyTorch >= 2.14.1 and < 2.16. Docker defaults to PyTorch 2.15.0 with CUDA 13.2.1, Triton 3.9.x and FlashInfer 0.7.5.post1 ([#504](https://github.com/eole-nlp/eole/pull/504)).
+
+Build the full Eole and RunPod images from the same release commit. After GPU
+validation, update the existing public template to `eole-runpod:0.6.8` using the
+[publishing checklist](https://github.com/eole-nlp/eole/blob/0.6.8/recipes/runpod/MAINTAINERS.md#publish-068).
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.6.7...0.6.8)
+
+## 0.6.7
+
+* Align server startup preparation with the workspace default. A compatible configured DFlash2 drafter and its precision are selected before preload/warmup, so the first default Chat request reuses the prepared engine instead of unloading MTP and compiling a second verifier ([#501](https://github.com/eole-nlp/eole/pull/501)).
+* Preserve native startup settings when the drafter is missing or incompatible, validate token/ngram constraints before enabling DFlash2, and retain explicit later Off/MTP/precision switches ([#501](https://github.com/eole-nlp/eole/pull/501)).
+
+With `preload: true` and `warmup: true`, preparation finishes before server
+readiness. Later mode/precision changes or new input shapes may still require
+additional preparation. This correction needs a rebuilt full Eole image; updating
+only the RunPod wrapper does not apply it.
+
+Build both images from the **same `0.6.7` release commit**, validate on a GPU,
+then update the public RunPod template to `eole-runpod:0.6.7`. See the
+[publishing checklist](recipes/runpod/MAINTAINERS.md).
+
+**Full Changelog**: https://github.com/eole-nlp/eole/compare/0.6.6...0.6.7
+
+## 0.6.6
+
+* Add DFlash2 speculative decoding for Qwen3.8-27B, including a fixed-cache drafter CUDA graph, packed projections and optional INT8 drafter quantization ([#497](https://github.com/eole-nlp/eole/pull/497)).
+* Add workspace Off/MTP/DFlash2 selection with separate drafter/head precision, validated and recoverable model reloads, truthful speculation metrics, and ordinary-decoding fallback for Creative/image requests ([#498](https://github.com/eole-nlp/eole/pull/498)).
+* Open generation settings by default, prefer available DFlash2 with INT8 packed projections, and raise the Chat output allowance to 16,384 tokens. Add code/English/translation benchmark comparisons across six profiles, configurable repeats/output caps, discarded warmups and JSON reports ([#499](https://github.com/eole-nlp/eole/pull/499)).
+* Prepare a pinned, SHA256-verified DFlash2 drafter during RunPod deployment, sharing one cached copy between INT4/BF16 targets with storage accounting and resumable transfers. Clarify local Docker and drafter installation instructions ([#498](https://github.com/eole-nlp/eole/pull/498)).
+
+DFlash2 currently supports single-GPU, batch-one, text-only greedy decoding with
+BF16 activations. Quantized heads/projections can change outputs and acceptance;
+benchmark rates depend on workload, settings and hardware.
+
+Publish both Docker images from the **same `0.6.6` release commit**, validate on
+a GPU, then update the existing public RunPod template to `eole-runpod:0.6.6`.
+Publishing the Python release does not build images or update that live template.
+See the [publishing checklist](recipes/runpod/MAINTAINERS.md).
+
+**Full Changelog**: https://github.com/eole-nlp/eole/compare/0.6.5...0.6.6
+
+## 0.6.5
+
+* Add target sampling with greedy MTP proposals, presence/frequency penalties and reproducible sampling fixtures ([#479](https://github.com/eole-nlp/eole/pull/479)).
+* Add opt-in INT8/INT4 vocabulary-head quantization and a native/INT8/INT4 selector in the workspace; Qwen showcase templates default to INT4 heads ([#481](https://github.com/eole-nlp/eole/pull/481), [#492](https://github.com/eole-nlp/eole/pull/492)).
+* Improve Marlin register budgets and launch scheduling, packed MLP/GDN projections, and GDN A/B inference kernels ([#485](https://github.com/eole-nlp/eole/pull/485), [#487](https://github.com/eole-nlp/eole/pull/487), [#490](https://github.com/eole-nlp/eole/pull/490)).
+* Avoid unintended FP64 arithmetic in compiled FLA recurrence, fix FP16 attention overflow, pass the requested autocast dtype, and correct relative-position KV-cache handling ([#488](https://github.com/eole-nlp/eole/pull/488), [#486](https://github.com/eole-nlp/eole/pull/486), [#480](https://github.com/eole-nlp/eole/pull/480), [#483](https://github.com/eole-nlp/eole/pull/483)).
+* Prepare Qwen inference at server startup and persist compatible locally compiled MTP verifiers. Separate lazy prefill initialization from step-0 timing while preserving sampling RNG ([#475](https://github.com/eole-nlp/eole/pull/475), [#493](https://github.com/eole-nlp/eole/pull/493)).
+* Bundle Ampere–Blackwell Eole CUDA ops in Docker/RunPod, download pinned pre-converted showcase checkpoints, and validate persistent storage before preparation ([#470](https://github.com/eole-nlp/eole/pull/470), [#473](https://github.com/eole-nlp/eole/pull/473), [#474](https://github.com/eole-nlp/eole/pull/474)).
+* Require PyTorch >= 2.14.1 and < 2.15; Docker uses CUDA 13.2.1, Triton 3.8.0 and fla-core 0.6.0. Remove deprecated TorchScript activation decoration ([#493](https://github.com/eole-nlp/eole/pull/493)).
+* Include CUDA build sources in source distributions, verify workspace assets before PyPI publication, and check that numbered RunPod releases use the matching Eole source and image.
+
+Publish the Eole and RunPod images from the **same `0.6.5` release commit**, then
+update the existing public deployment template to `eole-runpod:0.6.5` after GPU
+validation. A GitHub release publishes the Python package/docs; Docker builds
+are separate manual workflows. See the [publishing checklist](recipes/runpod/MAINTAINERS.md).
+
+**Full Changelog**: https://github.com/eole-nlp/eole/compare/0.6.4...0.6.5
+
+## 0.6.4
+
+* Add an authenticated RunPod workspace with automatic preparation of Qwen3.8-27B, Hy-MT2-7B and DeepSeek-OCR, single-model GPU switching, persistent caches, and INT4/BF16 Qwen selection ([#469](https://github.com/eole-nlp/eole/pull/469)).
+* Add a public deployment template/button and a separate RunPod image built from the matching release image, with browser sign-in, signed sessions and streamed HTTPS proxying ([#469](https://github.com/eole-nlp/eole/pull/469)).
+* Fix DeepSeek-OCR conversion producing zero-width CLIP attention heads; affected converted checkpoints need reconversion. The RunPod launcher invalidates affected OCR conversion caches ([#469](https://github.com/eole-nlp/eole/pull/469)).
+* Import PyTorch before checking Eole's CUDA extension so its shared libraries are available ([#469](https://github.com/eole-nlp/eole/pull/469)).
+
+Build the Eole and RunPod Docker images from the merged `0.6.4` release tag so
+both include these fixes. Docker images are published separately from Python
+releases; see the [Docker guide](docs/docker.md) and
+[RunPod publishing guide](recipes/runpod/MAINTAINERS.md).
+
+**Full Changelog**: https://github.com/eole-nlp/eole/compare/0.6.3...0.6.4
+
+## 0.6.3
+
+* Add a bundled local browser workspace with streaming Chat, inference metrics, and image attachments ([#458](https://github.com/eole-nlp/eole/pull/458), [#464](https://github.com/eole-nlp/eole/pull/464)).
+* Add translation with Hy-MT2, terminology/context controls and structured document/subtitle workflows; add PDF/image OCR with DeepSeek-OCR and HunyuanOCR; coordinate model selection/loading across workspaces ([#461](https://github.com/eole-nlp/eole/pull/461), [#462](https://github.com/eole-nlp/eole/pull/462), [#463](https://github.com/eole-nlp/eole/pull/463)).
+* Add a Knowledge (RAG) workspace for local document indexing, retrieval and answers with sources, including GPU/CPU embedding selection ([#465](https://github.com/eole-nlp/eole/pull/465)).
+* Add the stateless Responses API and Codex CLI/Linux app recipe; improve OpenAI tool calls, Anthropic system messages, context handling and streaming failure recovery. Separate serving runtime and API protocols into `eole.server` ([#446](https://github.com/eole-nlp/eole/pull/446), [#447](https://github.com/eole-nlp/eole/pull/447), [#448](https://github.com/eole-nlp/eole/pull/448), [#449](https://github.com/eole-nlp/eole/pull/449), [#450](https://github.com/eole-nlp/eole/pull/450)).
+* Support packed Marlin KVQ projections, packed INT4 tensor-parallel loading and extension builds targeting all visible GPU architectures ([#451](https://github.com/eole-nlp/eole/pull/451), [#454](https://github.com/eole-nlp/eole/pull/454)).
+* Add bound CUDA graph replay for decoder and MTP verification, optimize small GDN control projections, stabilize Triton cache selection and fix compiled warmup and decode throughput timing ([#453](https://github.com/eole-nlp/eole/pull/453), [#455](https://github.com/eole-nlp/eole/pull/455), [#456](https://github.com/eole-nlp/eole/pull/456), [#457](https://github.com/eole-nlp/eole/pull/457)).
+* Initialize Inductor CUDA graph state in inference worker threads after model switches, fixing compiled OCR/workspace requests ([#466](https://github.com/eole-nlp/eole/pull/466)).
+* Improve vocabulary file parsing diagnostics ([#370](https://github.com/eole-nlp/eole/pull/370)).
+* Support PyTorch >= 2.10 and < 2.15. Refresh Docker to PyTorch 2.14.1 / CUDA 13.2 with patched nvcc, current workspace dependencies, FFmpeg, explicit image publishing, source-aware tags and a GPU-container kernel build helper ([#467](https://github.com/eole-nlp/eole/pull/467)).
+
+Qwen MTP remains limited to single-sequence greedy text requests; exact token
+parity with ordinary greedy decoding is not guaranteed. Compiled inference
+requires compatible GPU kernels. Docker images are published separately from
+Python releases; run `eole-build-kernels` inside a GPU container before using
+Eole's CUDA/Marlin extension. The current image workflow builds x86-64 images;
+Grace ARM systems require separate ARM64 packaging and validation. See the
+[Docker guide](docs/docker.md) for build and publishing instructions.
+
+**Full Changelog**: https://github.com/eole-nlp/eole/compare/0.6.2...0.6.3
+
+## 0.6.2
+
+* Fix Qwen HF RoPE conversion to preserve split-half coordinate pairing ([#441](https://github.com/eole-nlp/eole/pull/441)).
+* Support symmetric grouped compressed-tensors INT4 checkpoints, including RedHatAI/Qwen3.8-27B-INT4. Preserve mixed floating-point/quantized decoder and MTP modules, unify module selection with exact paths and globs, keep source weight downloads in the HF cache, and summarize quantization logs ([#442](https://github.com/eole-nlp/eole/pull/442)).
+* Fix Qwen GGUF decoder/MTP separation, trailing-head tensor mapping, RoPE pairing, and chat tokenization. Reconstruct an HF tokenizer from supported GGUF metadata while preserving special-token IDs and Qwen BOS/EOS/padding settings ([#443](https://github.com/eole-nlp/eole/pull/443)).
+* Support the out-of-tree vLLM GGUF plugin alongside the legacy backend, and report actual backend import failures ([#444](https://github.com/eole-nlp/eole/pull/444)).
+* Add a YAML-driven LiveCodeBench generation and evaluation recipe; recommend the RedHat INT4 checkpoint in Qwen examples while retaining historical Frozenlock measurements ([#437](https://github.com/eole-nlp/eole/pull/437), [#442](https://github.com/eole-nlp/eole/pull/442)).
+* Allocate decoder KV caches with local tensor-parallel head counts ([#435](https://github.com/eole-nlp/eole/pull/435)).
+* Extend Trackio experiment tracking with monitoring and artifact support ([#409](https://github.com/eole-nlp/eole/pull/409)).
+* Refresh runtime and documentation dependencies, including a Docutils pin compatible with Sphinx ([#439](https://github.com/eole-nlp/eole/pull/439), [#440](https://github.com/eole-nlp/eole/pull/440)).
+
+Compressed-tensors support is limited to symmetric static grouped W4A16 exports
+with group sizes 32, 64, or 128. Source FP8 KV-cache scales are not applied.
+Recent vLLM versions require the separate GGUF plugin built against the installed
+PyTorch. Qwen MTP inference remains limited to single-sequence greedy text requests;
+exact greedy parity is not established. FP32 normalization is unchanged.
+Existing Qwen conversions affected by the RoPE or GGUF tokenizer bugs should be
+reconverted; updating Eole does not rewrite saved model artifacts.
+
+**Full Changelog**: https://github.com/eole-nlp/eole/compare/0.6.1...0.6.2
+
+## 0.6.1
+
+* Add native MTP training heads and Qwen3.8-27B speculative greedy inference ([#407](https://github.com/eole-nlp/eole/pull/407), [#412](https://github.com/eole-nlp/eole/pull/412)).
+* Add REINFORCE fine-tuning with scorer rewards and an optional reference-model KL penalty ([#400](https://github.com/eole-nlp/eole/pull/400)), following RL training extension points and generation utilities ([#389](https://github.com/eole-nlp/eole/pull/389)).
+* Add opt-in periodic device cache clearing during training ([#402](https://github.com/eole-nlp/eole/pull/402)).
+* Fix reference-optional XCOMET prediction scoring ([#399](https://github.com/eole-nlp/eole/pull/399)) and remove the nonexistent `prepare_transforms` export ([#411](https://github.com/eole-nlp/eole/pull/411)).
+* Keep server context limits stable across generation budgets and preserve declared numeric, boolean, and container tool argument types in Qwen XML tool calls ([#413](https://github.com/eole-nlp/eole/pull/413)).
+* Revamp the README and recipe index; add YAML-based Qwen3.8/MTP validation and Claude Code endpoint recipes ([#413](https://github.com/eole-nlp/eole/pull/413)).
+* Refresh installation prerequisites, CUDA kernel build instructions, Docker usage, quickstart, FAQs, and generated API references; validate the complete documentation website in CI ([#414](https://github.com/eole-nlp/eole/pull/414)).
+* Refresh dependencies, the documentation lockfile, and Python CI configuration ([#403](https://github.com/eole-nlp/eole/pull/403), [#404](https://github.com/eole-nlp/eole/pull/404), [#406](https://github.com/eole-nlp/eole/pull/406)).
+
+Qwen3.8 MTP inference currently supports single-sequence greedy text requests.
+Exact token parity with ordinary greedy decoding remains unresolved for the
+validated INT4/BF16 checkpoint. Vision-language fine-tuning loads MTP heads but
+does not implement their auxiliary loss. See the
+[Qwen3.8 recipe](recipes/qwen38/README.md) for details. DPO, GRPO, and PPO remain
+planned; this release implements REINFORCE.
+
+Release images contain the source at their release; the published 0.6.0 Docker
+image does not include these changes. See the [Docker guide](docs/docker.md) to
+build an image from the current checkout.
+
+**Full Changelog**: https://github.com/eole-nlp/eole/compare/0.6.0...0.6.1
+
+## 0.6.0
+
+* missing files by @vince62s in https://github.com/eole-nlp/eole/pull/395
+* Add MetricX scoring, scorer-based early stopping, and external scorers by @dameikle in https://github.com/eole-nlp/eole/pull/393
+* Replace torchaudio audio preprocessing with torchcodec and pure torch mel by @dameikle in https://github.com/eole-nlp/eole/pull/397
+
+## 0.5.3
+
+* Support MoE Marlin fused cuda kernel by @vince62s in https://github.com/eole-nlp/eole/pull/348
+* update docusaurus by @vince62s in https://github.com/eole-nlp/eole/pull/350
+* Self contained Marlin kernel (do not depend on gptqmodel) by @vince62s in https://github.com/eole-nlp/eole/pull/352
+* split fused_moe_int4 into triton and marlin by @vince62s in https://github.com/eole-nlp/eole/pull/353
+* fix compile bug with marlin kernel by @vince62s in https://github.com/eole-nlp/eole/pull/356
+* Fix AudioPredictor missing streamer parameter by @dameikle in https://github.com/eole-nlp/eole/pull/355
+* fix bug default sliding window should be 0 not 4096 at conversion by @vince62s in https://github.com/eole-nlp/eole/pull/357
+* Support anthropic like api + Claude Code by @vince62s in https://github.com/eole-nlp/eole/pull/354
+* fix sliding attention - add chunked prefill + chunk cache by @vince62s in https://github.com/eole-nlp/eole/pull/340
+* Add autocast support for MPS by @dameikle in https://github.com/eole-nlp/eole/pull/365
+* Fix id_tokenization check to scan all transforms by @yjymosheng in https://github.com/eole-nlp/eole/pull/364
+* "-gpu" flag doesn't exist; it should be "-gpu_ranks" by @Geremia in https://github.com/eole-nlp/eole/pull/363
+* Move LoRa embedding validation to config layer by @yjymosheng in https://github.com/eole-nlp/eole/pull/367
+* convert_HF.py: add --check-tensors and --config-only flags by @vince62s in https://github.com/eole-nlp/eole/pull/361
+* Enable runnning inference directly on supported HF models by @vince62s in https://github.com/eole-nlp/eole/pull/374
+* fix pydantic and doc stuff by @vince62s in https://github.com/eole-nlp/eole/pull/383
+* Add trackio experiment tracking as an optional logging backend by @dameikle in https://github.com/eole-nlp/eole/pull/385
+* Add Gemma4 support by @vince62s in https://github.com/eole-nlp/eole/pull/382
+* Add native COMET/KIWI scoring with encoder scorer models by @dameikle in https://github.com/eole-nlp/eole/pull/390
+
+## New Contributors
+* @Geremia made their first contribution in https://github.com/eole-nlp/eole/pull/363
+
+
 ## 0.5.2
 
 * Support Qwen3.5-27B/9B/4B/2B/0.8B by @vince62s in https://github.com/eole-nlp/eole/pull/329
@@ -186,7 +524,7 @@ This is just a centralised version of the Github automatically generated Release
 * patch eos_token_id list handling by @francoishernandez in https://github.com/eole-nlp/eole/pull/158
 * **Compile and Ctranslate2 support** by @vince62s in https://github.com/eole-nlp/eole/pull/161
 * Move predict config update from model loading to config validation by @francoishernandez in https://github.com/eole-nlp/eole/pull/163
-* EuroLLM Gradio (web based) translator 35 languages to 35 languages by @vince62s in https://github.com/eole-nlp/eole/pull/164
+* EuroLLM web translator for 35 languages by @vince62s in https://github.com/eole-nlp/eole/pull/164
 
 ## 0.0.2
 

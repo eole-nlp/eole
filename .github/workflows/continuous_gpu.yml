@@ -1,0 +1,175 @@
+name: Continuous decoder GPU tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: Upstream ref or exact reviewed fork commit SHA
+        default: main
+        required: true
+        type: string
+      pull_request_number:
+        description: Upstream PR number for a reviewed fork commit
+        required: false
+        type: string
+      python:
+        description: Python executable in a prepared Torch / FlashAttention / FLA environment
+        default: python3
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - eole/decoders/**
+      - eole/modules/**
+      - eole/ops/**
+      - eole/inference_engine.py
+      - eole/server/*.py
+      - recipes/server/serve.example.yaml
+      - tests/smoke_chat_server.py
+      - eole/config/**
+      - eole/predict/continuous*.py
+      - eole/predict/generator.py
+      - eole/predict/greedy_search.py
+      - eole/predict/inference.py
+      - eole/utils/request_cache.py
+      - eole/utils/decoder_graph.py
+      - eole/utils/verifier_cache.py
+      - eole/utils/inference_backends.py
+      - eole/utils/tensor_parallel.py
+      - eole/triton/**
+      - tests/test_*.py
+      - tests/conftest.py
+      - csrc/**
+      - setup.py
+      - pyproject.toml
+      - .github/workflows/continuous_gpu.yml
+
+permissions:
+  contents: read
+
+jobs:
+  gpu:
+    # Fork code never runs automatically on a privileged self-hosted GPU host.
+    # Enable automatic same-repository PR runs only after configuring the runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.EOLE_GPU_CI == 'true' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, linux, x64, gpu]
+    timeout-minutes: 45
+    env:
+      GPU_PYTHON: ${{ inputs.python || 'python3' }}
+      EOLE_TORCH_COMPILE: '1'
+      EOLE_COMPILE_MODE: '0'
+      EOLE_REQUIRE_GPU_TESTS: '1'
+      EOLE_SKIP_CUDA_BUILD: '0'
+      TRITON_DEFAULT_FP_FUSION: '1'
+      MAX_JOBS: '2'
+    steps:
+      - name: Select test source
+        id: source
+        env:
+          EVENT_PR_SHA: ${{ github.event.pull_request.head.sha }}
+          SOURCE_REF: ${{ inputs.source_ref }}
+          REVIEWED_PR: ${{ inputs.pull_request_number }}
+        run: |
+          ref="${EVENT_PR_SHA:-$SOURCE_REF}"
+          expected_sha=""
+          if [[ $ref =~ ^[0-9a-f]{40}$ ]]; then
+            expected_sha="$ref"
+          fi
+          if [[ -n "$REVIEWED_PR" ]]; then
+            if [[ ! $REVIEWED_PR =~ ^[1-9][0-9]*$ || -z "$expected_sha" ]]; then
+              echo "::error::A fork run requires a PR number and the full reviewed commit SHA as source_ref."
+              exit 1
+            fi
+            ref="refs/pull/$REVIEWED_PR/head"
+          fi
+          printf 'ref=%s\nexpected_sha=%s\n' "$ref" "$expected_sha" >> "$GITHUB_OUTPUT"
+      - name: Checkout test source
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.source.outputs.ref }}
+          persist-credentials: false
+      - name: Verify the checked-out commit
+        id: commit
+        env:
+          EXPECTED_SHA: ${{ steps.source.outputs.expected_sha }}
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          if [[ -n "$EXPECTED_SHA" && "$sha" != "$EXPECTED_SHA" ]]; then
+            echo "::error::The checked-out commit $sha differs from the reviewed SHA $EXPECTED_SHA. Review the current PR head before dispatching again."
+            exit 1
+          fi
+      - name: Verify GPU environment and create isolated test environment
+        id: environment
+        run: |
+          "$GPU_PYTHON" - <<'PY'
+          import os
+          import torch
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as summary:
+              print(f"torch_version={torch.__version__}", file=summary)
+              print(f"cuda_version={torch.version.cuda}", file=summary)
+              assert torch.cuda.is_available(), "CUDA GPU required"
+              gpus = []
+              for i in range(torch.cuda.device_count()):
+                  major, minor = torch.cuda.get_device_capability(i)
+                  gpus.append(f"{i}: {torch.cuda.get_device_name(i)} (SM {major}.{minor})")
+              print("gpus=" + " / ".join(gpus), file=summary)
+
+          major, minor = torch.cuda.get_device_capability(0)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"TORCH_CUDA_ARCH_LIST={major}.{minor}", file=env)
+          PY
+          "$GPU_PYTHON" -c 'import flash_attn, fla'
+          venv="$(mktemp -d "$RUNNER_TEMP/eole-gpu-tests.XXXXXX")"
+          "$GPU_PYTHON" -m venv --system-site-packages "$venv"
+          echo "TEST_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
+      - name: Install this checkout and build matching native ops
+        id: install
+        run: |
+          "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e .
+          "$TEST_PYTHON" -m pip install pytest pytest-timeout
+      - name: Run CUDA, kernel parity, and integration tests
+        id: gpu_tests
+        run: |
+          "$TEST_PYTHON" -m pytest -q -rs tests/test_*.py -m "not cpu_journey"
+      - name: Smoke-test the README chat server over HTTP
+        id: chat_smoke
+        timeout-minutes: 10
+        run: '"$TEST_PYTHON" tests/smoke_chat_server.py'
+      - name: Summarize GPU validation
+        if: always()
+        env:
+          REQUESTED_SHA: ${{ steps.source.outputs.expected_sha }}
+          CHECKED_OUT_SHA: ${{ steps.commit.outputs.sha }}
+          GPUS: ${{ steps.environment.outputs.gpus }}
+          TORCH_VERSION: ${{ steps.environment.outputs.torch_version }}
+          CUDA_VERSION: ${{ steps.environment.outputs.cuda_version }}
+          CHECKOUT_RESULT: ${{ steps.checkout.outcome }}
+          COMMIT_RESULT: ${{ steps.commit.outcome }}
+          ENVIRONMENT_RESULT: ${{ steps.environment.outcome }}
+          INSTALL_RESULT: ${{ steps.install.outcome }}
+          GPU_TEST_RESULT: ${{ steps.gpu_tests.outcome }}
+          CHAT_SMOKE_RESULT: ${{ steps.chat_smoke.outcome }}
+        run: |
+          {
+            echo "## Continuous decoder GPU validation"
+            echo
+            printf -- '- Requested SHA: `%s`\n' "${REQUESTED_SHA:-not specified}"
+            printf -- '- Checked-out SHA: `%s`\n' "${CHECKED_OUT_SHA:-unavailable}"
+            printf -- '- Visible GPUs: %s\n' "${GPUS:-unavailable}"
+            printf -- '- PyTorch: %s\n' "${TORCH_VERSION:-unavailable}"
+            printf -- '- PyTorch CUDA build: %s\n' "${CUDA_VERSION:-unavailable}"
+            echo
+            echo '| Step | Result |'
+            echo '| --- | --- |'
+            printf '| Checkout | %s |\n' "$CHECKOUT_RESULT"
+            printf '| Commit verification | %s |\n' "$COMMIT_RESULT"
+            printf '| GPU environment | %s |\n' "$ENVIRONMENT_RESULT"
+            printf '| Native ops build | %s |\n' "$INSTALL_RESULT"
+            printf '| CUDA, kernel parity, and integration tests | %s |\n' "$GPU_TEST_RESULT"
+            printf '| Chat server smoke test | %s |\n' "$CHAT_SMOKE_RESULT"
+          } >> "$GITHUB_STEP_SUMMARY"

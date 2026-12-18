@@ -5,6 +5,23 @@ on:
     types: [published]
 
 jobs:
+  cuda-wheels:
+    # Build and validate the precompiled CUDA wheel for the release tag. Every
+    # job of the called workflow needs only the read-only token; publishing
+    # to the release happens in the publish-wheels job below. The pure-Python
+    # PyPI wheel stays release.yml's own responsibility.
+    permissions:
+      contents: read
+    uses: ./.github/workflows/build_wheels.yml
+    with:
+      source_ref: ${{ github.event.release.tag_name }}
+  publish-wheels:
+    # Runs only after the wheel build and its GPU validation succeeded; the
+    # called jobs write to the release, hence the contents: write ceiling.
+    needs: cuda-wheels
+    permissions:
+      contents: write
+    uses: ./.github/workflows/publish_wheels.yml
   deploy-docs:
     permissions: write-all
     uses: ./.github/workflows/deploy_docs.yml
@@ -15,20 +32,77 @@ jobs:
       url: https://pypi.org/p/eole
     permissions: write-all
     steps:
-    - uses: actions/checkout@v2
+    - uses: actions/checkout@v7
+      with:
+        ref: ${{ github.event.release.tag_name }}
     - name: Set up Python 3.11
-      uses: actions/setup-python@v2
+      uses: actions/setup-python@v7
       with:
         python-version: '3.11'
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
         python -m pip install "setuptools<69" wheel build twine
+    - name: Check release version
+      env:
+        RELEASE_TAG: ${{ github.event.release.tag_name }}
+      run: |
+        EOLE_SKIP_CUDA_BUILD=1 python - <<'PY'
+        import os
+        import runpy
+
+        import setuptools
+
+        captured = {}
+        setuptools.setup = lambda **kwargs: captured.update(kwargs)
+        # The PyPI wheel must never carry a variant tag, whatever the runner env.
+        os.environ.pop("EOLE_WHEEL_LOCAL_VERSION", None)
+        os.environ.pop("EOLE_WHEEL_TORCH_REQUIREMENT", None)
+        runpy.run_path("setup.py", run_name="eole_setup_check")
+        package_version = captured["version"]
+        version = runpy.run_path("eole/__init__.py")["__version__"]
+        if package_version != version:
+            raise SystemExit("setup.py and eole.__version__ must match")
+        if os.environ["RELEASE_TAG"] != version:
+            raise SystemExit(f"Release tag must match package version {version}")
+        print(f"release {version} ready for the pure-Python PyPI wheel")
+        PY
     - name: Build a binary wheel and a source tarball
+      env:
+        EOLE_SKIP_CUDA_BUILD: "1"
       run: |
         python -m build
+    - name: Check release artifacts
+      run: |
+        python -m twine check dist/*
+        python - <<'PY'
+        from pathlib import Path
+        import tarfile
+        import zipfile
+
+        with zipfile.ZipFile(next(Path("dist").glob("*.whl"))) as wheel:
+            names = set(wheel.namelist())
+            for asset in Path("eole/server/web").iterdir():
+                if asset.is_file() and asset.as_posix() not in names:
+                    raise SystemExit(f"Missing workspace asset in wheel: {asset}")
+        with tarfile.open(next(Path("dist").glob("*.tar.gz"))) as source:
+            names = {name.split("/", 1)[1] for name in source.getnames() if "/" in name}
+            for path in Path("csrc").rglob("*"):
+                if path.is_file() and path.as_posix() not in names:
+                    raise SystemExit(f"Missing CUDA build source: {path}")
+        PY
+    - name: Smoke-test the wheel outside the checkout
+      run: |
+        wheel=( "$PWD"/dist/*.whl )
+        smoke_dir="$(mktemp -d "$RUNNER_TEMP/eole-wheel.XXXXXX")"
+        python -m venv "$smoke_dir/venv"
+        cd "$smoke_dir"
+        "$smoke_dir/venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16"
+        "$smoke_dir/venv/bin/python" -m pip install "${wheel[0]}"
+        "$smoke_dir/venv/bin/eole" --help
+        "$smoke_dir/venv/bin/eole" predict --help
     - name: Publish release to PyPi
-      uses: pypa/gh-action-pypi-publish@ec4db0b4ddc65acdf4bff5fa45ac92d78b56bdf0
+      uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086
       with:
         password: ${{ secrets.PYPI_API_TOKEN }}
         verbose: true

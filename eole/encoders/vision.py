@@ -7,7 +7,7 @@ import torch.nn.functional as F
 import math
 from eole.encoders.encoder import EncoderBase
 from eole.encoders.transformer import TransformerEncoderLayer
-from eole.modules.rope import build_rope
+from eole.modules.attention.rope import build_rope
 from eole.constants import PositionEncodingType, LayerNorm
 
 
@@ -200,7 +200,7 @@ class VisionEncoder(EncoderBase):
                 encoder_config.hidden_size,
             )
             self.register_buffer("position_ids", torch.arange(n_positions).expand((1, -1)))
-        else:
+        elif not encoder_config.axial_class_token:
             self.rope = build_rope(encoder_config, mode="2d")
 
         # Qwen3.5 VL / Qwen3 VL: optional absolute position embedding table
@@ -212,6 +212,17 @@ class VisionEncoder(EncoderBase):
             )
         else:
             self.pos_embed = None
+
+        # Gemma4: learnable 2D position embedding table of shape
+        # [2, position_embedding_size, hidden_size] added to patch embeddings.
+        # Each axis (x and y) is looked up independently via one-hot and summed.
+        # Initialized with ones to match HF's Gemma4PreTrainedModel._init_weights
+        # (pre-trained weights will overwrite this at load time).
+        pos_emb_size = getattr(encoder_config, "position_embedding_size", None)
+        if pos_emb_size:
+            self.position_embedding_table = nn.Parameter(torch.ones(2, pos_emb_size, encoder_config.hidden_size))
+        else:
+            self.position_embedding_table = None
 
         # Patch conv: Conv3D when temporal_patch_size > 1, Conv2D otherwise
         if encoder_config.temporal_patch_size > 1:
@@ -243,6 +254,9 @@ class VisionEncoder(EncoderBase):
         else:
             self.class_embedding = None
 
+        if encoder_config.axial_class_token:
+            self.class_position = nn.Parameter(torch.zeros(encoder_config.hidden_size))
+
         if encoder_config.layernorm_pre:
             self.ln_pre = LayerNorm[encoder_config.layer_norm](encoder_config.hidden_size, eps=1e-5)
         else:
@@ -259,6 +273,9 @@ class VisionEncoder(EncoderBase):
             self.post_layernorm = nn.LayerNorm(encoder_config.hidden_size, eps=encoder_config.norm_eps)
         else:
             self.post_layernorm = None
+
+        # Gemma4 standardization (std_bias/std_scale) is applied after pooling
+        # in the adapter (Gemma4MultiModalProjector), not here in the encoder.
 
     @property
     def device(self):
@@ -341,6 +358,8 @@ class VisionEncoder(EncoderBase):
             patch_embeds_list = self._apply_conv3d(images)
         else:
             patch_embeds_list = [self.patch_conv(img.to(self.dtype)) for img in images]
+        if self.encoder_config.axial_class_token:
+            return self._process_with_axial_class_token(patch_embeds_list)
         positions = position_ids_in_meshgrid(
             patch_embeds_list,
             max_width=self.encoder_config.image_size // self.encoder_config.patch_size,
@@ -349,6 +368,36 @@ class VisionEncoder(EncoderBase):
             return self._process_with_learned_positions(patch_embeds_list, positions)
         else:
             return self._process_with_rope(patch_embeds_list, positions)
+
+    def _process_with_axial_class_token(self, patches):
+        """Bilinear absolute positions and pairwise axial RoPE with a leading CLS per image."""
+        grid_size = int(self.pos_embed.num_embeddings**0.5)
+        table = self.pos_embed.weight.T.reshape(1, self.pos_embed.embedding_dim, grid_size, grid_size).float()
+        spatial_dim = self.encoder_config.dim_per_head // 2
+        inv_freq = self.encoder_config.rope_config.rotary_theta ** (
+            -torch.arange(0, spatial_dim, 2, device=self.device, dtype=torch.float32) / spatial_dim
+        )
+        embeddings, angles, sizes = [], [], []
+        cls = self.class_embedding.weight + self.class_position
+        for patch in patches:
+            _, height, width = patch.shape
+            absolute = F.interpolate(table, (height, width), mode="bilinear", align_corners=False)[0].to(patch.dtype)
+            embeddings.append(torch.cat((cls, (patch + absolute).flatten(1).T)))
+            row, col = torch.meshgrid(
+                torch.arange(1, height + 1, device=self.device),
+                torch.arange(1, width + 1, device=self.device),
+                indexing="ij",
+            )
+            phases = torch.stack((col.flatten(), row.flatten()), dim=-1).unsqueeze(-1) * inv_freq
+            angles.append(F.pad(phases.flatten(1), (0, 0, 1, 0)))
+            sizes.append(height * width + 1)
+        embeddings = self.ln_pre(torch.cat(embeddings).unsqueeze(0))
+        phases = torch.cat(angles)
+        return (
+            embeddings,
+            create_block_diagonal_mask(sizes, device=self.device),
+            torch.cat((phases.cos(), phases.sin()), dim=-1),
+        )
 
     def _process_with_learned_positions(
         self, patch_embeds_list: List[torch.Tensor], positions
@@ -497,6 +546,22 @@ class VisionEncoder(EncoderBase):
                 [self._interp_pos_embed(p.shape[-2], p.shape[-1]) for p in patch_embeds_list],
                 dim=0,
             )
+            patch_embeds = patch_embeds + pos_emb
+
+        # Gemma4: add learned 2D position embeddings via position_embedding_table.
+        # positions is a list of 1D tensors with flat indices (row * max_width + col)
+        # produced by position_ids_in_meshgrid. Convert back to (row, col) coords
+        # and directly index into the [2, P, H] table to avoid O(N * P) one-hot tensors.
+        if self.position_embedding_table is not None:
+            all_flat = torch.cat(positions, dim=0).to(self.device)  # (total_patches,)
+            max_width = self.encoder_config.image_size // self.encoder_config.patch_size
+            P = self.position_embedding_table.shape[1]
+            row = all_flat // max_width  # height / row coordinate
+            col = all_flat % max_width  # width / col coordinate
+            row = row.clamp_max(P - 1)
+            col = col.clamp_max(P - 1)
+            # HF's position_embedding_table: index 0 = x/col, index 1 = y/row
+            pos_emb = self.position_embedding_table[0][col] + self.position_embedding_table[1][row]
             patch_embeds = patch_embeds + pos_emb
 
         # Add batch dimension

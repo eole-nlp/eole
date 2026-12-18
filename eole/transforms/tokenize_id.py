@@ -9,13 +9,21 @@ from eole.constants import DefaultTokens
 
 
 class BaseIdTokenizerConfig(TransformConfig):
-    # model_name: str | None = Field(default=None)  # if tokenizer deduced from model
-    path: str | None = Field(default=None)  # if local tokenizer
+    path: str | None = Field(
+        default=None,
+        description="Path to a local ``tokenizer.json`` to load instead of downloading one.",
+    )
 
 
 class HuggingfaceTokenizerConfig(BaseIdTokenizerConfig):
-    huggingface_model: str | None = Field(default=None)  # if retrieved from huggingface
-    max_length: int | None = Field(default=None)
+    huggingface_model: str | None = Field(
+        default=None,
+        description="HuggingFace model ID whose tokenizer is downloaded and used.",
+    )
+    max_length: int | None = Field(
+        default=None,
+        description="Truncate examples to this many tokens.",
+    )
 
 
 class IntTokenizerTransform(Transform):
@@ -63,6 +71,10 @@ class HuggingfaceTokenizer(IntTokenizerTransform):
             logger.info(f"Initialized tokenizers from HF model: {self.huggingface_model}")
         else:
             raise RuntimeError(f"Either model_name or path must be configured for {self.name} transform")
+        if self.max_length is not None:
+            # without this the option is accepted and silently ignored
+            self.tokenizer.enable_truncation(max_length=self.max_length)
+            logger.info(f"Truncating tokenized examples to {self.max_length} tokens")
         """
         Previous version from FH
         # https://github.com/huggingface/transformers/issues/22794#issuecomment-2092623992
@@ -104,3 +116,49 @@ class HuggingfaceTokenizer(IntTokenizerTransform):
     def apply_reverse(self, predicted):
         detokenized = self.tokenizer.decode(predicted).replace("\n", DefaultTokens.SEP)
         return detokenized
+
+
+class NllbTokenizerConfig(TransformConfig):
+    src_lang: str = Field(default="eng_Latn", description="NLLB source language and script code.")
+    tgt_lang: str = Field(default="deu_Latn", description="NLLB target language forced at the first decoder step.")
+    max_length: int = Field(default=1024, ge=2, description="Maximum source length including language and EOS.")
+
+
+@register_transform(name="nllb_tokenize")
+class NllbTokenizer(IntTokenizerTransform):
+    """NLLB translation with the converted HF tokenizer and a forced target prefix."""
+
+    config_model = NllbTokenizerConfig
+
+    def _parse_config(self):
+        self.path = self.full_config.transforms_configs.huggingface_tokenize.path
+
+    def warm_up(self, vocabs=None):
+        from tokenizers import Tokenizer
+        from tokenizers.processors import TemplateProcessing
+
+        if not self.path:
+            raise ValueError("nllb_tokenize requires a converted huggingface_tokenize.path")
+        self.tokenizer = Tokenizer.from_file(self.path)
+        src, tgt = self.config.src_lang, self.config.tgt_lang
+        for lang in (src, tgt):
+            token_id = self.tokenizer.token_to_id(lang)
+            if token_id is None or token_id not in self.tokenizer.get_added_tokens_decoder() or "_" not in lang:
+                raise ValueError(f"Unknown NLLB language code: {lang}")
+        self.target_id = self.tokenizer.token_to_id(tgt)
+        # Raw NLLB tokenizer.json can still contain the legacy EOS, UNK suffix.
+        self.tokenizer.post_processor = TemplateProcessing(
+            single=f"{src} $A </s>",
+            special_tokens=[(token, self.tokenizer.token_to_id(token)) for token in (src, "</s>")],
+        )
+        self.tokenizer.enable_truncation(max_length=self.config.max_length)
+
+    def apply(self, example, is_train=False, stats=None, **kwargs):
+        if is_train or example.get("tgt"):
+            raise ValueError("nllb_tokenize expects source-only translation input")
+        encoded = self.tokenizer.encode(example["src"].replace(DefaultTokens.SEP, "\n"))
+        example.update(src=encoded.tokens, src_ids=encoded.ids, tgt=[self.config.tgt_lang], tgt_ids=[self.target_id])
+        return example
+
+    def apply_reverse(self, predicted):
+        return self.tokenizer.decode(predicted).replace("\n", DefaultTokens.SEP)
