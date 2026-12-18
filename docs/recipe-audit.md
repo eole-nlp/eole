@@ -39,5 +39,8 @@ Schema validation does not check whether external weights/datasets are present,
 whether optional GPU kernels run, or whether model outputs are correct.
 
 GPU validation available so far concerns Qwen3.8 and its API/Claude Code route.
-The MTP output discrepancy remains a separate investigation; this recipe audit
-does not resolve or reclassify it.
+In the 2026-12-17 eager comparison, ordinary greedy and MTP decoding produced
+different text on 4–6 of 8 prompts, depending on checkpoint and RoPE settings.
+BF16 rounding during chunk verification is a plausible contributor. The
+comparison did not measure task quality or rule out other causes. See the
+[Qwen3.8 measurements](../recipes/qwen38/README.md#compare-against-ordinary-greedy-decoding).

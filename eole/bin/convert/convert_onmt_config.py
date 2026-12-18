@@ -9,7 +9,6 @@ from eole.config.models import BaseModelConfig
 from rich import print
 from eole.config import reorder_fields
 
-
 # to be extended
 KEY_MAP = {
     "save_model": ["training", "model_path"],

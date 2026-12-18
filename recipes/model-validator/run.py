@@ -14,7 +14,6 @@ import eole
 from huggingface_hub import HfApi, snapshot_download
 import torch
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SNAPSHOT_FILES = ["*.json", "*.safetensors", "pytorch_model*.bin", "*.model", "*.jinja"]
 DEFAULT_PROMPT = "Machine translation is useful because"

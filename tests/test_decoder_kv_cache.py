@@ -60,6 +60,51 @@ class TestDecoderKVCache(unittest.TestCase):
                         torch.testing.assert_close(attention.kcache[:, 3:4], next_key)
                         torch.testing.assert_close(attention.vcache[:, 3:4], next_value)
 
+    def test_single_token_flash_prefill_fits_the_query_group(self):
+        from unittest.mock import patch
+
+        decoder = TransformerDecoder(
+            TransformerDecoderConfig(layers=1, hidden_size=32, heads=4, heads_kv=2, transformer_ff=64),
+            running_config=InferenceConfig(dynamic_shapes=True),
+        ).eval()
+        # Exercise the cache geometry on CPU without invoking a CUDA kernel.
+        for flash, expected in [(True, 2), (False, 1)]:
+            with patch.object(decoder, "_can_use_flash_cache", return_value=flash):
+                decoder._init_cache(torch.zeros(2, 1, 32), torch.zeros(2, 1, 1, dtype=torch.bool))
+            self.assertEqual(decoder.transformer_layers[0].self_attn.kcache.shape, (2, expected, 2, 8))
+            self.assertEqual(decoder.left_pad_attn_mask.shape, (2, expected))
+            self.assertEqual(decoder.cache_seqlens.tolist(), [0, 0])
+
+    @torch.inference_mode()
+    def test_cross_attention_has_its_own_heads_and_normalizes_cached_projections(self):
+        config = TransformerDecoderConfig(
+            layers=1,
+            hidden_size=32,
+            heads=4,
+            head_dim=8,
+            heads_kv=2,
+            cross_attn_heads_kv=4,
+            transformer_ff=64,
+            with_cross_attn=True,
+            query_norm=True,
+            key_norm=True,
+        )
+        decoder = TransformerDecoder(config, running_config=InferenceConfig(self_attn_backend="pytorch")).eval()
+        layer = decoder.transformer_layers[0]
+        attention = layer.context_attn
+        generator = torch.Generator().manual_seed(13)
+        for param in attention.parameters():
+            param.normal_(std=0.1, generator=generator)
+        memory = torch.randn(2, 7, 32, generator=generator)
+        query = torch.randn(2, 3, 32, generator=generator)
+        mask = (torch.arange(7) < torch.tensor([[5], [7]]))[:, None, None, :]
+        expected, _ = attention(memory, memory, query, attn_mask=mask)
+        decoder._init_cache(query, torch.zeros(2, 1, 3, dtype=torch.bool), enc_out=memory)
+        self.assertEqual(layer.self_attn.kcache.shape[2], 2)
+        self.assertEqual(attention.kcache.shape, (2, 7, 4, 8))
+        actual, _ = attention(memory, memory, query, attn_mask=mask)
+        torch.testing.assert_close(actual, expected)
+
     def test_reinitialization_reuses_and_clears_compatible_cache(self):
         decoder = TransformerDecoder(
             TransformerDecoderConfig(

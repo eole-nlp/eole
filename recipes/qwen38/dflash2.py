@@ -13,7 +13,6 @@ import subprocess
 from tempfile import TemporaryDirectory
 import time
 
-
 FIXTURES = Path(__file__).with_name("mtp-sampling-fixtures.json")
 ASSISTANT_PREFIX = "<|im_start|>assistant\n<think>\n\n</think>\n\n"
 EXPECTED_MODE = {"none": "off", "mtp": "mtp", "dflash2": "dflash2"}

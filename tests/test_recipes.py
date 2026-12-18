@@ -11,7 +11,6 @@ from eole.config.recipes import LiveCodeBenchConfig, Qwen38ValidationConfig
 from eole.config.run import PredictConfig, TrainConfig
 from eole.server.model import Server
 
-
 RECIPES = Path(__file__).resolve().parents[1] / "recipes"
 BENCHMARK_CONFIGS = {
     "livecodebench": LiveCodeBenchConfig,

@@ -85,8 +85,11 @@ Rules worth preserving, because each one has a concrete cost when broken:
 : The assembly layer. `models/model.py` holds `BaseModel` plus one class per
   topology (`EncoderDecoderModel`, `DecoderModel`, `EncoderModel`,
   `EncoderDecoderScoringModel`, `EncoderScoringModel`, and the vision/audio
-  variants), the `build_*` factories, and `get_model_class()`, which maps a
-  config to a class. `models/checkpoint_io.py` owns the native checkpoint
+  variants) and the `build_*` factories. `models/registry.py::get_model_class`
+  maps a config to a topology. Whisper and Cohere Transcribe share
+  `AudioEncoderDecoderModel`, which projects encoder states to the decoder
+  width when needed and attaches optional CTC and boundary heads from
+  `modules/alignment/heads.py`. `models/checkpoint_io.py` owns the native checkpoint
   loader. `models/hf_loader.py`
   remaps Hugging Face tensors in memory. It shares the architecture, tensor,
   and tokenizer tables in `models/hf_mappings.py` with the HF converter.
@@ -108,9 +111,11 @@ Rules worth preserving, because each one has a concrete cost when broken:
   grows and releases the per-layer caches, and `chunked_prefill.py` runs a long
   prefill in windows with the optional prefill cache. Those three are mixins, so
   their methods still read `self` exactly as they did inline.
-  `encoders/vision.py`, `encoders/audio.py` and `encoders/deepseek_sam.py` are
-  the multimodal encoders. `str2enc` and `str2dec` in the package `__init__.py`
-  are the type → class tables used by the model builders.
+  `encoders/vision.py` and `encoders/deepseek_sam.py` implement vision encoders.
+  `encoders/audio.py` (Whisper) and `encoders/conformer.py` (FastConformer)
+  implement `AudioEncoderBase`, which reports valid lengths after subsampling.
+  `str2enc` and `str2dec` in the package `__init__.py` are the type → class
+  tables used by the model builders.
 
 `eole/adapters/`
 : Vision→text projectors feeding a text decoder, registered in `str2adapter`.
@@ -134,8 +139,10 @@ Rules worth preserving, because each one has a concrete cost when broken:
 : Everything between a file on disk and a batch tensor: corpus readers
   (`text_corpus.py`, `audio_corpus.py`, `image_utils.py`), tokenization helpers
   (`text_utils.py`), vocabulary construction (`inputter.py`), vocabulary I/O
-  (`vocab_io.py`), and the dynamic batch iterator (`dynamic_iterator.py`). The
-  package name is inherited from OpenNMT-py
+  (`vocab_io.py`), and the dynamic batch iterator (`dynamic_iterator.py`).
+  `audio_chunking.py` splits waveforms into absolute sample spans;
+  `audio_utils.py` extracts mel features and pads them into batches.
+  The package name is inherited from OpenNMT-py
   and no longer describes it well: nothing here "inputs".
 
 `eole/transforms/`
@@ -161,8 +168,19 @@ Rules worth preserving, because each one has a concrete cost when broken:
 `eole/predict/`
 : Decoding. `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
   search; `prediction.py` holds the batched result type; `generator.py`,
-  `translator.py`, `encoder.py`, `audio_predictor.py` and the two scorer
-  predictors are the per-task drivers; `continuous*.py` are the continuous-batching
+  `translator.py`, `encoder.py` and the two scorer predictors are per-task
+  drivers. Audio drivers reuse `Translator` search: `audio_predictor.py` handles
+  Whisper's timestamp seeking and `transcription.py` decodes prompted chunks
+  and rejoins them per recording. `audio_settings.py` resolves each request
+  from the configured defaults and passes only supported search options to
+  the generic predictor. `audio_timestamps.py` validates timestamp requests
+  and serializes captions in absolute recording seconds. Segment
+  selection and word alignment are separate: Whisper uses timestamp tokens
+  and cross-attention DTW. `alignment/cohere.py` maps transcript words to
+  labels and uses `alignment/ctc.py` to find CTC paths and refine word
+  boundaries. Aligners convert frames to absolute time; the formatter never
+  shifts timestamps.
+  `continuous*.py` are the continuous-batching
   runners; `streamer.py` pushes tokens out while decoding.
 
 `eole/inference_engine.py`
@@ -222,6 +240,9 @@ pattern for anything new.
 | To extend | Register in | Symbol |
 |---|---|---|
 | Encoder type | `eole/encoders/__init__.py` | `str2enc` |
+| Audio predictor | `eole/predict/__init__.py` | `AUDIO_PREDICTORS` (by architecture) |
+| Audio chunking strategy | `eole/inputters/audio_chunking.py` | `AUDIO_CHUNKERS` + `AudioChunkingConfig.strategy` |
+| Hugging Face architecture | `eole/models/hf_mappings.py` | `ARCH_TABLE` + `MODEL_OVERRIDES` (tensors and config callbacks) |
 | Decoder type | `eole/decoders/__init__.py` | `str2dec` |
 | Vision→text projector | `eole/adapters/__init__.py` | `str2adapter` |
 | Model architecture | `eole/config/models.py` | `ModelConfig` union + `build_model_config` |
@@ -236,10 +257,13 @@ pattern for anything new.
 a lookup in `build_expert_executor`, and an error message that lists the valid
 keys. Copy that shape.
 
-Adding an architecture is the one case that still needs several edits, because
-per-architecture knowledge is spread over `config/models.py`,
-`models/hf_mappings.py` and `bin/convert/convert_gguf.py`. Expect to touch
-all three.
+An architecture needs a schema in `config/models.py` and mappings for each
+supported checkpoint format. For Hugging Face, `config_from_hf` supplies the
+model settings. Register `processor_from_hf` to require `processor_config.json`
+and `generation_from_hf` to adapt decoding options. Both direct loading and
+conversion use these callbacks. `HF_TOKENIZER_REQUIRED` lists architectures
+whose predictors require the HF tokenizer even for non-text inputs. GGUF
+mappings live in `bin/convert/convert_gguf.py`.
 
 ## Two traces
 
@@ -273,7 +297,7 @@ all three.
 
 | Task | Start here |
 |---|---|
-| A new model architecture | `config/models.py` (new config + add to `ModelConfig`), `models/model.py` (`get_model_class` + a model class if the topology is new), `models/hf_mappings.py` |
+| A new model architecture | `config/models.py` (new config + add to `ModelConfig`), `models/hf_mappings.py` for HF; `models/model.py` and `models/registry.py` only for a new topology |
 | A new attention variant | `modules/attention/`, then the dispatch in `decoders/transformer.py` |
 | A new quantization format | `modules/quant/` (`QUANT_BACKENDS`) plus a kernel in `csrc/quantization/` or `eole/triton/` |
 | A new MoE execution backend | `modules/moe/expert_execution.py` (`EXPERT_EXECUTORS`) |
@@ -294,8 +318,6 @@ These are real today. Listing them keeps the rest of this page trustworthy.
   decoder, and is not reachable from `str2dec`.
 - `inference_engine.py` imports `server/continuous.py` lazily, so the layer-5
   façade depends on a layer-6 host.
-- `eole/models/__init__.py` is empty, so `get_model_class` and the model classes
-  must be imported from `eole.models.model`.
 - `modules/legacy/` is not uniformly legacy: `stacked_rnn.py` backs the default
   RNN path and `sparse_activations.py` is used by live attention code.
 - `ops/__init__.py` resolves one name across several implementations at import

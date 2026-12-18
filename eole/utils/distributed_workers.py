@@ -1,5 +1,4 @@
-"""Pytorch Distributed utils
-"""
+"""Pytorch Distributed utils"""
 
 import torch
 import torch.distributed

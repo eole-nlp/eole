@@ -233,6 +233,13 @@ class CheckpointLoader:
             param.data = param.data.transpose(0, 1)
             ckpt_t = ckpt_t.transpose(0, 1)
 
+        # Scalar buffers such as BatchNorm's num_batches_tracked have no axis to shard.
+        if is_buffer and param.dim() == 0:
+            if ckpt_t.shape != param.shape:
+                raise ValueError(f"Expected a scalar checkpoint buffer for {module_name}.{param_name}")
+            module.register_buffer(param_name, ckpt_t)
+            return
+
         slices = self._get_tp_slices(param, base_name, tp_offset, param_name)
 
         if param.dim() == 2:

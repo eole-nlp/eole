@@ -1,5 +1,5 @@
 """
-    Code taken and adapted from https://github.com/FranxYao/chain-of-thought-hub
+Code taken and adapted from https://github.com/FranxYao/chain-of-thought-hub
 """
 
 import json
@@ -13,7 +13,6 @@ from eole.bin import BaseBin
 from eole.config.cli import add_config_args, config_from_args, read_config_file
 from eole.config.run import PredictConfig
 from eole import ROOT_DIR
-
 
 TASKS = [
     "abstract_algebra",

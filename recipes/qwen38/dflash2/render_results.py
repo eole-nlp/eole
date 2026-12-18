@@ -5,7 +5,6 @@ import json
 from pathlib import Path
 from statistics import median
 
-
 DIRECTORY = Path(__file__).resolve().parent
 START = "<!-- BEGIN PINNED CODE RESULTS -->"
 END = "<!-- END PINNED CODE RESULTS -->"

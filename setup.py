@@ -5,6 +5,7 @@ setup.py for eole.
 csrc/ is fully self-contained.
 
 """
+
 from os import path, environ
 from setuptools import setup, find_packages
 
@@ -158,7 +159,7 @@ setup(
         ],
         "wer": ["jiwer>=3.0", "whisper-normalizer>=0.1"],
         "trackio": [
-            "trackio>=0.38.1,<0.47.0",
+            "trackio>=0.38.1,<0.48.0",
             "nvidia-ml-py>=12.0.0; sys_platform != 'darwin'",
             "psutil>=5.9.0",
         ],

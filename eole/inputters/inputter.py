@@ -6,7 +6,6 @@ import pyonmttok
 from eole.constants import DefaultTokens
 from eole.inputters.vocab_io import dict_to_vocabs, vocabs_to_dict
 
-
 __all__ = ["build_vocab", "dict_to_vocabs", "vocabs_to_dict"]
 
 

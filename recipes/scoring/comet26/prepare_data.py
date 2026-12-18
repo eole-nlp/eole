@@ -18,7 +18,6 @@ import unicodedata
 
 import numpy as np
 
-
 PROTOCOLS = {"da-sqm", "esa", "esa-merged", "mqm"}
 
 

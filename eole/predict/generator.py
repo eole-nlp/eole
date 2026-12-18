@@ -367,7 +367,7 @@ class GeneratorLM(Inference):
 
     def _initialize_strategy(self, decode_strategy, src, src_len, target_prefix, batch_size, parallel_paths):
         """Initialise the strategy and size the cache for the whole request."""
-        (fn_tile, src) = decode_strategy.initialize(
+        fn_tile, src = decode_strategy.initialize(
             src,
             src_len,
             target_prefix=target_prefix,
@@ -984,6 +984,7 @@ class GeneratorLM(Inference):
         presence_penalty = getattr(decode_strategy, "presence_penalty", 0.0)
         frequency_penalty = getattr(decode_strategy, "frequency_penalty", 0.0)
         if (self.top_k == 1 or self.temperature == 0.0) and not presence_penalty and not frequency_penalty:
+            # Like max(dim=-1) in ordinary decoding, argmax chooses the first tied token.
             predicted = verify_log_probs.argmax(dim=-1)
         else:
             from eole.predict.speculative_sampling import sample_target_chunk

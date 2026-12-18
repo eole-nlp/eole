@@ -102,6 +102,30 @@ class TestFastGreedyWithSpeculation(unittest.TestCase):
     def make_batch():
         return {"src": torch.ones(1, 2, dtype=torch.long), "srclen": torch.tensor([2]), "left_pad": True}
 
+    def test_greedy_ties_select_first_maximum_across_decode_paths(self):
+        scores = torch.tensor([[[0.0] * 4, [-3.0, -1.0, -1.0, -2.0]]])
+        for top_k, temperature in ((1, 0.5), (0, 0.0)):
+            with self.subTest(top_k=top_k, temperature=temperature):
+                predictor = self.make_predictor()
+                predictor.model.generator = torch.nn.Identity()
+                ordinary, fast = self.make_strategy(), self.make_strategy()
+                for obj in (predictor, ordinary, fast):
+                    obj.top_k = top_k
+                    obj.temperature = temperature
+                fast.enable_fast_greedy()
+                drafts = torch.tensor([[0]])
+                predicted = predictor._select_target_tokens(scores, drafts, ordinary)
+                self.assertEqual(predicted.tolist(), [[0, 1]])
+                for i, row in enumerate(scores.unbind(1)):
+                    ordinary.advance(row, None)
+                    fast.advance(row, None)
+                    graph_ids, _ = predictor._graph_select_greedy(row.unsqueeze(1))
+                    expected = predicted[:, i : i + 1]
+                    torch.testing.assert_close(graph_ids, expected)
+                    torch.testing.assert_close(ordinary.alive_seq[:, -1:], expected)
+                    torch.testing.assert_close(fast.alive_seq, ordinary.alive_seq)
+                    torch.testing.assert_close(fast.topk_scores, ordinary.topk_scores)
+
     def test_verified_chunk_survives_the_one_token_tail(self):
         strategy = self.make_strategy()
         predictor = self.make_predictor()

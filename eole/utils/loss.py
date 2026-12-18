@@ -180,6 +180,9 @@ class LossCompute(nn.Module):
         # 0 was resulted by the context attention src_pad_mask
         # So, the correspand position in ref_align should also be 0
         # Therefore, clip align_head to > 1e-18 should be bias free.
+        # In FP16 the clamp floor underflows, making zero-weight entries produce 0 * log(0).
+        if align_head.dtype == torch.float16:
+            align_head = align_head.float()
         align_loss = -align_head.clamp(min=1e-18).log().mul(ref_align).sum()
         align_loss *= self.lambda_align
         return align_loss
@@ -305,7 +308,7 @@ class LossCompute(nn.Module):
         Returns:
             Updated loss tensor with alignment loss added.
         """
-        if self.lambda_align == 0.0:
+        if self.lambda_align == 0.0 or batch["align"].numel() == 0:
             return loss
         align_head = attns["align"]
         if align_head.dtype != loss.dtype:  # Fix FP16

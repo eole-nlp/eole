@@ -8,7 +8,6 @@ from unittest.mock import Mock
 
 import pytest
 
-
 spec = importlib.util.spec_from_file_location(
     "dflash2_benchmark", Path(__file__).resolve().parents[1] / "recipes/qwen38/dflash2.py"
 )
