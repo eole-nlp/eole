@@ -345,14 +345,10 @@ class ParallelCorpusIterator(object):
             example["cid_line_number"] = line_number
             example["cid"] = self.cid
             if "align" in example:
-                example["align"] = example["align"].split(" ")
+                example["align"] = example["align"].split()
             if example["tgt"] is not None:
                 example["tgt"] = example["tgt"]
-                if (
-                    len(example["src"]) == 0
-                    or len(example["tgt"]) == 0
-                    or ("align" in example and example["align"] == 0)
-                ):
+                if len(example["src"]) == 0 or len(example["tgt"]) == 0:
                     # empty example: skip
                     empty_msg = f"Empty line  in {self.cid}#{line_number}."
                     if self.skip_empty_level == "error":
