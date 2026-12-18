@@ -9,6 +9,7 @@ import torch
 
 from eole.inputters.audio_chunking import AudioChunk
 from eole.modules.alignment.heads import AudioAlignmentHead
+from eole.predict.alignment import ctc
 from eole.predict.alignment.cohere import CohereWordAligner
 from eole.predict.alignment.ctc import forced_align, label_spans, place_word_boundaries
 
@@ -25,6 +26,51 @@ def test_ctc_ties_and_invalid_targets():
     for labels in ([1, 1], [0], [-1], [3]):
         with pytest.raises(ValueError):
             forced_align(np.zeros((2, 3)), labels, 0)
+
+
+def test_masked_ctc_scores_require_a_finite_path_to_an_allowed_end():
+    scores = np.array([[0, -np.inf], [-np.inf, 0]])
+    assert forced_align(scores, [1], blank=0).tolist() == [0, 1]
+    assert forced_align(scores[:1], [1], blank=0, allow_partial=True).tolist() == [0]
+    with pytest.raises(ValueError, match="No finite CTC path"):
+        forced_align(scores[:1], [1], blank=0)
+
+
+def test_forced_cut_rejects_unreachable_end_states():
+    scores = [np.array([[0, -np.inf, -np.inf]])] * 10
+    with pytest.raises(ValueError, match="No finite CTC path"):
+        ctc.align_chunks(scores, [1, 2] * 5, blank=0)
+
+
+@pytest.mark.parametrize("labels", [[1, 2, 1, 2, 1, 2, 1], [1, 1, 2, 2, 1]])
+def test_blank_cut_must_leave_room_for_remaining_labels_and_repeats(labels):
+    scores = [np.array([[0, -1, -1]] * 2)] * 4
+    expected = forced_align(np.concatenate(scores), labels, blank=0)
+    assert ctc.align_chunks(scores, labels, blank=0) == label_spans(expected, blank=0)
+
+
+@pytest.mark.parametrize("lookahead", [ctc._LOOKAHEAD, ctc._MAX_WINDOW_CHUNKS])
+def test_continuous_speech_keeps_alignment_windows_bounded(monkeypatch, lookahead):
+    monkeypatch.setattr(ctc, "_LOOKAHEAD", lookahead)
+    labels = [1, 2] * 200
+    scores = [np.eye(3)[[1, 2] * 5]] * 40
+    align = Mock(wraps=ctc._state_path)
+    monkeypatch.setattr(ctc, "_state_path", align)
+    assert ctc.align_chunks(scores, labels, blank=0) == [(i, i + 1) for i in range(len(labels))]
+    assert max(len(call.args[0]) for call in align.call_args_list) <= ctc._MAX_WINDOW_CHUNKS * len(scores[0])
+
+
+def test_forced_cut_reserves_separators_for_repeated_labels():
+    labels = [1, 1, 2, 2] * 40
+    scores = [np.array([[0, -1, -1]] * 6)] * 40
+    expected = forced_align(np.concatenate(scores), labels, blank=0)
+    assert ctc.align_chunks(scores, labels, blank=0) == label_spans(expected, blank=0)
+
+
+def test_sustained_label_and_repeat_across_many_chunks():
+    path = [1] * 95 + [0] + [1] * 104
+    scores = np.split(np.eye(3)[path], 20)
+    assert ctc.align_chunks(scores, [1, 1], blank=0) == [(0, 95), (96, 200)]
 
 
 def test_boundary_constraints_and_fallback():
