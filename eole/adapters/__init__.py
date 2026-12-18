@@ -8,7 +8,6 @@ from eole.adapters.adapters import HunYuanVisionPatchMerger
 from eole.adapters.adapters import Qwen3_5VisionMerger
 from eole.adapters.adapters import SpatialMergeProjector
 
-
 str2adapter = {
     "inkling2": SpatialMergeProjector,
     "llava": VisionLanguageAdapter,

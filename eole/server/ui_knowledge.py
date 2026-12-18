@@ -23,7 +23,6 @@ from eole.server.model import require_model
 from eole.server.ui_documents import extract_document
 from eole.server.ui_runtime import event
 
-
 PACKAGES = ("sentence_transformers", "langchain_chroma", "langchain_text_splitters", "langchain_community", "pypdf")
 
 

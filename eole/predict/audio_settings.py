@@ -3,7 +3,6 @@
 from eole.config.inference import DecodingConfig
 from eole.predict.audio_timestamps import timestamp_mode
 
-
 # Only search options can be forwarded to Inference.update_settings. In particular,
 # mel bins are not a sequence length and the decoder prompt belongs to the model.
 _SEARCH_FIELDS = {

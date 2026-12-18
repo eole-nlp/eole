@@ -6,7 +6,6 @@ from torch import nn
 from eole.modules.quant.vocabulary_quantization import quantize_linear
 from eole.utils.logging import logger
 
-
 # Select projection roles, rather than every Linear: MoE routers, GDN A/B,
 # embeddings, vocabulary heads and routed experts must retain their own policy.
 _PROJECTIONS = {

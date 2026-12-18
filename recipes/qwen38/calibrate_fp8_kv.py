@@ -10,7 +10,6 @@ from eole import EOLE_TORCH_COMPILE
 from eole.config.run import PredictConfig
 from eole.inference_engine import InferenceEnginePY
 
-
 PERCENTILES = (0.50, 0.95, 0.99, 0.999)
 SAMPLE_STRIDE = 127
 

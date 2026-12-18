@@ -17,6 +17,7 @@ Feed Forward
 ============
     Feed Forward Neural Network module that can be used for classification or regression
 """
+
 from typing import List, Optional
 
 import torch

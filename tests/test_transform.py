@@ -58,8 +58,7 @@ class TestTransform(unittest.TestCase):
         # This test is a bit broken.
         # It previously did not account for "infer" prefix added to prefix_dict/specials.
         transforms_cls = get_transforms_cls(["prefix"])
-        corpora = yaml.safe_load(
-            """
+        corpora = yaml.safe_load("""
             trainset:
                 path_src: tests/data/src-train.txt
                 path_tgt: tests/data/tgt-train.txt
@@ -67,8 +66,7 @@ class TestTransform(unittest.TestCase):
                 weight: 1
                 src_prefix: "｟_pf_src｠"
                 tgt_prefix: "｟_pf_tgt｠"
-        """
-        )
+        """)
         # opt = Namespace(data=corpora)
         opt = TrainConfig(data=corpora, src_vocab="dummy", share_vocab=True, model=CustomModelConfig())
         specials = get_specials(opt, transforms_cls)
@@ -78,8 +76,7 @@ class TestTransform(unittest.TestCase):
     def test_transform_pipe(self):
         # 1. Init first transform in the pipe
         prefix_cls = get_transforms_cls(["prefix"])["prefix"]
-        corpora = yaml.safe_load(
-            """
+        corpora = yaml.safe_load("""
             trainset:
                 path_src: tests/data/src-train.txt
                 path_tgt: tests/data/tgt-train.txt
@@ -87,8 +84,7 @@ class TestTransform(unittest.TestCase):
                 weight: 1
                 src_prefix: "｟_pf_src｠"
                 tgt_prefix: "｟_pf_tgt｠"
-        """
-        )
+        """)
         # opt = Namespace(data=corpora, seed=-1)
         opt = TrainConfig(
             data=corpora,
@@ -131,8 +127,7 @@ class TestTransform(unittest.TestCase):
 class TestMiscTransform(unittest.TestCase):
     def test_prefix(self):
         prefix_cls = get_transforms_cls(["prefix"])["prefix"]
-        corpora = yaml.safe_load(
-            """
+        corpora = yaml.safe_load("""
             trainset:
                 path_src: tests/data/src-train.txt
                 path_tgt: tests/data/tgt-train.txt
@@ -140,8 +135,7 @@ class TestMiscTransform(unittest.TestCase):
                 weight: 1
                 src_prefix: "｟_pf_src｠"
                 tgt_prefix: "｟_pf_tgt｠"
-        """
-        )
+        """)
         # opt = Namespace(data=corpora, seed=-1)
         opt = TrainConfig(
             data=corpora,
@@ -854,11 +848,11 @@ class TestMosesPunctNormalizer(unittest.TestCase):
 
     def test_french_quotes(self):
         """French guillemets are replaced by double quotes."""
-        text = "\u00AB bonjour \u00BB"
+        text = "\u00ab bonjour \u00bb"
         result = self.normalizer.normalize(text)
         self.assertIn('"', result)
-        self.assertNotIn("\u00AB", result)
-        self.assertNotIn("\u00BB", result)
+        self.assertNotIn("\u00ab", result)
+        self.assertNotIn("\u00bb", result)
 
     def test_pre_replace_unicode_punct(self):
         """pre_replace_unicode_punct replaces fullwidth digits and punctuation."""
@@ -884,7 +878,7 @@ class TestMosesPunctNormalizer(unittest.TestCase):
 
     def test_de_number_normalization(self):
         """German locale uses comma as decimal separator."""
-        text = "1\u00A02"  # non-breaking space between digits
+        text = "1\u00a02"  # non-breaking space between digits
         result = self.normalizer.normalize(text, lang="de", norm_numbers=True)
         self.assertIn(",", result)
 
@@ -1089,8 +1083,7 @@ class TestSuffixTransform(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         suffix_cls = get_transforms_cls(["suffix"])["suffix"]
-        corpora = yaml.safe_load(
-            """
+        corpora = yaml.safe_load("""
             trainset:
                 path_src: tests/data/src-train.txt
                 path_tgt: tests/data/tgt-train.txt
@@ -1098,8 +1091,7 @@ class TestSuffixTransform(unittest.TestCase):
                 weight: 1
                 src_suffix: "｟_sf_src｠"
                 tgt_suffix: "｟_sf_tgt｠"
-        """
-        )
+        """)
         opt = TrainConfig(
             data=corpora,
             seed=-1,

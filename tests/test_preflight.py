@@ -11,7 +11,6 @@ from eole.bin.main import main
 from eole.bin import preflight
 from eole.config import common
 
-
 ROOT = Path(__file__).resolve().parents[1]
 SERVER_RECIPE = ROOT / "recipes/server/serve.example.yaml"
 QWEN_RECIPE = ROOT / "recipes/qwen38/predict.yaml"

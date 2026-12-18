@@ -1,5 +1,4 @@
-"""Pytorch Distributed utils
-"""
+"""Pytorch Distributed utils"""
 
 import os
 import signal
@@ -7,7 +6,6 @@ import math
 import pickle
 import torch.distributed
 from typing import List, Any
-
 
 # Constants
 DEFAULT_BUFFER_SIZE = 10485760  # 10MB in bytes
@@ -154,7 +152,7 @@ class ErrorHandler:
 
     def error_listener(self):
         """Listen for errors from child processes and trigger signal handler."""
-        (rank, original_trace) = self.error_queue.get()
+        rank, original_trace = self.error_queue.get()
         self.error_queue.put((rank, original_trace))
         os.kill(os.getpid(), signal.SIGUSR1)
 
@@ -173,7 +171,7 @@ class ErrorHandler:
             os.kill(pid, signal.SIGINT)
 
         # Get and display original error
-        (rank, original_trace) = self.error_queue.get()
+        rank, original_trace = self.error_queue.get()
         msg = "\n\n-- Tracebacks above this line can probably be ignored --\n\n"
         msg += original_trace
         raise Exception(msg)

@@ -123,7 +123,7 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
     compute_dtype = dtype or hf.config.get("torch_dtype") or hf.config.get("dtype") or "fp16"
     gpt2_pretok = False
 
-    (add_bos_token, chat_template, optional_eos, mapped_tokens) = check_tokenizer_config(hf)
+    add_bos_token, chat_template, optional_eos, mapped_tokens = check_tokenizer_config(hf)
     vocabs = check_special_tokens(hf)
 
     if hf.tokenizer_model is not None:

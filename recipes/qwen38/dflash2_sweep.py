@@ -7,7 +7,6 @@ from statistics import median
 import subprocess
 import sys
 
-
 RUNNER = Path(__file__).with_name("dflash2.py")
 
 

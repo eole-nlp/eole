@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 """Get vocabulary coutings from transformed corpora samples."""
+
 import os
 import copy
 import multiprocessing as mp
@@ -17,7 +18,6 @@ from collections import Counter
 
 from eole.config.run import BuildVocabConfig
 from eole.bin.run.base import RunBin
-
 
 MAXBUCKETSIZE = 256000
 

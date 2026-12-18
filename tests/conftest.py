@@ -4,7 +4,6 @@ import os
 
 import pytest
 
-
 REQUIRED = os.environ.get("EOLE_REQUIRE_GPU_TESTS") == "1"
 # Architecture-specific and optional fixture skips retain their own messages.
 GPU_PREREQUISITE_SKIPS = {

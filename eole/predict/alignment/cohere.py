@@ -9,7 +9,6 @@ import torch
 from eole.models.hf_tokenizer_assets import load_alignment_tokenizer
 from eole.predict.alignment.ctc import forced_align, label_spans, place_word_boundaries, required_frames
 
-
 # Han and kana ranges used by the processor when auto-detection returns no language ID.
 _HAN_KANA_RANGES = (
     (0x3400, 0x4DBF),

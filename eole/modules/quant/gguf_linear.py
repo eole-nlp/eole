@@ -28,7 +28,6 @@ it is not available.
 import torch
 import torch.nn as nn
 
-
 # Float-typed GGUF types that should be loaded as regular tensors (not as
 # uint8 quantized blocks).  Models that use these for linear weights don't
 # need GGUFLinear – they are handled by normal nn.Linear loading.
