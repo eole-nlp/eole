@@ -1,7 +1,9 @@
 """Module that contain iterator used for dynamic data."""
 
-import torch
+from collections import Counter
 from itertools import cycle
+
+import torch
 from eole.constants import CorpusTask
 from eole.inputters.text_corpus import get_corpora, build_corpora_iters
 from eole.inputters.text_utils import (
@@ -77,6 +79,7 @@ class WeightedMixer(MixingStrategy):
         super().__init__(iterables, weights)
         self._iterators = {}
         self._counts = {}
+        self._empty_since = None
         if worker_id == 0:  # first worker of dataloader
             init_logger()
         for ds_name in self.iterables.keys():
@@ -99,8 +102,20 @@ class WeightedMixer(MixingStrategy):
             for _ in range(ds_weight):
                 yield ds_name
 
+    def update(self, raw, kept):
+        # A bucket can be empty, but do not spin forever if every corpus is filtered.
+        if kept:
+            self._empty_since = None
+        elif self._empty_since is None:
+            self._empty_since = self._counts.copy()
+        elif all(self._counts[n] - self._empty_since[n] >= 2 for n, weight in self.weights.items() if weight > 0):
+            raise ValueError("No training examples survived a complete pass through any corpus")
+
+    def _sampling_order(self):
+        return cycle(self._iter_datasets())
+
     def __iter__(self):
-        for ds_name in cycle(self._iter_datasets()):
+        for ds_name in self._sampling_order():
             iterator = self._iterators[ds_name]
             try:
                 item = next(iterator)
@@ -108,8 +123,48 @@ class WeightedMixer(MixingStrategy):
                 self._reset_iter(ds_name)
                 iterator = self._iterators[ds_name]
                 item = next(iterator)
-            finally:
-                yield item
+            yield item
+
+
+class AdaptiveWeightedMixer(WeightedMixer):
+    """Estimate per-corpus survival rates and compensate on subsequent training buckets."""
+
+    def __init__(self, iterables, weights, worker_id=None):
+        super().__init__(iterables, weights, worker_id)
+        self.adjusted = {name: weight for name, weight in weights.items() if weight > 0}
+        if not self.adjusted:
+            raise ValueError("Adaptive sampling requires a positive corpus weight")
+        self.retention = {}
+        self.last_success = self._counts.copy()
+
+    def update(self, raw, kept):
+        super().update(raw, kept)
+        sampled = Counter(cid for _, _, cid in raw)
+        retained = Counter(ex["cid"] for ex in kept)
+        for name, count in sampled.items():
+            rate = retained[name] / count
+            if retained[name]:
+                self.last_success[name] = self._counts[name]
+            elif self._counts[name] - self.last_success[name] >= 2:
+                self.retention.pop(name, None)
+                self.adjusted[name] = self.weights[name]
+                continue
+            # Smooth noisy buckets. Probe a fully rejected corpus at its original
+            # weight and bound oversampling when only a few examples survive.
+            previous = self.retention.get(name, rate)
+            rate = self.retention[name] = 0.8 * previous + 0.2 * rate
+            self.adjusted[name] = self.weights[name] / max(rate, 0.05) if rate else self.weights[name]
+
+    def _sampling_order(self):
+        # Smooth weighted round robin carries fractional shares across buckets.
+        credit = dict.fromkeys(self.adjusted, 0.0)
+        while True:
+            total = sum(self.adjusted.values())
+            for name, weight in self.adjusted.items():
+                credit[name] += weight / total
+            selected = max(credit, key=credit.get)
+            credit[selected] -= 1
+            yield selected
 
 
 class DynamicDatasetIter(torch.utils.data.IterableDataset):
@@ -170,6 +225,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         n_fft=400,
         hop_length=160,
         chunk_length=30,
+        adjust_corpus_weights=False,
     ):
         super(DynamicDatasetIter).__init__()
         self.corpora = corpora
@@ -192,6 +248,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         self.stride = stride
         self.offset = offset
         self.score_threshold = score_threshold
+        self.adjust_corpus_weights = adjust_corpus_weights
         if skip_empty_level not in ["silent", "warning", "error"]:
             raise ValueError(f"Invalid argument skip_empty_level={skip_empty_level}")
         self.skip_empty_level = skip_empty_level
@@ -298,6 +355,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             skip_empty_level=skip_empty_level,
             stride=stride,
             offset=offset,
+            adjust_corpus_weights=task == CorpusTask.TRAIN and running_config.adjust_corpus_weights,
             score_threshold=0 if isinstance(config, PredictConfig) else running_config.score_threshold,
             left_pad=getattr(config.model, "left_pad", False),
             model_type=model_type if model_type is not None else _resolve_numericalizer_model_type(config.model),
@@ -340,7 +398,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         )
         datasets_weights = {ds_name: int(self.corpora_info[ds_name].weight) for ds_name in datasets_iterables.keys()}
         if self.task == CorpusTask.TRAIN:
-            self.mixer = WeightedMixer(datasets_iterables, datasets_weights, worker_id=worker_id)
+            mixer = AdaptiveWeightedMixer if self.adjust_corpus_weights else WeightedMixer
+            self.mixer = mixer(datasets_iterables, datasets_weights, worker_id=worker_id)
         else:
             self.mixer = SequentialMixer(datasets_iterables, datasets_weights)
         self.init_iterators = True
@@ -355,13 +414,14 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         Returns:
             List of numericalized examples
         """
-        if self.data_type == "audio":
-            if self.task == CorpusTask.INFER:
-                return [ex for ex, _transform, _cid in tuple_bucket]
+        if self.data_type == "audio" and self.task == CorpusTask.INFER:
+            return [ex for ex, _transform, _cid in tuple_bucket]
 
-            transformed_bucket = transform_bucket(self.task, tuple_bucket, self.score_threshold)
-            if transformed_bucket is None:
-                return []
+        transformed_bucket = transform_bucket(self.task, tuple_bucket, self.score_threshold) or []
+        if isinstance(self.mixer, WeightedMixer):
+            self.mixer.update(tuple_bucket, transformed_bucket)
+
+        if self.data_type == "audio":
             results = []
             for example in transformed_bucket:
                 if example is not None:
@@ -370,8 +430,6 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
                     example["src"] = {"src": mel, "src_type": "mel"}
                     results.append(example)
             return results
-
-        transformed_bucket = transform_bucket(self.task, tuple_bucket, self.score_threshold)
 
         # Maybe we could put numericalization in the tokenize transform but we still need to handle special tokens
         return [self.numericalizer(example) for example in transformed_bucket if example is not None]
