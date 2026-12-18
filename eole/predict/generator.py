@@ -984,12 +984,8 @@ class GeneratorLM(Inference):
         presence_penalty = getattr(decode_strategy, "presence_penalty", 0.0)
         frequency_penalty = getattr(decode_strategy, "frequency_penalty", 0.0)
         if (self.top_k == 1 or self.temperature == 0.0) and not presence_penalty and not frequency_penalty:
-            # Match the ordinary greedy path exactly: GreedySearch picks through
-            # sample_with_temperature, which uses topk(1) when top_k == 1 or
-            # temperature == 0. Using the same primitive keeps tie-breaking
-            # identical between ordinary decoding and chunk verification on
-            # stacks where argmax and topk order exact ties differently.
-            predicted = verify_log_probs.topk(1, dim=-1).indices.squeeze(-1)
+            # Like max(dim=-1) in ordinary decoding, argmax chooses the first tied token.
+            predicted = verify_log_probs.argmax(dim=-1)
         else:
             from eole.predict.speculative_sampling import sample_target_chunk
 

@@ -102,9 +102,9 @@ scale tensors as unused. This is weight-format support, not FP8-cache support.
 CPU tests verify packed-value equivalence, sharded conversion, and mixed-precision
 module selection. The converted RedHat checkpoint has been exercised with compiled, MTP-disabled
 GPU inference; the targeted comparison below records the results. RedHat MTP
-eager greedy output was measured on 2026-12-17: 4 of 8 diverse 512-token prompts
-matched ordinary greedy decoding bit-for-bit (see the parity note under
-"Compare against ordinary greedy decoding"); MTP throughput was not re-measured.
+eager greedy output was measured on 2026-12-17: 4 of 8 prompts with a 512-token
+output limit produced the same text as ordinary greedy decoding. See the
+[greedy comparison](#compare-against-ordinary-greedy-decoding).
 
 For a BF16 deployment with sufficient memory, either convert `Qwen/Qwen3.8-27B`
 into a separate output directory, or download the public
@@ -277,22 +277,23 @@ eole predict -c recipes/qwen38/predict-mtp.yaml
 These save `/tmp/qwen38-baseline.txt` and `/tmp/qwen38-mtp.txt`. Compare the text
 and inspect `report_time` / draft-acceptance logs.
 
-**Expect numerical, not bit-exact, agreement.** Greedy MTP verifies multi-token
-chunks in one target pass while ordinary decoding runs one token per pass. In
-BF16 the two paths differ by ~0.01-0.1 log-prob units per forward, and the GDN
-recurrent state is rounded to BF16 once per verified chunk instead of once per
-token, so the committed state drifts from ordinary decoding from the first
-round. Whenever the top-2 log-prob gap falls inside that noise band — including
-exact BF16 ties — the selected token can flip and the continuations diverge.
-Measured 2026-12-17 (RTX 5090, torch 2.15, fla-core 0.6, eager, 8 diverse
-prompts, 512 tokens): 3/8 prompts matched bit-for-bit on the Frozenlock
-checkpoint with the pre-2026-10-08 rope config, 2/8 with the current config,
-4/8 on the RedHat checkpoint; short outputs tend to match. This is expected
-low-precision speculative-decoding behavior, not a logic bug — draft acceptance,
-emission and cache commit were verified correct, and configs using
-`min_length`, unk banning, ngram blocking or target prefixes fall back to
-ordinary decoding. Both continuations are high-probability samples; treat MTP
-output as quality-equivalent, not token-identical. For repeated warm measurements,
+**Greedy outputs can differ.** Both paths select the lowest token ID among
+equal maximum scores. MTP verifies several tokens in one forward pass, while
+ordinary decoding runs one token per pass. The 2026-12-17 investigation
+observed BF16 log-probability differences of about 0.01–0.1. Rounding the GDN
+recurrent state once per chunk instead of once per token may contribute.
+When the two highest scores are close, a small change can switch the winner
+and alter the rest of the completion.
+
+On an RTX 5090 with torch 2.15 and fla-core 0.6, the eager runs used eight
+prompts and a 512-token output limit. Decoded text matched on 3/8 prompts
+for Frozenlock with the pre-2026-10-08 RoPE config, 2/8 with the current
+config, and 4/8 for RedHat. These comparisons measure text agreement only.
+Evaluate task quality separately, for example by running tests on generated
+code. Check for fallback in the logs because target prefixes, nonzero
+`min_length`, unknown-token banning and n-gram blocking disable MTP.
+
+For repeated warm measurements,
 the benchmark reads those **same inference YAML files**:
 
 Run all four configurations explicitly, so inherited environment variables do
@@ -447,10 +448,9 @@ MTP accepted 186/204 drafts (91.2%) in every eager run and 184/211 (87.2%) in
 every compiled run. Text was repeatable within each configuration, but MTP and
 baseline outputs differed in both modes. These fixed-length timings do not
 establish exact greedy parity or complete/correct generated code. Use longer
-output limits for coding tasks and validate the resulting files. The 2026-12-17
-investigation attributed these differences to BF16 chunked-verification
-numerics (see the parity note under "Compare against ordinary greedy
-decoding"), not to a decoding defect.
+output limits for coding tasks and validate the resulting files. See the
+[greedy comparison](#compare-against-ordinary-greedy-decoding) for possible
+sources of divergence in eager mode.
 
 The [recorded measurements](benchmark-results.json) preserve all five timings,
 decode rates, output hashes, backend diagnostics, and comparison limits. This

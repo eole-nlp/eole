@@ -39,11 +39,8 @@ Schema validation does not check whether external weights/datasets are present,
 whether optional GPU kernels run, or whether model outputs are correct.
 
 GPU validation available so far concerns Qwen3.8 and its API/Claude Code route.
-The MTP output discrepancy was investigated on 2026-12-17 and attributed to
-BF16 chunked-verification numerics rather than a decoding logic bug: verify
-forwards differ from single-token decode forwards by ~0.01-0.1 log-prob units,
-the GDN recurrent state is rounded once per verified chunk instead of once per
-token, and greedy outputs diverge whenever the top-2 log-prob gap falls inside
-that noise band (measured: 4-6 of 8 diverse prompts within 512 tokens across
-two checkpoints). Bit-exact greedy parity is not expected; see the Qwen3.8
-recipe README for the measurements and the parity harness.
+In the 2026-12-17 eager comparison, ordinary greedy and MTP decoding produced
+different text on 4–6 of 8 prompts, depending on checkpoint and RoPE settings.
+BF16 rounding during chunk verification is a plausible contributor. The
+comparison did not measure task quality or rule out other causes. See the
+[Qwen3.8 measurements](../recipes/qwen38/README.md#compare-against-ordinary-greedy-decoding).
