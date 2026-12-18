@@ -43,8 +43,11 @@ class AudioAlignmentHead(nn.Module):
         self.ctc = nn.Conv1d(encoder.hidden_size, config.vocab_size, 1)
         self.boundary = WordBoundaryHead(encoder, config)
 
-    def forward(self, hidden, row, mel, classes):
-        """Project one unpadded utterance, after its decoder has selected the target labels."""
+    def required_layers(self, refine):
+        return self.layers if refine else self.layers[:1]
+
+    def forward(self, hidden, row, mel, classes, *, refine=True):
+        """Project one unpadded utterance onto the classes in its transcript."""
         timestamp_layer, boundary_layer = self.layers
         frames = (mel.size(-1) + self.subsampling_factor - 1) // self.subsampling_factor
         # A 1x1 convolution is a linear map. Keep the full vocabulary in storage dtype,
@@ -53,6 +56,8 @@ class AudioAlignmentHead(nn.Module):
         weight = self.ctc.weight.index_select(0, ids).squeeze(-1).float()
         bias = self.ctc.bias.index_select(0, ids).float()
         logits = F.linear(hidden[timestamp_layer][row, :frames].float(), weight, bias)
+        if not refine:
+            return logits, None
         # GroupNorm reduces over time, so padded frames would change the boundary scores.
         states = hidden[boundary_layer][row : row + 1, :frames].float()
         boundaries = self.boundary(states, mel.unsqueeze(0).float())[0]

@@ -139,6 +139,11 @@ class DecodingConfig(Config):
         default="verbatim",
         description="Cohere Transcribe 2: retain fillers and repetitions or produce a clean transcript.",
     )
+    refine_word_timestamps: bool = Field(
+        default=True,
+        description="Cohere Transcribe 2: refine CTC word times with the learned boundary head. "
+        "Disable for coarser CTC-only timings.",
+    )
     timestamps: TimestampMode = Field(
         default="none",
         description="Audio output: 'none' for text, 'segment' or 'word' for timed JSON arrays, "

@@ -81,11 +81,22 @@ class PromptedTranscriptionPredictor(Translator):
         self.aligner = None
         self.update_settings()
 
+    def _word_aligner(self):
+        if self.aligner is None:
+            if self.model.alignment_head is None or not self.alignment_path.is_file():
+                raise ValueError("Native word timestamps require alignment heads and tokenizer; reconvert the model.")
+            self.aligner = CohereWordAligner(self.tokenizer, self.alignment_path, self.model_config)
+        return self.aligner
+
+    def _audio_request(self, overrides):
+        request = audio_request(self._defaults, overrides)
+        if request.language not in (None, "auto") and request.language not in self.languages:
+            raise ValueError(f"Unsupported transcription language: {request.language}")
+        return request
+
     def update_settings(self, **kwargs):
-        request = audio_request(self._defaults, kwargs)
+        request = self._audio_request(kwargs)
         language = request.language
-        if language not in (None, "auto") and language not in self.languages:
-            raise ValueError(f"Unsupported transcription language: {language}")
         if request.task == "translate" or request.initial_prompt or request.condition_on_previous_text:
             raise ValueError("Cohere Transcribe supports transcription without text prompts or previous context.")
         language_token = self.auto_language_token if language in (None, "auto") else language
@@ -98,21 +109,45 @@ class PromptedTranscriptionPredictor(Translator):
         if not len(prefix) <= request.max_length <= self.model.decoder.kvcache_maxsize:
             raise ValueError("max_length must allow a full transcription prompt and fit within decoder capacity.")
         search = search_settings(request, self._tgt_vocab)
-        if wants_words(request.timestamps) and self.aligner is None:
-            if self.model.alignment_head is None or not self.alignment_path.is_file():
-                raise ValueError("Native word timestamps require alignment heads and tokenizer; reconvert the model.")
-            self.aligner = CohereWordAligner(self.tokenizer, self.alignment_path, self.model_config)
+        if wants_words(request.timestamps):
+            self._word_aligner()
         super().update_settings(**search)
         self.language = language
         self.transcript_mode = request.transcript_mode
         self.timestamps_output = request.timestamps
+        self.refine_word_timestamps = request.refine_word_timestamps
         self._prefix = prefix
+
+    def _chunks(self, waveform):
+        if len(waveform) < self.features.min_samples:
+            raise ValueError("Audio must contain at least two feature hops.")
+        return self.chunker(waveform)
+
+    def align_audio(self, waveform, text, *, language, refine_word_timestamps):
+        """Project one chunk at a time, without decoding or changing transcription settings."""
+        overrides = {"language": language, "refine_word_timestamps": refine_word_timestamps}
+        request = self._audio_request({key: value for key, value in overrides.items() if value is not None})
+        aligner = self._word_aligner()
+        waveform = waveform.cpu()
+        chunks = self._chunks(waveform)
+        refine = request.refine_word_timestamps
+
+        def project(chunk, classes, length):
+            clip = waveform[chunk.start_sample : chunk.end_sample]
+            batch = self.features.batch([clip], self._dev)
+            hidden = self.model.encode_for_alignment(batch["src"], batch["srclen"], refine=refine)
+            return self.model.alignment_head(hidden, 0, batch["src"][0, :, :length], classes, refine=refine)
+
+        words, diagnostics = aligner.align_recording(text, request.language, chunks, project)
+        return {"text": text, "words": words, "alignment_error": None, "unaligned_words": [], **diagnostics}
 
     def _run_encoder(self, batch):
         if not wants_words(self.timestamps_output):
             return super()._run_encoder(batch)
-        # Keep just the two requested block outputs, once per input (not per beam).
-        memory, lengths, hidden = self.model.encode_audio(batch["src"], batch["srclen"], with_alignment=True)
+        # Keep only the requested block outputs, once per input (not per beam).
+        memory, lengths, hidden = self.model.encode_audio(
+            batch["src"], batch["srclen"], with_alignment=True, refine_alignment=self.refine_word_timestamps
+        )
         batch["alignment_states"] = hidden
         return batch["src"], None, memory, lengths
 
@@ -124,7 +159,10 @@ class PromptedTranscriptionPredictor(Translator):
     def _decode_segments(self, chunk, result, row):
         def project(classes, length):
             batch = result["batch"]
-            return self.model.alignment_head(batch["alignment_states"], row, batch["src"][row, :, :length], classes)
+            mel = batch["src"][row, :, :length]
+            return self.model.alignment_head(
+                batch["alignment_states"], row, mel, classes, refine=self.refine_word_timestamps
+            )
 
         # Predictions include the forced prompt except for its decoder start token.
         prefix_length = len(self._prefix) - 1
@@ -145,9 +183,7 @@ class PromptedTranscriptionPredictor(Translator):
 
     def _predict_waveforms(self, waveforms, attn_debug, streamer):
         waveforms = [waveform.cpu() for waveform in waveforms]
-        if any(len(waveform) < self.features.min_samples for waveform in waveforms):
-            raise ValueError("Audio must contain at least two feature hops.")
-        spans = [self.chunker(waveform) for waveform in waveforms]
+        spans = [self._chunks(waveform) for waveform in waveforms]
         captions = [[(0.0, [])] for _ in waveforms]
         for step in zip_longest(*spans):
             active = [(i, chunk) for i, chunk in enumerate(step) if chunk is not None]

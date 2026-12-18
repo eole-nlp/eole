@@ -31,6 +31,7 @@ def audio_defaults(config):
         "initial_prompt",
         "condition_on_previous_text",
         "transcript_mode",
+        "refine_word_timestamps",
         "timestamps",
     }
     return {key: getattr(config, key) for key in fields}

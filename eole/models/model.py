@@ -2187,9 +2187,15 @@ class AudioEncoderDecoderModel(BaseModel):
             # Keep only the small boundary network in FP32, not the entire CTC vocabulary.
             self.alignment_head.boundary.float()
 
-    def encode_audio(self, features, lengths, *, with_alignment=False):
+    def encode_for_alignment(self, features, lengths, *, refine):
+        """Return only the encoder states required to time a supplied transcript."""
+        layers = self.alignment_head.required_layers(refine)
+        _, hidden = self.encoder(features, lengths=lengths, return_layers=layers, layers_only=True)
+        return hidden
+
+    def encode_audio(self, features, lengths, *, with_alignment=False, refine_alignment=True):
         """Return decoder memory, valid lengths and optional unprojected alignment states."""
-        layers = self.alignment_head.layers if with_alignment else ()
+        layers = self.alignment_head.required_layers(refine_alignment) if with_alignment else ()
         enc_out, hidden = self.encoder(features, lengths=lengths, return_layers=layers)
         if self.encoder_projection is not None:
             enc_out = self.encoder_projection(enc_out)

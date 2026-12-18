@@ -12,6 +12,7 @@ from eole.config.models import AudioFeatureConfig, CohereASRV2ModelConfig, Confo
 from eole.config.run import PredictConfig
 from eole.encoders import str2enc
 from eole.encoders.conformer import ConformerEncoder
+from eole.inference_engine import InferenceEnginePY
 from eole.inputters.audio_chunking import AudioChunk, build_audio_chunker
 from eole.inputters.audio_utils import NormalizedLogMel
 from eole.models import AudioEncoderDecoderModel, CheckpointLoader, get_model_class
@@ -255,19 +256,25 @@ def test_normalized_features_and_encoder_ignore_padded_frames():
     assert single.size(1) == 17
     padded = torch.nn.functional.pad(short, (0, long.size(-1) - short.size(-1)), value=100)
     features = torch.stack([padded, long])
-    memory, lengths, hidden = AudioEncoderDecoderModel.encode_audio(
-        model, features, torch.tensor([short_len, long_len])
-    )
+    input_lengths = torch.tensor([short_len, long_len])
+    memory, lengths, hidden = AudioEncoderDecoderModel.encode_audio(model, features, input_lengths)
     assert hidden is None
-    model.alignment_head = SimpleNamespace(layers=(0, 0))
-    timed, _, hidden = AudioEncoderDecoderModel.encode_audio(
-        model, features, torch.tensor([short_len, long_len]), with_alignment=True
-    )
+    model.alignment_head = Mock()
+    model.alignment_head.required_layers.return_value = (0,)
+    timed, _, hidden = AudioEncoderDecoderModel.encode_audio(model, features, input_lengths, with_alignment=True)
+    model.alignment_head.required_layers.assert_called_once_with(True)
     assert list(hidden) == [0]
     torch.testing.assert_close(timed, memory)
     torch.testing.assert_close(encoder.layer_norm(hidden[0][0, :16]), single[0, :16])
     assert lengths.tolist() == [16, 19] and memory.shape == (2, 19, 24)
     torch.testing.assert_close(memory[0, :16], model.encoder_projection(single[0, :16]))
+    # Reference alignment must not execute blocks beyond the final requested tap.
+    unused = torch.nn.Module()
+    unused.forward = Mock(side_effect=AssertionError("unexpected encoder block"))
+    encoder.transformer_layers.append(unused)
+    taps = AudioEncoderDecoderModel.encode_for_alignment(model, features, input_lengths, refine=False)
+    model.alignment_head.required_layers.assert_called_with(False)
+    torch.testing.assert_close(taps[0], hidden[0])
     predictor = object.__new__(PromptedTranscriptionPredictor)
     predictor.data_type = "audio"
     mask = predictor._source_padding_mask(memory, lengths)
@@ -315,11 +322,62 @@ def test_prompt_overrides_validate_and_reset_between_requests(prompted):
         assert p._prefix == [1, 2, 3, 4, 6, 8]
     assert p.timestamps_output == "segment"
     p.aligner = Mock()
-    p.update_settings(timestamps_output="both")
-    assert p.timestamps_output == "both"
+    p.update_settings(timestamps_output="both", refine_word_timestamps=False)
+    assert p.timestamps_output == "both" and not p.refine_word_timestamps
     p.update_settings()
+    assert p.refine_word_timestamps
     assert p._prefix == [1, 2, 3, 4, 5, 7] and p.timestamps_output == "none"
     assert p.transcript_mode == "verbatim"
+
+
+@pytest.fixture
+def audio_engine(prompted):
+    engine = object.__new__(InferenceEnginePY)
+    engine.config = SimpleNamespace(world_size=1)
+    engine.continuous = None
+    engine.predictor = prompted
+    return engine
+
+
+@pytest.mark.parametrize("options,refine", [({}, True), ({"refine_word_timestamps": False}, False)])
+def test_reference_alignment_is_independent_of_decoding(audio_engine, options, refine):
+    p = audio_engine.predictor
+
+    def align(text, language, chunks, project):
+        assert (text, language, chunks) == ("Hello!", None, [AudioChunk(0, 1600)])
+        project(chunks[0], [0, 1], 10)
+        return [], {}
+
+    p.aligner = SimpleNamespace(align_recording=align)
+    p.model.encode_for_alignment = Mock(return_value={})
+    p.model.alignment_head = Mock()
+    p.update_settings(language="en", timestamps="both", refine_word_timestamps=False)
+    result = audio_engine.align_audio(torch.ones(1600), "Hello!", **options)
+    assert result == dict(text="Hello!", words=[], alignment_error=None, unaligned_words=[])
+    assert p.model.encode_for_alignment.call_args.kwargs["refine"] is refine
+    assert p.model.alignment_head.call_args.kwargs["refine"] is refine
+    assert p.language == "en" and not p.refine_word_timestamps and p.timestamps_output == "both"
+
+
+def test_reference_alignment_rejects_invalid_inputs_and_unsupported_models(audio_engine):
+    audio = torch.ones(1600)
+    with pytest.raises(ValueError, match="reconvert"):
+        audio_engine.align_audio(audio, "hello")
+    audio_engine.predictor.aligner = Mock()
+    with pytest.raises(ValueError, match="transcript"):
+        audio_engine.align_audio(audio, "  ")
+    with pytest.raises(ValueError, match="language"):
+        audio_engine.align_audio(audio, "x", language="fi")
+    with pytest.raises(ValueError, match="mono"):
+        audio_engine.align_audio(audio[None], "x")
+    with pytest.raises(ValueError, match="two feature hops"):
+        audio_engine.align_audio(audio[:1], "x")
+    audio_engine.predictor = object()
+    with pytest.raises(ValueError, match="alignment"):
+        audio_engine.align_audio(audio, "x")
+    audio_engine.config.world_size = 2
+    with pytest.raises(ValueError, match="single"):
+        audio_engine.align_audio(audio, "x")
 
 
 def test_audio_search_keeps_required_prompt_and_ignores_mel_bin_count(prompted):
@@ -351,9 +409,11 @@ def test_cohere_search_overrides_reset_and_invalid_requests_are_atomic(prompted)
     assert (p.max_length, p.top_k, p.temperature) == (511, 0, 1.0)
 
 
-def test_only_word_modes_capture_states_once_before_beam_search():
+@pytest.mark.parametrize("refine", [True, False])
+def test_only_word_modes_capture_states_once_before_beam_search(refine):
     p = object.__new__(PromptedTranscriptionPredictor)
     p.model = Mock(src_emb=None)
+    p.refine_word_timestamps = refine
     memory, lengths = torch.ones(2, 5, 8), torch.tensor([3, 5])
     for mode in ("none", "segment", "word", "both"):
         p.timestamps_output = mode
@@ -363,7 +423,8 @@ def test_only_word_modes_capture_states_once_before_beam_search():
         _, _, actual, sizes = p._run_encoder(batch)
         assert actual is memory and sizes is lengths
         assert batch.get("alignment_states") is hidden
-        assert p.model.encode_audio.call_args.kwargs.get("with_alignment", False) == (hidden is not None)
+        expected = {} if hidden is None else {"with_alignment": True, "refine_alignment": refine}
+        assert p.model.encode_audio.call_args.kwargs == expected
         p.model.encode_audio.assert_called_once()
         p.model.reset_mock()
 

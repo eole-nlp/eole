@@ -101,7 +101,7 @@ class ConformerEncoder(AudioEncoderBase):
     def output_lengths(self, lengths, enc_out):
         return (lengths + self.subsampling_factor - 1) // self.subsampling_factor
 
-    def forward(self, features, pad_mask=None, *, lengths=None, return_layers=(), **kwargs):
+    def forward(self, features, pad_mask=None, *, lengths=None, return_layers=(), layers_only=False, **kwargs):
         if lengths is None:
             if pad_mask is None:
                 raise ValueError("ConformerEncoder requires lengths or a padding mask.")
@@ -113,8 +113,11 @@ class ConformerEncoder(AudioEncoderBase):
             rope = rope[: x.size(1)]
         # Alignment taps are zero-based block outputs, before the final norm.
         hidden = {} if return_layers else None
+        last_layer = max(return_layers) if layers_only and return_layers else None
         for index, layer in enumerate(self.transformer_layers):
             x = layer(x, pad, attn_mask, rope)
             if index in return_layers:
                 hidden[index] = x
+                if index == last_layer:
+                    return None, hidden
         return self.layer_norm(x), hidden
