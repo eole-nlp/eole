@@ -176,10 +176,12 @@ Rules worth preserving, because each one has a concrete cost when broken:
   the generic predictor. `audio_timestamps.py` validates timestamp requests
   and serializes captions in absolute recording seconds. Segment
   selection and word alignment are separate: Whisper uses timestamp tokens
-  and cross-attention DTW. `alignment/cohere.py` maps transcript words to
-  labels and uses `alignment/ctc.py` to find CTC paths and refine word
-  boundaries. Aligners convert frames to absolute time; the formatter never
-  shifts timestamps.
+  and cross-attention DTW. `alignment/cohere.py` maps generated or supplied
+  text to labels and uses `alignment/ctc.py` to find CTC paths and optionally
+  refine word boundaries. `InferenceEnginePY.align_audio()` delegates reference
+  alignment to the predictor: it stops the encoder at the last requested
+  alignment layer and aligns one transcript across chunks without decoding.
+  Aligners convert frames to absolute time; the formatter never shifts timestamps.
   `continuous*.py` are the continuous-batching
   runners; `streamer.py` pushes tokens out while decoding.
 

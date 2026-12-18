@@ -56,6 +56,11 @@ def test_selected_ctc_classes_and_unpadded_boundary_scores():
     torch.testing.assert_close(logits, full[1, :2, classes])
     assert boundaries.shape == (13, 2)
     torch.testing.assert_close(boundaries, head.boundary(hidden[1][1:, :2], mel[None])[0])
+    assert head.required_layers(refine=True) == (0, 1)
+    assert head.required_layers(refine=False) == (0,)
+    coarse, skipped = head({0: hidden[0]}, 1, mel, classes, refine=False)
+    torch.testing.assert_close(coarse, logits)
+    assert skipped is None
     head.ctc.bfloat16()
     low_precision, _ = head(hidden, 1, mel, classes)
     assert low_precision.dtype == torch.float32 and head.ctc.weight.dtype == torch.bfloat16
@@ -115,6 +120,66 @@ def test_absolute_times_and_refinement(aligner):
     words, diagnostics = aligner.align("1 2", "en", AudioChunk(100, 116), project)
     assert not diagnostics
     assert words == [dict(text="1", start=1.01, end=1.07), dict(text="2", start=1.08, end=1.14)]
+
+
+def test_ctc_only_skips_refinement_without_reporting_a_fallback(aligner):
+    project = Mock(return_value=(torch.eye(3)[:2] * 20, None))
+    words, diagnostics = aligner.align("1 2", "en", AudioChunk(100, 113), project)
+    assert not diagnostics
+    assert words == [dict(text="1", start=1.0, end=1.08), dict(text="2", start=1.08, end=1.13)]
+
+
+@pytest.mark.parametrize("refine", [False, True])
+def test_reference_word_crosses_partial_chunk_frames(aligner, refine):
+    chunks = [AudioChunk(0, 13), AudioChunk(13, 30)]
+
+    def project(chunk, classes, length):
+        assert classes.tolist() == [1, 2, 3, 4]
+        path = [3, 0] if chunk == chunks[0] else [1, 2, 3]
+        boundary = torch.full((length, 2), -10.0)
+        if chunk == chunks[0]:
+            boundary[7, 0] = 10
+        else:
+            boundary[7, 1] = boundary[9, 0] = boundary[16, 1] = 10
+        return torch.eye(4)[path] * 20, boundary if refine else None
+
+    words, diagnostics = aligner.align_recording("12 3", "en", chunks, project)
+    assert not diagnostics
+    times = [(0.07, 0.20), (0.22, 0.29)] if refine else [(0.08, 0.21), (0.21, 0.29)]
+    assert words == [dict(text=w, start=a, end=b) for w, (a, b) in zip(["12", "3"], times)]
+
+
+def test_long_reference_only_reports_whole_words_and_indexes_missing_tail(aligner):
+    chunks = [AudioChunk(i, i + 16) for i in range(0, 80, 16)]
+    paths = iter([[0, 3], [3, 1], [1, 3], [3, 2], [2, 0]])
+
+    def project(chunk, classes, length):
+        return torch.eye(4)[next(paths)] * 20, None
+
+    words, diagnostics = aligner.align_recording("1 2 3 11 2 3 123 123", "en", chunks, project)
+    assert words == [
+        dict(text="1", start=0, end=0.08),
+        dict(text="2", start=0.24, end=0.40),
+        dict(text="3", start=0.56, end=0.72),
+    ]
+    assert "Insufficient" in diagnostics["alignment_error"]
+    assert diagnostics["unaligned_words"] == [
+        {"text": word, "index": i} for i, word in enumerate(["11", "2", "3", "123", "123"], 3)
+    ]
+
+
+def test_incomplete_reference_keeps_both_alignment_diagnostics(aligner):
+    chunks = [AudioChunk(0, 4), AudioChunk(4, 8)]
+    logits = iter(torch.eye(4)[:2] * 20)
+
+    def project(chunk, classes, length):
+        return next(logits)[None], torch.zeros(length, 2)
+
+    words, diagnostics = aligner.align_recording("1 2 3", "en", chunks, project)
+    assert words == [dict(text="1", start=0, end=0.04), dict(text="2", start=0.04, end=0.08)]
+    assert diagnostics["unaligned_words"] == [{"text": "3", "index": 2}]
+    assert "Insufficient audio" in diagnostics["alignment_error"]
+    assert "using CTC times" in diagnostics["alignment_error"]
 
 
 def test_split_frames_and_short_or_empty_transcripts(aligner):

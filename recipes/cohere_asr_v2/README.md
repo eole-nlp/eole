@@ -49,14 +49,19 @@ line. `start` and `end` are seconds from the start of the original recording.
 |---|---|
 | `none` (default) | Plain transcript. |
 | `segment` | JSON array of `{start, end, text, score}`. Cohere segments are **decoding chunks**, not detected speech or sentence boundaries. |
-| `word` | JSON array of `{start, end, text}` from the native CTC and word boundary heads. Chinese and Japanese use tokenizer pieces. |
+| `word` | JSON array of `{start, end, text}` from the native alignment heads. Chinese and Japanese use tokenizer pieces. |
 | `both` | JSON object with `text`, `segments`, `words` and `meta`. Use `text` rather than joining the words to preserve punctuation and spacing. |
 
 `meta` records `timestamps` (`both`), `language` (the requested language, not
 a detection result) and `task` (`transcribe`).
 
-No external alignment model is required. If boundary refinement is infeasible,
-the model falls back to coarser CTC times. Words that cannot be aligned are
+By default, the learned boundary head refines CTC times on a 10 ms grid.
+Add `--no-refine_word_timestamps` to `--timestamps word` or `--timestamps both`
+to skip that head and use CTC times directly (normally an 80 ms grid).
+This does not change the transcript or the output format.
+
+No external alignment model is required. If requested boundary refinement is
+infeasible, the model falls back to CTC times. Words that cannot be aligned are
 omitted from `words`. Inspect the segment's `alignment_error` and
 `unaligned_words` in `both` mode for details.
 
@@ -64,7 +69,40 @@ Conversion includes the alignment heads and a separate alignment tokenizer.
 Reconvert older text-only checkpoints for word timing. `none` and `segment`
 skip alignment computation.
 
-## Check a reference transcript
+## Align an existing transcript
+
+Use `align_audio` to time a script or corrected transcript without running
+transcription. Pass one text for the entire recording, even when the audio
+spans several chunks. The text should match the speech in the original
+language: forced alignment finds timings, not whether the text is correct.
+
+```python
+from pathlib import Path
+
+from eole.config.run import PredictConfig
+from eole.inference_engine import InferenceEnginePY
+
+config = PredictConfig(model_path="./nano", src="audio.txt", compute_dtype="fp32")
+engine = InferenceEnginePY(config)
+try:
+    text = Path("corrected.txt").read_text(encoding="utf-8")
+    result = engine.align_audio("recording.wav", text, language="en")
+    for word in result["words"]:
+        print(word["start"], word["end"], word["text"])
+    if result["alignment_error"]:
+        print(result["alignment_error"], result["unaligned_words"])
+finally:
+    engine.terminate()
+```
+
+`align_audio` takes an audio path directly (not the `src` list) or a mono
+floating-point tensor sampled at 16 kHz. Pass `refine_word_timestamps=False`
+for CTC-only timing. The result preserves the supplied `text` and gives word
+times in seconds from the start of the recording. `unaligned_words` lists
+untimed words by text and zero-based index. Pieces with no CTC labels, such
+as standalone punctuation, are not counted. Use a single-process Python engine.
+
+## Check a sample transcription
 
 The HF repositories include `tests/samples.json` and `tests/audio/`. With a
 local copy of the matching checkpoint's `tests/` directory, select a sample

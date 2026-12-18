@@ -1,5 +1,7 @@
 """CTC forced alignment and optional boundary placement on a finer time grid."""
 
+from itertools import accumulate
+
 import numpy as np
 
 
@@ -7,13 +9,15 @@ def required_frames(labels):
     return len(labels) + sum(a == b for a, b in zip(labels, labels[1:]))
 
 
-def forced_align(log_probs, labels, blank):
-    """Return the most likely CTC frame labels, using CPU float32 and compact backpointers."""
+def forced_align(log_probs, labels, blank, *, allow_partial=False):
+    """Find a CTC path, optionally leaving a suffix of the transcript for later frames."""
     scores = np.asarray(log_probs, dtype=np.float32)
     frames, classes = scores.shape
+    if allow_partial:
+        labels = labels[:frames]  # At most one new label per frame.
     if not 0 <= blank < classes or any(i == blank or not 0 <= i < classes for i in labels):
         raise ValueError("Invalid CTC label or blank.")
-    if frames < required_frames(labels):
+    if not allow_partial and frames < required_frames(labels):
         raise ValueError("Too few frames for the CTC labels and adjacent repeats.")
     if not len(labels):
         return np.full(frames, blank, dtype=np.int64)
@@ -34,7 +38,11 @@ def forced_align(log_probs, labels, blank):
         back[t] = np.where(jump, 2, step)
         prev[2:] = np.where(jump, skip, np.where(step, advance, stay)) + scores[t, states]
 
-    index = len(states) - (1 if prev[-1] > prev[-2] else 2)
+    # Ending on any state is equivalent to appending free frames for the remaining labels.
+    if allow_partial:
+        index = int(prev[2:].argmax())
+    else:
+        index = len(states) - (1 if prev[-1] > prev[-2] else 2)
     path = np.empty(frames, dtype=np.int64)
     for t in range(frames - 1, -1, -1):
         path[t] = states[index]
@@ -46,6 +54,31 @@ def label_spans(path, blank):
     """Collapse consecutive emissions into half-open spans, excluding blanks."""
     cuts = np.flatnonzero(path[1:] != path[:-1]) + 1
     return [(int(a), int(b)) for a, b in zip(np.r_[0, cuts], np.r_[cuts, len(path)]) if a < b and path[a] != blank]
+
+
+def align_chunks(scores, labels, blank):
+    """Align one transcript across chunks, committing only cuts surrounded by CTC blanks."""
+    offsets = list(accumulate(map(len, scores), initial=0))
+    spans = []
+    first_chunk = 0
+    for cut in range(1, len(scores) + 1):
+        first_label = len(spans)
+        if first_label == len(labels):
+            break
+        # Look two chunks ahead. If speech crosses the cut, reconsider it in the next window.
+        stop = min(cut + 2, len(scores))
+        window = np.concatenate(scores[first_chunk:stop])
+        # One extra label is enough to detect overflow without copying the whole remaining transcript.
+        remaining = labels[first_label : first_label + len(window) + 1]
+        partial = stop < len(scores) or required_frames(remaining) > len(window)
+        path = forced_align(window, remaining, blank, allow_partial=partial)
+        offset = offsets[first_chunk]
+        end = offsets[cut] - offset
+        if cut < len(scores) and not (path[end - 1] == path[end] == blank):
+            continue
+        spans.extend((offset + a, offset + b) for a, b in label_spans(path[:end], blank))
+        first_chunk = cut
+    return spans
 
 
 def place_word_boundaries(scores, anchors, window, penalty, min_duration):

@@ -1,13 +1,14 @@
-"""Time a generated transcript on the original recording's sample grid."""
+"""Time generated or supplied transcripts on the original recording's sample grid."""
 
 import unicodedata
-from itertools import groupby
+from bisect import bisect_right
+from itertools import accumulate, groupby, pairwise
 
 import numpy as np
 import torch
 
 from eole.models.hf_tokenizer_assets import load_alignment_tokenizer
-from eole.predict.alignment.ctc import forced_align, label_spans, place_word_boundaries, required_frames
+from eole.predict.alignment.ctc import align_chunks, forced_align, label_spans, place_word_boundaries, required_frames
 
 
 # Han and kana ranges used by the processor when auto-detection returns no language ID.
@@ -81,61 +82,100 @@ class CohereWordAligner:
                 targets.append((word, start, len(labels)))
         return targets, labels
 
-    @torch.inference_mode()
     def align(self, text, language, chunk, project):
-        """Return word captions and optional segment diagnostics, never synthetic times."""
+        """Time a decoded chunk using the encoder states already held by the predictor."""
+        return self.align_recording(text, language, [chunk], lambda _, classes, length: project(classes, length))
+
+    @torch.inference_mode()
+    def align_recording(self, text, language, chunks, project):
+        """Align one transcript, keeping only compact CPU scores between chunks.
+
+        ``project(chunk, classes, length)`` returns CTC logits for the requested classes
+        and optional boundary logits for the chunk's valid mel frames.
+        """
+
         targets, labels = self._targets(text, language)
         if not labels:
             return [], {}
         classes, remapped = np.unique(labels + [self.blank], return_inverse=True)
         blank = int(remapped[-1])
         labels = remapped[:-1].tolist()
-        length = max(1, (chunk.end_sample - chunk.start_sample) // self.hop)
-        frames = (length + self.factor - 1) // self.factor
-        # When necessary the reference permits two labels per subsampled frame.
-        minimum = required_frames(labels)
-        if minimum > 2 * frames:
-            return [], self._insufficient_audio(targets, 0)
-        logits, boundaries = project(classes, length)
-        # Restricting the softmax to target classes shifts every path by the same per-frame constant.
-        scores = logits.log_softmax(-1).cpu().numpy()
-        step = self.factor
-        if minimum > frames:
-            scores = scores.repeat(2, axis=0)
-            step //= 2
-        spans = label_spans(forced_align(scores, labels, blank), blank)
-        anchors = [(spans[a][0] * step, spans[b - 1][1] * step) for _, a, b in targets]
+        lengths = [max(1, (c.end_sample - c.start_sample) // self.hop) for c in chunks]
+        split = 1
+        if len(chunks) == 1:
+            # For fast speech the single-chunk algorithm can split each CTC frame in two.
+            frames = (lengths[0] + self.factor - 1) // self.factor
+            minimum = required_frames(labels)
+            if minimum > 2 * frames:
+                return [], self._diagnostics(targets, 0)
+            if minimum > frames:
+                split = 2
+
+        scores, boundaries = [], []
+        for chunk, length in zip(chunks, lengths):
+            logits, boundary = project(chunk, classes, length)
+            # Restricting the softmax shifts every path by the same per-frame constant.
+            scores.append(logits.log_softmax(-1).cpu().numpy())
+            if boundary is not None:
+                boundaries.append(torch.nn.functional.logsigmoid(boundary).cpu().numpy())
+
+        offsets = list(accumulate(lengths, initial=0))
+        if len(chunks) == 1:
+            emissions = scores[0] if split == 1 else scores[0].repeat(2, axis=0)
+            step = self.factor // split
+            path = forced_align(emissions, labels, blank)
+            spans = [(a * step, b * step) for a, b in label_spans(path, blank)]
+        else:
+            # Subsampling rounds up independently in each chunk. Its last frame may be short.
+            grid = [frame for start, end in pairwise(offsets) for frame in range(start, end, self.factor)]
+            grid.append(offsets[-1])
+            spans = [(grid[a], grid[b]) for a, b in align_chunks(scores, labels, blank)]
+
+        # Only complete words can be timed when a reference extends beyond the audio.
+        anchors = [(spans[a][0], spans[b - 1][1]) for _, a, b in targets if b <= len(spans)]
+        times = self._refine(anchors, boundaries) if boundaries else anchors
+        fallback = times is None
+        if fallback:
+            times = anchors
+        words = self._timed_words(targets, times, chunks, offsets)
+        return words, self._diagnostics(targets, len(words), fallback=fallback)
+
+    def _refine(self, anchors, boundaries):
         # The last exclusive end is one frame beyond the last mel observation.
-        scores = torch.nn.functional.logsigmoid(boundaries).cpu().numpy()
-        refined = place_word_boundaries(
-            np.concatenate([scores, scores[-1:]]),
+        return place_word_boundaries(
+            np.concatenate([*boundaries, boundaries[-1][-1:]]),
             anchors,
             self.config.word_boundary_window_frames,
             self.config.word_boundary_penalty,
             self.config.word_boundary_min_duration_frames,
         )
-        diagnostics = {}
-        if refined is None:
-            diagnostics = {
-                "alignment_error": "Infeasible word boundary placement; using CTC times.",
-                "unaligned_words": [],
-            }
 
+    def _timed_words(self, targets, times, chunks, offsets):
         def seconds(frame):
-            sample = chunk.start_sample + min(frame, length) * self.hop
-            return min(sample, chunk.end_sample) / self.sample_rate
+            # The final exclusive end belongs to the last chunk, even for a partial frame.
+            index = bisect_right(offsets, frame, hi=len(chunks)) - 1
+            chunk = chunks[index]
+            local_frame = min(frame, offsets[index + 1]) - offsets[index]
+            return min(chunk.start_sample + local_frame * self.hop, chunk.end_sample) / self.sample_rate
 
         words = []
-        for (word, _, _), (start, end) in zip(targets, refined or anchors, strict=True):
+        for (word, _, _), (start, end) in zip(targets, times):
             left, right = seconds(start), seconds(end)
             if left >= right:
-                return words, self._insufficient_audio(targets, len(words))
+                break
             words.append(dict(text=word, start=left, end=right))
-        return words, diagnostics
+        return words
 
     @staticmethod
-    def _insufficient_audio(targets, count):
+    def _diagnostics(targets, count, *, fallback=False):
+        errors = []
+        if count < len(targets):
+            errors.append(f"Insufficient audio for {len(targets) - count} word(s) of the transcript.")
+        if fallback:
+            errors.append("Infeasible word boundary placement; using CTC times.")
+        if not errors:
+            return {}
         return {
-            "alignment_error": f"Insufficient audio for {len(targets) - count} word(s) of the transcript.",
+            "alignment_error": " ".join(errors),
             "unaligned_words": [{"text": targets[i][0], "index": i} for i in range(count, len(targets))],
         }
