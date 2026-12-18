@@ -134,7 +134,7 @@ setup(
         "rich",
         "sacrebleu",
         "safetensors",
-        "sentencepiece>=0.1.94,<=0.2.2",
+        "sentencepiece>=0.1.94,<=0.2.3",
         "subword-nmt>=0.3.7",
         # 1.0 removed Tokenizer.encode, decode and enable_truncation.
         "tokenizers<1",
