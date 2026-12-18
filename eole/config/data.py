@@ -95,7 +95,7 @@ class Dataset(Config):
     )
     path_align: str | None = Field(
         default=None,
-        description="Path to a word-alignment file, used by alignment-aware transforms.",
+        description="Path to a word-alignment file. Leave a line blank to train that pair without alignment loss.",
     )
     # settings forwarded to the transforms, per corpus
     src_prefix: str | None = Field(default=None, description="String prepended to every source example.")
