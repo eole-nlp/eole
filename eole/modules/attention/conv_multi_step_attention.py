@@ -1,9 +1,8 @@
-""" Multi Step Attention for CNN """
+"""Multi Step Attention for CNN"""
 
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-
 
 SCALE_WEIGHT = 1.0  # 0.5**0.5
 

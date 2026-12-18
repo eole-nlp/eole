@@ -1,4 +1,4 @@
-""" Relative position bias """
+"""Relative position bias"""
 
 import torch
 from math import log

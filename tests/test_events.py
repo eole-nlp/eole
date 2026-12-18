@@ -1,6 +1,7 @@
-from tensorboard.backend.event_processing import event_accumulator
 from argparse import ArgumentParser
 import os
+
+from eole.utils.misc import optional_dependency_error
 
 
 class TestEvents:
@@ -13,6 +14,11 @@ class TestEvents:
         self.scalars["valid_metrics"] = self.scalars["valid"] + [("valid/" + metric) for metric in metrics]
 
     def reload_events(self, path):
+        try:
+            from tensorboard.backend.event_processing import event_accumulator
+        except ImportError as error:
+            raise optional_dependency_error("TensorBoard event checks", "train", "tensorboard") from error
+
         ea = event_accumulator.EventAccumulator(
             path,
             size_guidance={event_accumulator.SCALARS: 0},
@@ -21,7 +27,9 @@ class TestEvents:
         return ea
 
     def check_scalars(self, scalars, logdir):
-        for event_file in os.listdir(logdir):
+        event_files = os.listdir(logdir)
+        assert event_files, f"no tensorboard event files under {logdir}"
+        for event_file in event_files:
             path = os.path.join(logdir, event_file)
             event_accumulator = self.reload_events(path)
             # make sure the scalars are in the event accumulator tags

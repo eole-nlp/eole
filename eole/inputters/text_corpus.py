@@ -2,6 +2,7 @@
 
 import os
 from eole.utils.logging import logger
+from eole.utils.misc import optional_dependency_error
 from eole.constants import CorpusName, CorpusTask
 from eole.transforms import TransformPipe
 from eole.inputters.text_utils import transform_bucket
@@ -162,7 +163,10 @@ class ParallelCorpus(object):
         Match the last '/field' to get the language / score field
         Potentially a config_name field between dataset_name and last field
         """
-        from datasets import load_dataset
+        try:
+            from datasets import load_dataset
+        except ImportError as error:
+            raise optional_dependency_error("Loading a Hugging Face dataset", "train", "datasets") from error
 
         parts = hf_string.replace("hf://", "").split("/")
         dataset_name = "/".join(parts[:2])
@@ -341,14 +345,10 @@ class ParallelCorpusIterator(object):
             example["cid_line_number"] = line_number
             example["cid"] = self.cid
             if "align" in example:
-                example["align"] = example["align"].split(" ")
+                example["align"] = example["align"].split()
             if example["tgt"] is not None:
                 example["tgt"] = example["tgt"]
-                if (
-                    len(example["src"]) == 0
-                    or len(example["tgt"]) == 0
-                    or ("align" in example and example["align"] == 0)
-                ):
+                if len(example["src"]) == 0 or len(example["tgt"]) == 0:
                     # empty example: skip
                     empty_msg = f"Empty line  in {self.cid}#{line_number}."
                     if self.skip_empty_level == "error":
@@ -530,7 +530,7 @@ def save_transformed_sample(config, transforms, n_sample=3):
     sample_path = os.path.join(config.save_data, "samples", CorpusName.SAMPLE)
     os.makedirs(sample_path, exist_ok=True)
     for c_name, c_iter in datasets_iterables.items():
-        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE))
+        dest_base = os.path.join(sample_path, "{}.{}".format(c_name, CorpusName.SAMPLE.value))
         with open(dest_base + ".src", "w", encoding="utf-8") as f_src, open(
             dest_base + ".tgt", "w", encoding="utf-8"
         ) as f_tgt:

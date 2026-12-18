@@ -1,4 +1,4 @@
-""" Report manager utility """
+"""Report manager utility"""
 
 import json
 import os
@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 import eole
+from eole.utils.misc import optional_dependency_error
 
 from eole.utils.logging import logger
 
@@ -112,7 +113,10 @@ def build_report_manager(config, gpu_rank):
 
     # TensorBoard
     if config.tensorboard and gpu_rank <= 0:
-        from torch.utils.tensorboard import SummaryWriter
+        try:
+            from torch.utils.tensorboard import SummaryWriter
+        except ImportError as error:
+            raise optional_dependency_error("TensorBoard logging", "train", "tensorboard") from error
 
         if getattr(config, "tensorboard_log_dir_dated", None) is None:
             config.tensorboard_log_dir_dated = config.tensorboard_log_dir + datetime.now().strftime("/%b-%d_%H-%M-%S")
@@ -183,10 +187,8 @@ class ReportMgrBase(object):
             report_stats(Statistics): updated Statistics instance.
         """
         if self.start_time < 0:
-            raise ValueError(
-                """ReportMgr needs to be started
-                                (set 'start_time' or use 'start()'"""
-            )
+            raise ValueError("""ReportMgr needs to be started
+                                (set 'start_time' or use 'start()'""")
 
         if step % self.report_every == 0:
             if multigpu:

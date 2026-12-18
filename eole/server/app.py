@@ -3,14 +3,14 @@
 from typing import List, Union
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Body
+from fastapi import FastAPI, Body, Response, status
 from pydantic import BaseModel, Field, model_validator
 
 import eole
 from eole.config.inference import DecodingConfig
 from eole.constants import DefaultTokens
 from eole.server.ui import register_ui
-from eole.server.model import Server
+from eole.server.model import Server, require_model
 from eole.server.lifecycle import ModelLifecycleMiddleware
 from eole.server.openai_chat import register_openai_chat
 from eole.server.anthropic import register_anthropic
@@ -134,7 +134,7 @@ def create_app(config_file):
 
 
 class AppRoutes:
-    """The app's own routes: model listing, unloading, health and native inference."""
+    """The app's own routes for models, health, readiness, and native inference."""
 
     def __init__(self, server):
         self.server = server
@@ -151,6 +151,7 @@ class AppRoutes:
         """
         Unload a specific model.
         """
+        require_model(self.server, model_id)
         await self.server.unload_model(model_id)
 
     def health(self):
@@ -160,6 +161,13 @@ class AppRoutes:
         out = {}
         out["status"] = STATUS_OK
         return out
+
+    async def ready(self, response: Response):
+        """Report whether required models are available to serve requests."""
+        ready, models = self.server.readiness()
+        if not ready:
+            response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
+        return {"status": "ready" if ready else "not_ready", "models": models}
 
     async def infer(
         self,
@@ -186,6 +194,7 @@ class AppRoutes:
         else:  # ChatRequest
             inputs = request.messages
         model_id = request.model
+        require_model(self.server, model_id)
         # automatically grab anything that is not model/inputs
         # (we could probably rely on pydantic model once properly implemented)
         non_settings_keys = ["inputs", "messages", "model"]
@@ -207,4 +216,5 @@ def register_app_routes(app, server):
     app.get("/models")(routes.models)
     app.post("/unload_model")(routes.unload_model)
     app.get("/health")(routes.health)
+    app.get("/ready", responses={503: {"description": "Required inference resources are unavailable"}})(routes.ready)
     app.post("/infer", response_model=TextResponse)(routes.infer)

@@ -6,9 +6,10 @@ import torch
 
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.constants import CorpusTask, DefaultTokens, ModelType, InferenceConstants
+from eole.inputters.audio_utils import load_audio
 from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
 from eole.utils.logging import init_logger
-from eole.utils.misc import get_device_type, configure_cuda_backends
+from eole.utils.misc import get_device_type, configure_cuda_backends, optional_dependency_error
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe
 from eole.predict import build_predictor  # moved to top-level (faster)
 
@@ -73,6 +74,10 @@ class InferenceEngine:
         else:
             scores, estims, preds = self.infer_file_parallel()
 
+        if getattr(self.config, "reranking", None) is not None:
+            from eole.predict.rerank import rerank_file
+
+            scores, estims, preds = rerank_file(self.config, scores, estims, preds)
         flatten_scores, flatten_estims, flatten_preds = self._flatten_results(scores, estims, preds)
         self._write_predictions_to_file(flatten_scores, flatten_estims, flatten_preds, self.config.output)
 
@@ -203,6 +208,39 @@ class InferenceEnginePY(InferenceEngine):
             self._initialize_single_process()
 
         self.logger.info("Build and loading model took %.2f sec." % (time() - t0))
+
+    @torch.inference_mode()
+    def align_audio(
+        self,
+        audio: str | os.PathLike | torch.Tensor,
+        text: str,
+        *,
+        language: str | None = None,
+        refine_word_timestamps: bool | None = None,
+    ) -> dict:
+        """Time a supplied transcript without running the transcription decoder.
+
+        Args:
+            audio: File path or mono floating-point waveform at the model's sample rate.
+            text: One transcript for the entire recording, in the spoken language.
+            language: Language code or 'auto'. Omit to use the configured language.
+            refine_word_timestamps: Override boundary refinement. False selects CTC-only timing.
+
+        Returns:
+            A dict with the original text, words in absolute seconds, alignment_error and unaligned_words.
+        """
+
+        if self.config.world_size > 1 or self.continuous is not None:
+            raise ValueError("Reference alignment requires a single-process, non-continuous engine.")
+        if not hasattr(self.predictor, "align_audio"):
+            raise ValueError("This model does not support reference transcript alignment.")
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Reference alignment requires a non-empty transcript.")
+        if isinstance(audio, (str, os.PathLike)):
+            audio = load_audio(os.fspath(audio), sample_rate=self.predictor.sample_rate)
+        if not isinstance(audio, torch.Tensor) or audio.ndim != 1 or not audio.is_floating_point():
+            raise ValueError("Expected an audio path or a mono floating-point waveform.")
+        return self.predictor.align_audio(audio, text, language=language, refine_word_timestamps=refine_word_timestamps)
 
     def start_continuous(self, **options):
         if self.config.world_size > 1 or self.continuous is not None:
@@ -711,7 +749,10 @@ class InferenceEngineCT2(InferenceEngine):
 
     def _build_ct2_predictor(self):
         """Build CT2 generator or translator."""
-        import ctranslate2
+        try:
+            import ctranslate2
+        except ImportError as error:
+            raise optional_dependency_error("The CTranslate2 backend", "ct2", "ctranslate2") from error
 
         if self.model_type == ModelType.DECODER:
             return ctranslate2.Generator(

@@ -3,7 +3,6 @@ import torch
 import eole.modules.attention.rmsnorm as rmsnorm_module
 from eole.modules.attention.rmsnorm import RMSNorm, GemmaRMSNorm
 
-
 """
 Expected results
 

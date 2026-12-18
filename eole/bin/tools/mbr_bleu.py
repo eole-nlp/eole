@@ -5,7 +5,6 @@ import sacrebleu
 import codecs
 from eole.bin import BaseBin
 
-
 # Let's say you have a source file with N sentences in SL - eg: source.sl
 # Translate your file in TL with the -n_best nbest options nbest being
 # then number of hypotheses and output the target to -output target.nbest.tl

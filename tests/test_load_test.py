@@ -10,8 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 class TestLoadTestImports(unittest.TestCase):
     def test_cli_and_converters_import_without_aiohttp(self):
-        script = textwrap.dedent(
-            """
+        script = textwrap.dedent("""
             import importlib.abc
             import sys
 
@@ -38,8 +37,7 @@ class TestLoadTestImports(unittest.TestCase):
                 main()
             except SystemExit as error:
                 assert error.code == 0, error.code
-            """
-        )
+            """)
         result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=60)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

@@ -1,5 +1,5 @@
 """
-    Code taken and adapted from https://github.com/FranxYao/chain-of-thought-hub
+Code taken and adapted from https://github.com/FranxYao/chain-of-thought-hub
 """
 
 import json
@@ -13,7 +13,6 @@ from eole.bin import BaseBin
 from eole.config.cli import add_config_args, config_from_args, read_config_file
 from eole.config.run import PredictConfig
 from eole import ROOT_DIR
-
 
 TASKS = [
     "abstract_algebra",
@@ -128,7 +127,12 @@ def gen_prompt(train_df, subject, k=-1):
 
 
 def evaluate(args, data_dir):
-    import pandas as pd
+    try:
+        import pandas as pd
+    except ImportError as error:
+        raise ImportError(
+            "The MMLU evaluation script requires pandas. Install it with: python -m pip install pandas"
+        ) from error
 
     logger = init_logger(args.log_file)
     set_random_seed(args.seed, use_gpu(args))

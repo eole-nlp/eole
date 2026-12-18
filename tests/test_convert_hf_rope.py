@@ -1,7 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
-from eole.bin.convert.convert_HF import build_config_dict
+from eole.models.hf_config import build_config_dict
 from eole.config.models import VisionEncoderConfig
 
 

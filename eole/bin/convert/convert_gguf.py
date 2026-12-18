@@ -740,7 +740,7 @@ _QK_NORM_ARCHS = frozenset("qwen3 qwen3moe qwen35 gemma3 deepseek2".split())
 # a dequantized buffer that has 8192*in_features elements.
 _Q_GATING_ARCHS = frozenset("qwen35".split())
 # Architectures that use Gemma-style RMS norm (scaled by 1 + weight, not just
-# weight).  Must match HF_mappings.LN_TABLE.
+# weight).  Must match eole.models.hf_mappings.LN_TABLE.
 _GEMMA_RMS_ARCHS = frozenset("gemma2 gemma3 qwen35 qwen35moe".split())
 
 # Qwen3.5 MRoPE frequency sections do not change split-half coordinate pairing.

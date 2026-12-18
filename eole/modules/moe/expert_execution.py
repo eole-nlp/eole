@@ -211,7 +211,10 @@ class ResidentExpertExecutor(ExpertExecutor):
         quant_type = detect_expert_quant_type(self.experts)
 
         if quant_type == "fp16":
-            if type(self.experts[0].gate_up_proj) is torch.nn.Linear:
+            expert = self.experts[0]
+            # The fused W1 kernel requires a gated SiLU MLP. Other MLPs
+            # use the existing expert forward with their configured activation.
+            if expert.model_config.mlp_activation_fn == "gated-silu" and type(expert.gate_up_proj) is torch.nn.Linear:
                 self._maybe_fused_moe_weights(device, dtype)
 
         elif quant_type == "gptq":

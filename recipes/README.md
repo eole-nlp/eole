@@ -30,11 +30,12 @@ below for the model, commands, and expected output.
 |---|---|
 | Default translation workspace for text, documents, subtitles and glossaries | [Hy-MT2-7B](translation/README.md) |
 | Serve the original Hunyuan-MT-7B checkpoint through the API | [Hunyuan-MT-7B](hunyuan/README.md) |
+| TranslateGemma 4B text conversion and greedy parity check | [TranslateGemma](translategemma/README.md) |
 | NLLB conversion and translation | [NLLB](nllb/README.md) |
 | Ask questions about local documents and inspect cited passages | [Knowledge (RAG)](rag/README.md) |
 | Image understanding | [Pixtral](pixtral/README.md), [Qwen3.5](qwen35/README.md) |
 | OCR and document extraction | [HunyuanOCR](hunyuanocr/README.md), [DeepSeek-OCR](deepseekocr/README.md) |
-| Speech recognition and timestamps | [Whisper](whisper/README.md) |
+| Speech recognition and timestamps | [Whisper](whisper/README.md), [Cohere Transcribe 2 and Nano](cohere_asr_v2/README.md) |
 
 ## Training and fine-tuning
 
@@ -51,11 +52,24 @@ below for the model, commands, and expected output.
 | Workflow | Recipe |
 |---|---|
 | Native COMET, KIWI, XCOMET, MetricX; training validation and custom scorers | [Scoring overview](scoring/README.md) |
-| Smoke-test conversion, generation, and MMLU | [Model validator](model-validator/README.md) |
+| Smoke-test generation or native COMET scoring at a pinned checkpoint revision | [Model validator](model-validator/README.md) |
 | Python code generation graded by executable tests | [LiveCodeBench](livecodebench/README.md) |
 | Knowledge benchmark with a small Qwen model | [MMLU](mmlu/README.md) |
 | GPT-2 inference and HellaSwag reference results | [GPT-2](gpt2/README.md) |
 | Reproduce inference measurements | [Generation benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) |
+
+## Recipe validation
+
+Run `python tests/test_recipes.py recipes` from the repository root to check
+`.yaml` and `.yml` configs, including nested recipes. It reports each file
+as a server, training, prediction, benchmark, or fragment config. The
+`*-valid-metrics.yaml` files are tested as training overrides, and the Whisper
+evaluation config is tested with the inputs its runner supplies.
+
+This check validates configuration without downloading checkpoints or running
+inference. The PR workflow runs the WMT17 CPU recipe separately as a smoke
+test. See the [model and hardware guide](../docs/model-compatibility.md) for
+links to published checkpoint runs and evaluation results.
 
 ## Contributing a recipe
 

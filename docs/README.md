@@ -4,7 +4,8 @@ The website combines three sources:
 
 - `docusaurus_tsx/docs`: handwritten quickstart, concepts, and FAQs.
 - `source`: Sphinx configuration/API references generated from Python objects.
-- Repository README, contributing guide, recipes, and `docs/*.md` guides.
+- Repository README, contributing guide, recipes, and `docs/*.md` guides. The
+  historical recipe audit and MTP implementation review stay in the repository.
 
 Use a Python environment with Eole's dependencies, Node.js 20 or newer, and
 Corepack. Run from the repository root:

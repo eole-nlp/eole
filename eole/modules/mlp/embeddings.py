@@ -1,4 +1,4 @@
-""" Embeddings module """
+"""Embeddings module"""
 
 import math
 import torch
@@ -185,7 +185,7 @@ class Embeddings(nn.Module):
             PositionEncodingType.SinusoidalInterleaved,
             PositionEncodingType.SinusoidalConcat,
         ]:
-            emb = self.pe(emb, step)
+            emb = self.pe(emb, (step or 0) + (self.position_shift or 0))
 
         if self.normalize:
             normalizer = torch.tensor(self.word_vec_size**0.5, dtype=emb.dtype, device=emb.device)
@@ -305,9 +305,7 @@ def prepare_pretrained_embeddings(config, vocabs):
     ):
         return
 
-    assert (
-        config.save_data
-    ), "-save_data is required when using \
+    assert config.save_data, "-save_data is required when using \
         pretrained embeddings."
 
     vocs = []

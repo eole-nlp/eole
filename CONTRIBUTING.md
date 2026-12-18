@@ -1,18 +1,81 @@
 # Contributors
 
-EOLE is a community developed project and we love developer contributions.
+You can contribute a recipe, report a model compatibility issue, improve the
+docs, or change the toolkit. For a question about setup or usage, start a
+[discussion](https://github.com/eole-nlp/eole/discussions). For a reproducible
+bug, [open an issue](https://github.com/eole-nlp/eole/issues/new/choose) with
+the Eole version, command or config, and error output.
+
+## Your first pull request
+
+- **Docs or recipes** · Update the Markdown beside the config or example it
+  describes. Follow the [documentation build guide](docs/README.md)
+  to preview the site and check links.
+- **Toolkit or workspace code** · Use the [architecture map](docs/ARCHITECTURE.md)
+  to find where a model, backend, or endpoint belongs. Run the contributor checks
+  below before opening your PR.
 
 ## Guidelines
-Start with the [architecture map](docs/ARCHITECTURE.md): it describes the package
-layout, the import direction each layer may use, and where a new model, backend or
-endpoint belongs.
 
-Before sending a PR, please do this checklist first:
+### Run the contributor checks
 
-- Please run `tests/pull_request_check.sh` and fix any errors. When adding new functionality, also add tests to this script. Included checks:
-    1. black and flake8 check for coding style;
-    2. unittest;
-    3. continuous integration tests listed in `.github/workflows/push.yml`.
+The shared check uses the same Linux x86-64 and Python 3.12 setup as CI.
+Install FFmpeg first (for example, `sudo apt-get install ffmpeg` on Ubuntu).
+For a fresh CPU environment, run these commands from the repository root:
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16" torchcodec
+EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
+bash tests/check.sh
+```
+
+The same `bash tests/check.sh` command runs in CI. It checks formatting with Black, lints with
+flake8, runs pytest with GPUs hidden, and validates recipe configs. The end-to-end CPU journeys
+are part of the suite: the WMT17 quickstart (BPE, vocabulary, a 600-step smoke training,
+prediction, and sacrebleu scoring, `tests/test_quickstart.py`), the tiny training matrix
+(architecture and position-encoding variants, decoder-only language modelling, and `train_from`
+resumes with a grown vocabulary, `tests/test_training_journeys.py`), and the prediction journeys
+over the checked-in test models, including the py and ctranslate2 inference engines
+(`tests/test_prediction_journeys.py`, `tests/test_inference_engines.py`), and the tool journeys
+over the checkpoint utilities (`tests/test_tools_journeys.py`). They are marked `cpu_journey`
+so the GPU suite skips them. Add tests under `tests/` alongside changes to the
+behavior they cover.
+
+The [PR workflow](.github/workflows/push.yml) also runs the minimal-install check and builds
+the documentation website; its test job runs no hand-written shell steps anymore, everything
+goes through `bash tests/check.sh`. See
+[GPU CI](.github/workflows/continuous_gpu.yml) for CUDA-specific checks.
+
+### Run GPU checks for a reviewed PR
+
+The [Continuous decoder GPU tests workflow](.github/workflows/continuous_gpu.yml)
+requires a self-hosted Linux x64 runner labelled `gpu`, a CUDA toolkit, and a
+Python environment with matching PyTorch, FlashAttention and FLA. Set the
+repository variable `EOLE_GPU_CI=true` to enable automatic runs for eligible
+same-repository PRs. Fork PRs use manual dispatch after maintainer review.
+
+From the upstream repository's **Actions** tab, choose **Continuous decoder GPU
+tests**, select **Run workflow** on the default branch, and enter the upstream
+PR number and the exact 40-character SHA you reviewed. With GitHub CLI, use
+`--ref main` for the workflow definition and `source_ref` for the code to test:
+
+```bash
+gh workflow run continuous_gpu.yml --repo eole-nlp/eole --ref main \
+  -f pull_request_number="$pr_number" -f source_ref="$reviewed_sha"
+```
+
+The workflow checks the PR head against the reviewed SHA before building native
+ops or running tests. If the PR head changed, review the new commit before
+dispatching again. The run summary records the checked-out SHA, visible GPUs,
+PyTorch and CUDA build versions, and the GPU suite outcome. The workflow collects
+`tests/test_*.py` and uses `EOLE_REQUIRE_GPU_TESTS=1` to enforce required GPU
+prerequisites. See the [Triton parity matrix](eole/triton/README.md) for what
+the kernel checks exercise and which cases require Blackwell.
+
+### Code changes
+
 - When adding/modifying class constructor, please make the arguments as same naming style as its superclass in PyTorch.
 - If your change is based on a paper, please include a clear comment and reference in the code (more on that below).
 

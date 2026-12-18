@@ -91,6 +91,34 @@ class TestAudioUtils(unittest.TestCase):
         self.assertTrue(torch.isfinite(log_mel).all())
         self.assertGreater(log_mel.std().item(), 0.0)
 
+    def test_log_mel_spectrogram_batched_matches_single(self):
+        mel_transform = MelSpectrogram(
+            sample_rate=16000,
+            n_fft=400,
+            hop_length=160,
+            n_mels=80,
+            power=2.0,
+            norm="slaney",
+            mel_scale="slaney",
+            f_max=8000.0,
+        )
+        generator = torch.Generator().manual_seed(1)
+        loud = torch.randn(30 * 16000, generator=generator) * 0.2
+        quiet = torch.randn(30 * 16000, generator=generator) * 0.02
+
+        batched = log_mel_spectrogram(torch.stack([loud, quiet]), mel_transform, n_frames=3000)
+        singles = [
+            log_mel_spectrogram(loud, mel_transform, n_frames=3000),
+            log_mel_spectrogram(quiet, mel_transform, n_frames=3000),
+        ]
+
+        self.assertEqual(tuple(batched.shape), (2, 80, 3000))
+        # Per-clip peak normalization: the quiet clip must not follow the loud
+        # clip's maximum, and each row equals its own single-clip transform.
+        for row, single in zip(batched, singles):
+            self.assertTrue(torch.allclose(row, single, atol=1e-6))
+        self.assertFalse(torch.allclose(batched[0].max(), batched[1].max()))
+
     def test_mel_spectrogram_supported_options(self):
         audio = torch.zeros(16000)
         mel_transform = MelSpectrogram(
@@ -115,3 +143,14 @@ class TestAudioUtils(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_padded_mels_match_independent_clips():
+    tone = torch.zeros(480000)
+    tone[:16000] = 0.5 * torch.sin(torch.arange(16000) * 440 * torch.pi / 8000)
+    clips = torch.stack([tone, tone * 0.001, torch.zeros_like(tone)])
+    for bins in (80, 128):
+        transform = MelSpectrogram(n_mels=bins, hop_length=160, norm="slaney", mel_scale="slaney")
+        actual = log_mel_spectrogram(clips, transform, 3000)
+        expected = torch.stack([log_mel_spectrogram(x, transform, 3000) for x in clips])
+        torch.testing.assert_close(actual, expected)

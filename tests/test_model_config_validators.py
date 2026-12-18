@@ -25,6 +25,7 @@ MODEL_CONFIGS = (
     models.TransformerLMModelConfig,
     models.VisionTransformerLMModelConfig,
     models.WhisperModelConfig,
+    models.CohereASRV2ModelConfig,
     models.TransformerEncoderModelConfig,
     models.TransformerEncoderScorerModelConfig,
     models.TransformerEncoderDecoderScorerModelConfig,

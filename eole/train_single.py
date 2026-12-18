@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 """Training on a single process."""
+
 import torch
 import sys
 from dataclasses import dataclass
@@ -211,23 +212,12 @@ def main(config: TrainConfig, device_id: int):
         device_id=device_id,
     )
 
-    if context.config.training.torch_compile:
-        torch._dynamo.config.cache_size_limit = 16
-        model = torch.compile(model, dynamic=True)
-
     model.count_parameters(log=logger.info)
 
     logger.info(f" * src vocab size = {len(context.vocabs['src'])}")
     logger.info(f" * tgt vocab size = {len(context.vocabs['tgt'])}")
 
-    # Build optimizer
-    optim = Optimizer.from_config(model, context.config, metadata=context.metadata)
-
-    # Build model saver
-    model_saver = build_model_saver(context.config, model, context.vocabs, optim, device_id, context.transforms)
-
-    # Build trainer
-    trainer = build_trainer(context.config, device_id, model, context.vocabs, optim, model_saver=model_saver)
+    trainer = _build_model_trainer(context, device_id, model)
 
     # Build data iterators
     offset, stride = _calculate_parallel_params(device_id, context.config.training)
@@ -258,6 +248,18 @@ def main(config: TrainConfig, device_id: int):
         context.config.training.valid_steps,
         context.config.training.save_checkpoint_steps,
     )
+
+
+def _build_model_trainer(context: TrainingContext, device_id: int, model):
+    # Keep original parameter names for optimizer groups and checkpoints.
+    optim = Optimizer.from_config(model, context.config, metadata=context.metadata)
+    model_saver = build_model_saver(context.config, model, context.vocabs, optim, device_id, context.transforms)
+
+    if context.config.training.torch_compile:
+        torch._dynamo.config.cache_size_limit = 16
+        model = torch.compile(model, dynamic=True)
+
+    return build_trainer(context.config, device_id, model, context.vocabs, optim, model_saver=model_saver)
 
 
 def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_checkpoint_steps):

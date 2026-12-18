@@ -8,7 +8,7 @@ Set compute, batching, optimizer, and worker options under `training:`;
 * Use `compute_dtype: bf16` or `fp16` for mixed precision training
 * Use `batch_size_multiple: 8`
 * Use `vocab_size_multiple: 8`
-* Depending on the number of GPUs, use `num_workers: 4` (for 1 GPU) or `num_workers: 2` (for multiple GPUs)
+* Tune `num_workers` for the CPU, transforms, and GPUs on your host. Compare throughput with the same data and batch settings.
 * To avoid averaging checkpoints you can use the "during training" average decay system
 * For pure BF16 training (lower memory footprint), use `compute_dtype: bf16` with `use_amp: false` and `optim: adamw` — this leverages [Kahan Summation](https://optimi.benjaminwarner.dev/kahan_summation/) for stable updates
 

@@ -16,7 +16,7 @@ from eole.modules.mlp.lora import (
 )
 from torch.nn.utils import skip_init
 from torch.nn.init import xavier_uniform_, zeros_, uniform_, normal_
-from eole.utils.misc import get_device
+from eole.utils.misc import get_device, sequence_mask
 from eole.inputters.inputter import dict_to_vocabs
 from eole.config.inference import InferenceConfig
 
@@ -28,13 +28,14 @@ from eole.constants import DefaultTokens, LayerNormFP32, TORCH_DTYPES
 from eole.modules.mlp.embeddings import Embeddings, RobertaEmbeddings
 from eole.models.checkpoint_io import CheckpointLoader
 from eole.models.model_saver import get_metadata
+from eole.modules.alignment.heads import AudioAlignmentHead
 from eole.modules.mlp.estimator import FeedForward
 from eole.modules.mlp.representation import LayerwiseAttention, RepresentationExtractor
 
 from eole.modules.speculation.mtp import MTPHead
 
 from eole.encoders.vision import VisionEncoder
-from eole.encoders.audio import AudioEncoder
+from eole.encoders.encoder import AudioEncoderBase
 
 
 @dataclass
@@ -194,9 +195,12 @@ class BaseModel(nn.Module):
         self.estimator_type = kwargs.get("estimator_type", "average")
         self.hidden_size = kwargs.get("hidden_size", None)
         self.share_decoder_embeddings = False
-        if self.encoder is not None and self.src_emb is None:
-            if not isinstance(self.encoder, (VisionEncoder, AudioEncoder)):
-                raise ValueError("An Encoder needs source Embeddings")
+        if (
+            self.encoder is not None
+            and self.src_emb is None
+            and not isinstance(self.encoder, (VisionEncoder, AudioEncoderBase))
+        ):
+            raise ValueError("An Encoder needs source Embeddings")
         if self.decoder is not None and self.tgt_emb is None:
             raise ValueError("A Decoder needs target Embeddings")
         if self.encoder is None and self.decoder is None:
@@ -2134,13 +2138,15 @@ class VisionEncoderDecoderModel(MTPDraftingMixin, BaseModel):
 
 
 class AudioEncoderDecoderModel(BaseModel):
-    """AudioEncoderDecoderModel for Whisper-style speech-to-text models.
+    """AudioEncoderDecoderModel for speech-to-text models.
 
     Audio encoder (no src_emb) + text decoder with cross-attention.
     See :class:`~eole.models.BaseModel` for options."""
 
     def __init__(self, **kwargs):
         super(AudioEncoderDecoderModel, self).__init__(**kwargs)
+        self.encoder_projection = kwargs.get("encoder_projection")
+        self.alignment_head = kwargs.get("alignment_head")
         self.tgt_shift = 1
         self.tgt_pad_idx = self.tgt_emb.word_padding_idx
         if self.encoder is None or self.decoder is None:
@@ -2158,29 +2164,50 @@ class AudioEncoderDecoderModel(BaseModel):
         )
         model_config.decoder.with_cross_attn = True
         decoder = build_decoder(model_config, running_config=running_config)
+        projection = None
+        if model_config.encoder.hidden_size != model_config.decoder.hidden_size:
+            projection = nn.Linear(model_config.encoder.hidden_size, model_config.decoder.hidden_size, bias=False)
+        alignment = getattr(model_config, "alignment_head", None)
         return cls(
             encoder=encoder,
             decoder=decoder,
             tgt_emb=tgt_emb,
+            encoder_projection=projection,
+            alignment_head=AudioAlignmentHead(model_config.encoder, alignment) if alignment else None,
             add_estimator=model_config.add_estimator,
             hidden_size=model_config.decoder.hidden_size,
         )
 
+    def _prepare_for_inference(self, running_config):
+        super()._prepare_for_inference(running_config)
+        if self.alignment_head is not None:
+            for name in self.alignment_head.state_dict():
+                if f"alignment_head.{name}" not in self._last_loaded_checkpoint_keys:
+                    raise ValueError(f"Missing alignment_head.{name}; reconvert the audio checkpoint.")
+            # Keep only the small boundary network in FP32, not the entire CTC vocabulary.
+            self.alignment_head.boundary.float()
+
+    def encode_for_alignment(self, features, lengths, *, refine):
+        """Return only the encoder states required to time a supplied transcript."""
+        layers = self.alignment_head.required_layers(refine)
+        _, hidden = self.encoder(features, lengths=lengths, return_layers=layers, layers_only=True)
+        return hidden
+
+    def encode_audio(self, features, lengths, *, with_alignment=False, refine_alignment=True):
+        """Return decoder memory, valid lengths and optional unprojected alignment states."""
+        layers = self.alignment_head.required_layers(refine_alignment) if with_alignment else ()
+        enc_out, hidden = self.encoder(features, lengths=lengths, return_layers=layers)
+        if self.encoder_projection is not None:
+            enc_out = self.encoder_projection(enc_out)
+        return enc_out, self.encoder.output_lengths(lengths, enc_out), hidden
+
     def forward(self, src, tgt, src_len, with_align=False, **kwargs):
         """Forward pass: encode mel features, decode with cross-attention."""
-        # src is mel spectrogram (batch, num_mels, time) - no embedding needed
-        enc_out, _ = self.encoder(src)
+        enc_out, src_len, _ = self.encode_audio(src, src_len)
         dec_in = tgt[:, :-1]
         tgt_pad_mask = dec_in.eq(self.tgt_pad_idx).unsqueeze(1)
 
-        # Audio input is fixed-length (zero-padded to chunk_length before mel) — no padding mask needed
-        src_pad_mask = torch.zeros(
-            enc_out.size(0),
-            1,
-            enc_out.size(1),
-            device=enc_out.device,
-            dtype=torch.bool,
-        )
+        src_pad_mask = sequence_mask(src_len, enc_out.size(1)).unsqueeze(1)
         dec_out, attns = self.decoder(
             self.tgt_emb(dec_in),
             enc_out=enc_out,

@@ -5,6 +5,32 @@ judgments. XCOMET accepts optional references. Kiwi uses the source and
 hypothesis. The [published checkpoints](https://huggingface.co/collections/eole-nlp/eole-comet)
 and [release results](RESULTS.md) cover five Unbabel starting models.
 
+## Score translations with native Eole
+
+Use [XCOMET-XXL WMT26](https://huggingface.co/eole-nlp/xcomet26-xxl-eole-fp16)
+directly from its Eole-format Hugging Face repository. Provide a source
+sentence and its machine translation on corresponding lines in the input files.
+This example runs in FP16 on GPU 0 with one input segment per batch.
+
+```bash
+eole predict \
+  --model_path eole-nlp/xcomet26-xxl-eole-fp16 \
+  --gpu_ranks 0 --compute_dtype fp16 --self_attn_backend pytorch \
+  --batch_type sents --batch_size 1 \
+  --src source.txt --tgt translation.txt --output scores.txt --with_score
+```
+
+Add `--ref reference.txt` to score with human references. The command writes
+one scalar score per line. Higher scores indicate better predicted translation
+quality. Compare scores using the same checkpoint and reference mode.
+
+The FP16 weight file is about 21.4 GB on disk. Allow additional GPU memory for
+inference, which depends on the segment lengths and batching. For a smaller
+reference-free scorer, use
+[COMET-KIWI WMT26](https://huggingface.co/eole-nlp/wmt26-cometkiwi-eole-fp16)
+with the same inputs and omit `--ref`. See the [release results](RESULTS.md)
+for held-out quality evaluation and native score agreement checks.
+
 ## Prepare judgments
 
 Use the extracted [MT Metrics Eval archive](https://github.com/google-research/mt-metrics-eval)

@@ -5,6 +5,7 @@ setup.py for eole.
 csrc/ is fully self-contained.
 
 """
+
 from os import path, environ
 from setuptools import setup, find_packages
 
@@ -13,6 +14,14 @@ with open(path.join(this_directory, "README.md"), encoding="utf-8") as f:
     long_description = f.read()
 
 EOLE_CSRC = path.join(this_directory, "csrc")
+
+# Variant wheels for one PyTorch / CUDA combination carry a local version tag
+# so they coexist with the pure-Python PyPI wheel of the same release, for
+# example "0.7.1+cu132torch215". PyPI and source installs leave it empty. The
+# same build can pin the torch requirement to the ABI it compiled against;
+# the default keeps the documented torch window.
+_VERSION = "0.7.1" + environ.get("EOLE_WHEEL_LOCAL_VERSION", "")
+_TORCH_REQUIREMENT = environ.get("EOLE_WHEEL_TORCH_REQUIREMENT", ">=2.14.1,<2.16")
 
 
 def get_ext_modules_and_cmdclass():
@@ -87,12 +96,22 @@ def get_ext_modules_and_cmdclass():
 
 ext_modules, cmdclass = get_ext_modules_and_cmdclass()
 
+# Optional dependency stacks: each extra restores one optional feature, and
+# "all" installs every stack at once, derived so it cannot drift from them.
+OPTIONAL_STACKS = {
+    "train": ["datasets", "tensorboard>=2.18.0"],
+    "transforms": ["spacy", "pyahocorasick", "fasttext-wheel", "rapidfuzz"],
+    "ct2": ["ctranslate2>=4,<5"],
+    "audio": ["torchcodec"],
+}
+OPTIONAL_ALL = sorted({dependency for stack in OPTIONAL_STACKS.values() for dependency in stack})
+
 setup(
     name="eole",
     description="Open language modeling toolkit based on PyTorch",
     long_description=long_description,
     long_description_content_type="text/markdown",
-    version="0.6.8",
+    version=_VERSION,
     packages=find_packages(exclude=["tests", "tests.*"]),
     license_files=["LICENSE.md", "licenses/dflash-MIT.txt", "licenses/vllm-Apache-2.0.txt"],
     package_data={"eole.server": ["web/*"]},
@@ -102,29 +121,24 @@ setup(
     python_requires=">=3.11",
     install_requires=[
         "configargparse",
-        "ctranslate2>=4,<5",
         "fastapi",
-        "fasttext-wheel",
         "huggingface_hub",
-        "datasets",
+        "httpx>=0.27,<1",
         "numpy>=2.0",
-        "pandas",
-        "protobuf==7.36.2",
-        "pyahocorasick",
+        # The generated sentencepiece_model_pb2.py loads across the protobuf 7.x
+        # line (verified from 7.36.2 up); accept the range instead of an exact
+        # pin so Eole does not fight other packages in the environment.
+        "protobuf>=7.36.2,<8",
         "pyonmttok>=1.38.1,<2",
         "pyyaml",
-        "rapidfuzz",
         "rich",
         "sacrebleu",
         "safetensors",
         "sentencepiece>=0.1.94,<=0.2.2",
-        "six",
-        "spacy",
         "subword-nmt>=0.3.7",
-        "tensorboard>=2.18.0",
-        "tokenizers",
-        "torch>=2.14.1,<2.16",
-        "torchcodec",
+        # 1.0 removed Tokenizer.encode, decode and enable_truncation.
+        "tokenizers<1",
+        f"torch{_TORCH_REQUIREMENT}",
         "torch-optimi",
         "uvicorn",
         "waitress",
@@ -145,10 +159,13 @@ setup(
         ],
         "wer": ["jiwer>=3.0", "whisper-normalizer>=0.1"],
         "trackio": [
-            "trackio>=0.38.1,<0.46.0",
+            "trackio>=0.38.1,<0.48.0",
             "nvidia-ml-py>=12.0.0; sys_platform != 'darwin'",
             "psutil>=5.9.0",
         ],
+        # The optional stacks defined above, plus their union as "all".
+        **OPTIONAL_STACKS,
+        "all": OPTIONAL_ALL,
     },
     entry_points={"console_scripts": ["eole=eole.bin.main:main"]},
 )

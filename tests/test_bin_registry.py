@@ -16,7 +16,7 @@ from eole.bin.main import build_parser
 BIN_DIR = Path(eole.__file__).resolve().parent / "bin"
 
 # Modules under eole/bin/*/ that hold shared code instead of a command.
-LIBRARY_MODULES = {"base", "HF_mappings", "compressed_tensors"}
+LIBRARY_MODULES = {"base", "compressed_tensors"}
 
 
 def command_module_path(command):

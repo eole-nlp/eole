@@ -482,6 +482,9 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
     decoder_type: Literal["transformer"] = Field(
         default="transformer", description="Decoder layer type. Pins this config to the ``transformer`` decoder."
     )
+    cross_attn_heads_kv: int | None = Field(
+        default=None, gt=0, description="Number of cross-attention KV heads, if different from self-attention."
+    )
     layer_loop: LoopedDecoderConfig | None = Field(
         None, description="Enable the looped shared-layer stack with cross-pass gates."
     )
@@ -649,6 +652,65 @@ class AudioEncoderConfig(TransformerConfig, EncoderConfig):
         return "audio"
 
 
+class ConformerEncoderConfig(TransformerConfig, EncoderConfig):
+    encoder_type: Literal["conformer"] = Field(default="conformer", description="FastConformer audio encoder.")
+    num_mel_bins: int = Field(default=128, gt=0, description="Number of input mel bins.")
+    subsampling_channels: int = Field(default=256, gt=0, description="Channels in the convolutional subsampler.")
+    subsampling_factor: Literal[8] = Field(default=8, description="Time reduction from three stride-two convolutions.")
+    conv_kernel_size: int = Field(default=9, gt=0, description="Odd kernel width of the depthwise convolution.")
+    convolution_bias: bool = Field(default=True, description="Add biases in each Conformer convolution block.")
+    feed_forward_residual_scale: float = Field(default=0.5, description="Residual weight of each feed-forward block.")
+
+    @field_validator("conv_kernel_size")
+    @classmethod
+    def _odd_kernel_size(cls, size):
+        if size % 2 == 0:
+            raise ValueError("Conformer convolution requires an odd kernel size.")
+        return size
+
+    @property
+    def data_type(self) -> str:
+        return "audio"
+
+
+class AudioChunkingConfig(Config):
+    strategy: Literal["energy"] = Field(default="energy", description="Split recordings at low-energy boundaries.")
+    search_window_seconds: float = Field(default=5.0, ge=0, description="Seconds to search before the chunk limit.")
+    energy_window_samples: int = Field(default=1600, gt=0, description="Samples per RMS energy measurement.")
+
+
+class AudioAlignmentConfig(Config):
+    """Encoder taps, CTC classes and mel-frame word boundary refinement."""
+
+    word_timestamp_layer: int = Field(ge=0, description="Zero-based encoder block for CTC emissions.")
+    word_boundary_layer: int = Field(ge=0, description="Zero-based encoder block for boundary refinement.")
+    vocab_size: int = Field(gt=1, description="Number of CTC classes including the blank.")
+    word_start_token: str = Field(default="▁", min_length=1, max_length=1, description="Word marker and CTC blank.")
+    hidden_size: int = Field(gt=0, description="Width of the word boundary network.")
+    kernel_size: int = Field(gt=0, description="Odd width of the boundary convolutions.")
+    word_boundary_dilations: list[int] = Field(min_length=1, description="Dilation of each boundary block.")
+    word_boundary_window_frames: int = Field(ge=0, description="Search radius around each coarse CTC boundary.")
+    word_boundary_penalty: float = Field(ge=0, description="Cost per frame away from a CTC boundary.")
+    word_boundary_min_duration_frames: int = Field(gt=0, description="Minimum refined word length in mel frames.")
+
+    @model_validator(mode="after")
+    def validate_convolutions(self):
+        if self.kernel_size % 2 == 0 or min(self.word_boundary_dilations) < 1:
+            raise ValueError("Word boundary convolutions require an odd kernel and positive dilations.")
+        return self
+
+
+class AudioFeatureConfig(Config):
+    chunking: AudioChunkingConfig = Field(default_factory=AudioChunkingConfig, description="Long recording splits.")
+    sample_rate: int = Field(default=16000, gt=0, description="Audio sample rate in Hz.")
+    chunk_length: float = Field(default=35, gt=0, description="Maximum chunk duration in seconds.")
+    n_fft: int = Field(default=512, gt=0, description="FFT size for mel features.")
+    win_length: int = Field(default=400, gt=0, description="Hann window length in samples.")
+    hop_length: int = Field(default=160, gt=0, description="Samples between successive feature frames.")
+    preemphasis: float = Field(default=0.97, description="Pre-emphasis filter coefficient.")
+    dither: float = Field(default=1e-5, ge=0, description="Standard deviation of the waveform dither noise.")
+
+
 class VisionEncoderConfig(TransformerConfig, EncoderConfig):
     """
     Based on mistral-community/pixtral-12b, might evolve later.
@@ -747,6 +809,7 @@ class BaseModelConfig(Config):
             MeanEncoderConfig,
             VisionEncoderConfig,
             AudioEncoderConfig,
+            ConformerEncoderConfig,
         ]
         | None
     ) = Field(
@@ -1003,13 +1066,14 @@ class BaseModelConfig(Config):
     def _validate_model_config(self):
         self.update_model_opts()
 
-        # encoder and decoder should be same sizes
-        if self.encoder is not None and self.decoder is not None:
-            if isinstance(self.encoder, (VisionEncoderConfig, AudioEncoderConfig)):
-                pass
-            else:
-                if self.encoder.hidden_size != self.decoder.hidden_size:
-                    raise ValueError("The encoder and decoder must have the same hidden size for seq2seq models.")
+        # Audio and vision encoders may project their states to the decoder width.
+        if (
+            self.encoder is not None
+            and self.decoder is not None
+            and self.encoder.data_type == "text"
+            and self.encoder.hidden_size != self.decoder.hidden_size
+        ):
+            raise ValueError("The encoder and decoder must have the same hidden size for seq2seq models.")
 
         if self.share_embeddings:
             if self.encoder is None or self.decoder is None:
@@ -1109,6 +1173,27 @@ class VisionTransformerLMModelConfig(TransformerConfig, BaseModelConfig):
         return self.encoder.patch_size
 
 
+class CohereASRV2ModelConfig(TransformerConfig, BaseModelConfig):
+    """Cohere Transcribe 2 and Nano: FastConformer with a prompted text decoder."""
+
+    architecture: Literal["cohere_asr_v2"] = Field(default="cohere_asr_v2", description="Cohere Transcribe 2 model.")
+    audio_features: AudioFeatureConfig = Field(description="Log-mel feature extraction and chunking settings.")
+    alignment_head: AudioAlignmentConfig | None = Field(default=None, description="Native word timestamp heads.")
+    decoder_prompt: list[str] = Field(min_length=1, description="Prompt tokens including the decoder start token.")
+    languages: list[str] = Field(description="Language codes accepted by the transcription prompt.")
+    auto_language_token: str = Field(description="Language slot value for automatic language recognition.")
+
+    _architecture_name: ClassVar[str] = "cohere_asr_v2"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("conformer", "transformer")
+
+    @model_validator(mode="after")
+    def validate_alignment_layers(self):
+        head = self.alignment_head
+        if head is not None and max(head.word_timestamp_layer, head.word_boundary_layer) >= self.encoder.layers:
+            raise ValueError("Word alignment layers must be within the encoder stack.")
+        return self
+
+
 class WhisperModelConfig(TransformerConfig, BaseModelConfig):
     """Configuration for Whisper speech-to-text models."""
 
@@ -1139,6 +1224,17 @@ class WhisperModelConfig(TransformerConfig, BaseModelConfig):
 
     _architecture_name: ClassVar[str] = "whisper"
     _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("audio", "transformer")
+
+    @model_validator(mode="after")
+    def _bound_decoder_positions(self):
+        # Older Whisper conversions store the target limit on the learned
+        # embeddings, leaving the generic 8192-position decoder default.
+        # Apply the bound when loading as well as converting checkpoints.
+        if self.embeddings.position_encoding_type == PositionEncodingType.Learned:
+            positions = self.embeddings.n_positions
+            if positions is not None and 0 < positions < self.decoder.max_position_embeddings:
+                self.decoder.max_position_embeddings = positions
+        return self
 
 
 class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
@@ -1337,6 +1433,7 @@ ModelConfig = Annotated[
         TransformerLMModelConfig,
         VisionTransformerLMModelConfig,
         WhisperModelConfig,
+        CohereASRV2ModelConfig,
         TransformerEncoderModelConfig,
         TransformerEncoderScorerModelConfig,
         TransformerEncoderDecoderScorerModelConfig,

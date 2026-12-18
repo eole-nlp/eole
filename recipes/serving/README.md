@@ -501,15 +501,9 @@ This requires matching Eole CUDA ops, FlashAttention and FLA in the environment.
 missing, rather than allowing the GPU job to pass with skipped tests. Ordinary
 CPU CI still skips the CUDA integration cases.
 
-The **Continuous decoder GPU tests** Actions workflow is prepared for a self-hosted
-Linux x64 runner labelled `gpu`, with a compatible Torch/FlashAttention/FLA Python
-environment and CUDA toolkit. It builds this checkout's ops in an isolated venv
-for the attached GPU. No GPU runner is currently configured: the tests have run
-locally, and GPU CI is not yet an active check. After registering that runner,
-maintainers can dispatch reviewed refs manually. Set the repository Actions
-variable `EOLE_GPU_CI=true` to enable automatic same-repository PR runs. Fork code
-never runs automatically on the self-hosted host; manual dispatch is for reviewed
-code only. The workflow must be available on the default branch before dispatch.
+The [GPU contributor instructions](../../CONTRIBUTING.md#run-gpu-checks-for-a-reviewed-pr)
+describe the self-hosted runner requirements, reviewed fork dispatch, and
+how to find the tested commit and environment in the run summary.
 
 ## Runtime contracts
 

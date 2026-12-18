@@ -12,6 +12,7 @@ window. The model path points at the INT4 conversion of ``Qwen3.5-9B`` that
 ``README.md`` describes; edit ``MODEL`` below if yours is named differently.
 This model has no MTP heads, so no speculative decoding is requested.
 """
+
 import argparse
 import os
 

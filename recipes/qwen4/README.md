@@ -7,7 +7,7 @@ response.
 
 Qwen4 is a different generation from [Qwen3.5](../qwen35/README.md) and
 [Qwen3.8](../qwen38/README.md); the checkpoint loads through the
-`Qwen4MoeForConditionalGeneration` mapping in `eole/bin/convert/HF_mappings.py`.
+`Qwen4MoeForConditionalGeneration` mapping in `eole/models/hf_mappings.py`.
 
 ## Prepare the checkpoint
 

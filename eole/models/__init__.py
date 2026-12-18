@@ -2,8 +2,8 @@
 
 The public surface is deliberate: import from here rather than reaching into the
 modules, so a rename inside :mod:`eole.models.model` stays local. Submodules that
-pull heavy or deferred dependencies (``hf_loader``, which imports the conversion
-tooling) are not re-exported here on purpose.
+pull heavy or deferred dependencies (``hf_loader``, which imports the Hugging Face
+checkpoint reader) are not re-exported here on purpose.
 """
 
 from eole.models.checkpoint_io import CheckpointLoader, load_safetensors_shards

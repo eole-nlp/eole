@@ -6,7 +6,7 @@ from eole.encoders.cnn_encoder import CNNEncoder
 from eole.encoders.mean_encoder import MeanEncoder
 from eole.encoders.vision import VisionEncoder
 from eole.encoders.audio import AudioEncoder
-
+from eole.encoders.conformer import ConformerEncoder
 
 str2enc = {
     "rnn": RNNEncoder,
@@ -16,4 +16,5 @@ str2enc = {
     "mean": MeanEncoder,
     "vision": VisionEncoder,
     "audio": AudioEncoder,
+    "conformer": ConformerEncoder,
 }

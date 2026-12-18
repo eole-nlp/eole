@@ -4,7 +4,7 @@
 import torch
 from torch.nn.utils.rnn import pad_sequence
 from eole.predict.decode_strategy import build_decode_strategy
-from eole.utils.misc import tile, sequence_mask
+from eole.utils.misc import tile
 from eole.utils.alignment import extract_alignment
 from eole.predict.inference import Inference
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
@@ -89,20 +89,21 @@ class Translator(Inference):
     def _run_encoder(self, batch):
         src = batch["src"]
         src_len = batch["srclen"]
-        batch_size = len(batch["srclen"])
-
         if self.model.src_emb is not None:
             emb = self.model.src_emb(src)
             pad_mask = src.eq(self._src_pad_idx).unsqueeze(1)  # [B, 1, T_src]
             enc_out, enc_final_hs = self.model.encoder(emb, pad_mask=pad_mask)
+        elif hasattr(self.model, "encode_audio"):
+            enc_out, src_len, _ = self.model.encode_audio(src, src_len)
+            enc_final_hs = None
         else:
             enc_out, enc_final_hs = self.model.encoder(src)
             # Encoder output length may differ from input (e.g. conv downsampling)
-            src_len = torch.full((batch_size,), enc_out.size(1), dtype=torch.long, device=enc_out.device)
+            src_len = None
 
         if src_len is None:
             assert not isinstance(enc_out, tuple), "Ensemble decoding only supported for text data"
-            src_len = torch.Tensor(batch_size).type_as(enc_out).long().fill_(enc_out.size(1))
+            src_len = torch.full((enc_out.size(0),), enc_out.size(1), dtype=torch.long, device=enc_out.device)
         return src, enc_final_hs, enc_out, src_len
 
     def _predict_batch_with_strategy(self, batch, decode_strategy):
@@ -144,7 +145,9 @@ class Translator(Inference):
 
         # (3) Begin decoding step by step:
         # save the initial encoder out for later estimator
-        enc_out2, src_len2 = self._snapshot_encoder_out(enc_out, decode_strategy)
+        enc_out2, src_len2 = enc_out, src_len
+        if self.add_estimator:
+            enc_out2, src_len2 = self._snapshot_encoder_out(enc_out, decode_strategy)
 
         if self.report_time:
             if torch.cuda.is_available():
@@ -195,13 +198,17 @@ class Translator(Inference):
         # use the current batch to generate the decode graph (B, 1)
         # we need proper set up to run the forward pass of the decoder or decoder layer
         assert not isinstance(enc_out, tuple), "torch.compile does not work with Ensembles"
+        # Skip the eager forward and duplicate KV projections once this
+        # fixed audio shape has been compiled. Step zero initializes fresh KV.
+        if self.data_type == "audio" and self.all_audio_frames_valid and EOLE_COMPILE_MODE in ("0", "1"):
+            if tuple(enc_out.shape[:2]) in self.model.decoder.compiled_shapes:
+                return
         start_wu = time()
         self._log("Warmup started")
         decoder_input = decode_strategy.current_predictions.view(-1, 1)
         emb = self.model.tgt_emb(decoder_input)
         tgt_pad_mask = decoder_input.eq(self._tgt_pad_idx).unsqueeze(1)  # [B, 1, T_tgt]
-        src_max_len = enc_out.size(1)
-        src_pad_mask = sequence_mask(decode_strategy.src_len, src_max_len).unsqueeze(1)  # [B, 1, T_src]
+        src_pad_mask = self._source_padding_mask(enc_out, decode_strategy.src_len)
         self.model.decoder._init_cache(emb, tgt_pad_mask, enc_out=enc_out)
         self.model.decoder._forward_eager(emb, enc_out=enc_out, src_pad_mask=src_pad_mask, tgt_pad_mask=tgt_pad_mask)
         if EOLE_COMPILE_MODE in ["0", "1"]:
@@ -210,7 +217,7 @@ class Translator(Inference):
             self.model.decoder.transformer_layers[0]._compile_decoder(
                 emb,
                 enc_out,
-                src_pad_mask.unsqueeze(1),
+                None if src_pad_mask is None else src_pad_mask.unsqueeze(1),
                 position_embeddings=self._warmup_position_embeddings(emb),
                 cache_seqlens=self.model.decoder.cache_seqlens,
             )

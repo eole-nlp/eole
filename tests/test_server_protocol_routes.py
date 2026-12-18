@@ -116,6 +116,13 @@ class TestProtocolRoutes(unittest.TestCase):
             self.assertNotIn("<locals>", endpoint.__qualname__)
             self.assertIsInstance(endpoint.__self__, OpenAIChatRoutes)
 
+    def test_unknown_model_id_returns_404(self):
+        """The native routes answer an unknown model id like the API routes."""
+        response = self.client.post("/infer", json={"model": "nope", "inputs": "Hi"})
+        self.assertEqual(response.status_code, 404)
+        response = self.client.post("/unload_model", params={"model_id": "nope"})
+        self.assertEqual(response.status_code, 404)
+
     def test_app_routes_point_at_importable_methods(self):
         app = FastAPI()
         register_app_routes(app, SimpleNamespace(models={}))

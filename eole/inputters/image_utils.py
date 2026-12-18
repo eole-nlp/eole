@@ -6,7 +6,6 @@ from enum import Enum
 from collections.abc import Collection
 from eole.utils.logging import logger
 
-
 DATASET_MEAN = {
     "llava": (0.48145466, 0.4578275, 0.40821073),
     "gemma3": (0.5, 0.5, 0.5),

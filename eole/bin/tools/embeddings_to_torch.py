@@ -2,7 +2,6 @@
 # -*- coding: utf-8 -*-
 from __future__ import division
 import os
-import six
 import json
 import torch
 from eole.utils.logging import logger
@@ -51,7 +50,7 @@ def read_embeddings(file_enc, skip_lines=0, filter_set=None):
 
 
 def convert_to_torch_tensor(word_to_float_list_dict, vocab):
-    dim = len(six.next(six.itervalues(word_to_float_list_dict)))
+    dim = len(next(iter(word_to_float_list_dict.values())))
     tensor = torch.zeros((len(vocab), dim))
     for word, values in word_to_float_list_dict.items():
         tensor[vocab[word]] = torch.Tensor(values)

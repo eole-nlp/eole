@@ -7,6 +7,7 @@ from eole.config.models import (
     TransformerLMModelConfig,
     VisionTransformerLMModelConfig,
     WhisperModelConfig,
+    CohereASRV2ModelConfig,
 )
 from eole.config import recursive_update_dict
 from eole.constants import PositionEncodingType
@@ -39,11 +40,13 @@ BASE_KEY_MAP = {
 #   • Flat string keys: tensor-name mappings merged into BASE_KEY_MAP.
 #   • Sub-dict keys ("decoder", "encoder", …): per-layer key maps.
 #   • "config_from_hf": callable(top, text_cfg, vis_cfg) -> dict
-#     Deep-merged into the model_config built by build_config_dict in convert_HF.py.
+#     Deep-merged into the model_config built by hf_config.build_config_dict.
+#   • "processor_from_hf": callable(model_config, processor) -> dict
+#     Requires processor_config.json and adds its settings to the model config.
+#   • "generation_from_hf": callable(settings) -> dict of inference options.
+#   • "extra_weights": callable(model_config) yielding required model-level mappings.
 #
-# "config_from_hf" is NOT included in KEY_MAPS (filtered out in
-# _LazyKeyMaps.__missing__); it is accessed directly from MODEL_OVERRIDES in
-# convert_HF.py's build_config_dict.
+# Config callbacks are used by hf_config, not included in KEY_MAPS.
 #
 # For simple (single-expression) config overrides an inline lambda is used.
 # For complex multi-statement overrides a named function is defined immediately
@@ -855,6 +858,7 @@ MODEL_OVERRIDES["M2M100ForConditionalGeneration"] = {
         "add_ffnbias": True,
         "embeddings": {
             "position_encoding_type": "SinusoidalConcat",
+            "position_shift": text.get("pad_token_id", 1) + 1,
             "n_positions": 1024,
         },
         "left_pad": False,
@@ -948,6 +952,176 @@ MODEL_OVERRIDES["WhisperForConditionalGeneration"] = {
         ".post_attention_layernorm.": ".final_layer_norm.",
     },
     "config_from_hf": _whisper_config_from_hf,
+}
+
+
+def _cohere_asr_v2_config_from_hf(top, text, vis):
+    def transformer(config):
+        heads = config["num_attention_heads"]
+        head_dim = config.get("head_dim", config["hidden_size"] // heads)
+        return {
+            "layers": config["num_hidden_layers"],
+            "hidden_size": config["hidden_size"],
+            "heads": heads,
+            "heads_kv": config.get("num_key_value_heads", heads),
+            "head_dim": head_dim,
+            "transformer_ff": config["intermediate_size"],
+            "norm_eps": config["rms_norm_eps"],
+            "query_norm": True,
+            "key_norm": True,
+            "add_qkvbias": config["attention_bias"],
+            "add_ffnbias": config["mlp_bias"],
+            "rope_config": {
+                "rotary_dim": head_dim,
+                "rotary_theta": config["rope_parameters"]["rope_theta"],
+                "rotary_interleave": False,
+            },
+        }
+
+    enc, dec = top["encoder_config"], top["decoder_config"]
+    head = top.get("alignment_head_config")
+    if head and head.get("hidden_act", "gelu") != "gelu":
+        raise ValueError("Only GELU word boundary blocks are supported.")
+    return {
+        **transformer(dec),
+        "alignment_head": {k: v for k, v in head.items() if k not in ("model_type", "hidden_act")} if head else None,
+        "left_pad": False,
+        "max_position_embeddings": dec["max_position_embeddings"],
+        "decoder": {"cross_attn_heads_kv": dec["num_attention_heads"], "with_cross_attn": True},
+        "encoder": {
+            **transformer(enc),
+            "position_encoding_type": PositionEncodingType.Rotary,
+            "add_final_linear_bias": enc["attention_output_bias"],
+            "subsampling_channels": enc["subsampling_conv_channels"],
+            "num_mel_bins": enc["num_mel_bins"],
+            "subsampling_factor": enc["subsampling_factor"],
+            "conv_kernel_size": enc["conv_kernel_size"],
+            "convolution_bias": enc["convolution_bias"],
+            "feed_forward_residual_scale": enc["feed_forward_residual_scale"],
+        },
+    }
+
+
+def _cohere_asr_v2_processor_from_hf(model_config, processor):
+    encoder = model_config["encoder"]
+    features = processor["feature_extractor"]
+    if processor["subsampling_factor"] != encoder["subsampling_factor"]:
+        raise ValueError("Processor and encoder subsampling factors do not match.")
+    if features["feature_size"] != encoder["num_mel_bins"]:
+        raise ValueError("Processor and encoder mel bin counts do not match.")
+
+    chunking = {}
+    if "overlap_chunk_second" in features:
+        chunking["search_window_seconds"] = features["overlap_chunk_second"]
+    if "min_energy_window_samples" in features:
+        chunking["energy_window_samples"] = features["min_energy_window_samples"]
+    language = processor["prompt_slots"]["language"]
+    head = model_config.get("alignment_head")
+    if head:
+        fields = ("word_boundary_window_frames", "word_boundary_penalty", "word_boundary_min_duration_frames")
+        head = {**head, **{key: processor[key] for key in fields}}
+        if "word_start_token" in processor:
+            head["word_start_token"] = processor["word_start_token"]
+    return {
+        "alignment_head": head,
+        "audio_features": {
+            "sample_rate": features["sampling_rate"],
+            "chunk_length": features["max_audio_clip_s"],
+            "chunking": chunking,
+            **{key: features[key] for key in ("n_fft", "win_length", "hop_length", "preemphasis", "dither")},
+        },
+        "decoder_prompt": processor["prompt_template"],
+        "languages": language["values"],
+        "auto_language_token": language["auto"],
+    }
+
+
+def _cohere_asr_v2_generation_from_hf(settings):
+    if "max_length" in settings:
+        settings["max_length"] -= 1  # EOLE excludes the decoder start token.
+    return {**settings, "beam_size": 1, "data_type": "audio"}
+
+
+def _cohere_alignment_weights(model_config):
+    head = model_config.get("alignment_head")
+    if not head:
+        return
+    layer = head["word_timestamp_layer"]
+    yield "alignment_head.boundary.subframe_embeddings", "aux_ctc.boundary_head.sub"
+    for param in ("weight", "bias"):
+        yield f"alignment_head.ctc.{param}", f"aux_ctc.heads.{layer}.net.1.{param}"
+        for name in ("enc_proj", "mel_proj", "out"):
+            source = f"aux_ctc.boundary_head.{name}.{param}"
+            if name == "enc_proj" and param == "weight":
+                source = (source, ".unsqueeze(-1)")
+            yield f"alignment_head.boundary.{name}.{param}", source
+        for i in range(len(head["word_boundary_dilations"])):
+            for name in ("norm", "conv", "pw"):
+                key = f"blocks.{i}.{name}.{param}"
+                yield f"alignment_head.boundary.{key}", f"aux_ctc.boundary_head.{key}"
+
+
+_COHERE_DECODER = "transf_decoder._decoder."
+MODEL_OVERRIDES["CohereAsrV2ForConditionalGeneration"] = {
+    "decoder_layer_prefix": _COHERE_DECODER + "layers.",
+    "encoder_layer_prefix": "encoder.layers.",
+    "tgt_emb.embeddings.weight": _COHERE_DECODER + "embedding.token_embedding.weight",
+    "decoder.layer_norm.weight": _COHERE_DECODER + "final_norm.weight",
+    "encoder_projection.weight": _COHERE_DECODER + "encoder_bridge.weight",
+    "encoder.layer_norm.weight": "encoder.final_norm.weight",
+    **{
+        f"encoder.subsampler.layers.{i}.{param}": f"encoder.pre_encode.conv.{i}.{param}"
+        for i in (0, 2, 3, 5, 6)
+        for param in ("weight", "bias")
+    },
+    **{f"encoder.subsampler.linear.{p}": f"encoder.pre_encode.out.{p}" for p in ("weight", "bias")},
+    "encoder": {
+        **{f".norm_{norm}.": f".norm_{norm}." for norm in ("feed_forward1", "feed_forward2", "conv", "self_att")},
+        **{
+            f".feed_forward{i}.{target}.": f".feed_forward{i}.{source}."
+            for i in (1, 2)
+            for target, source in (("gate_up_proj", "gate_proj"), ("up_proj", "up_proj"), ("down_proj", "down_proj"))
+        },
+        ".self_attn.linear_query.": ".self_attn.linear_q.",
+        ".self_attn.linear_keys.": ".self_attn.linear_k.",
+        ".self_attn.linear_values.": ".self_attn.linear_v.",
+        ".self_attn.final_linear.": ".self_attn.linear_out.",
+        ".self_attn.q_norm.": ".self_attn.q_norm.",
+        ".self_attn.k_norm.": ".self_attn.k_norm.",
+        **{
+            f".conv.{name}.": f".conv.{name}."
+            for name in ("pointwise_conv1", "depthwise_conv", "batch_norm", "pointwise_conv2")
+        },
+        **{
+            f".conv.batch_norm.{p}": f".conv.batch_norm.{p}"
+            for p in ("running_mean", "running_var", "num_batches_tracked")
+        },
+    },
+    "decoder": {
+        **{
+            f".{target_attn}.{target}.": f".{source_attn}.{source}."
+            for target_attn, source_attn in (("self_attn", "self_attention"), ("context_attn", "cross_attention"))
+            for target, source in (
+                ("linear_query", "q_proj"),
+                ("linear_keys", "k_proj"),
+                ("linear_values", "v_proj"),
+                ("final_linear", "o_proj"),
+                ("q_norm", "q_norm"),
+                ("k_norm", "k_norm"),
+            )
+        },
+        ".input_layernorm.": ".self_norm.",
+        ".precontext_layernorm.": ".cross_norm.",
+        ".post_attention_layernorm.": ".ffn_norm.",
+        ".mlp.gate_up_proj.": ".ffn.gate_proj.",
+        ".mlp.up_proj.": ".ffn.up_proj.",
+        ".mlp.down_proj.": ".ffn.down_proj.",
+    },
+    "unsupported_weight_prefixes": {"preprocessor.featurizer.": "precomputed feature buffers"},
+    "config_from_hf": _cohere_asr_v2_config_from_hf,
+    "processor_from_hf": _cohere_asr_v2_processor_from_hf,
+    "extra_weights": _cohere_alignment_weights,
+    "generation_from_hf": _cohere_asr_v2_generation_from_hf,
 }
 
 
@@ -1759,9 +1933,8 @@ MODEL_OVERRIDES["Inkling2LoopForConditionalGeneration"] = {
 
 class _LazyKeyMaps(dict):
     def __missing__(self, arch):
-        # Exclude "config_from_hf": it is a config-building callable, not a tensor
-        # name mapping, and must not appear in KEY_MAPS iterations.
-        overrides = {k: v for k, v in MODEL_OVERRIDES.get(arch, {}).items() if k != "config_from_hf"}
+        # Config callbacks are not tensor name mappings.
+        overrides = {k: v for k, v in MODEL_OVERRIDES.get(arch, {}).items() if not callable(v)}
         value = recursive_update_dict(deepcopy(BASE_KEY_MAP), overrides, {}, silent=True)
         self[arch] = value
         return value
@@ -1778,6 +1951,19 @@ class _LazyKeyMaps(dict):
 """
 
 KEY_MAPS = _LazyKeyMaps()
+
+
+def global_weights(hf, model_config):
+    """Share static and config-dependent tensor mappings across both HF loaders."""
+    yield from KEY_MAPS[hf.arch].items()
+    extra = MODEL_OVERRIDES.get(hf.arch, {}).get("extra_weights")
+    if extra is not None:
+        keys = hf.source_keys()
+        for target, source in extra(model_config):
+            key = source[0] if isinstance(source, tuple) else source
+            if key not in keys:
+                raise ValueError(f"Missing required checkpoint tensor: {key}")
+            yield target, source
 
 
 # Layer norm type
@@ -1839,6 +2025,7 @@ ARCH_TABLE = defaultdict(
         "Gemma4ForConditionalGeneration": VisionTransformerLMModelConfig,
         "M2M100ForConditionalGeneration": TransformerModelConfig,
         "WhisperForConditionalGeneration": WhisperModelConfig,
+        "CohereAsrV2ForConditionalGeneration": CohereASRV2ModelConfig,
         "DeepseekOCRForCausalLM": VisionTransformerLMModelConfig,
         "HunYuanVLForConditionalGeneration": VisionTransformerLMModelConfig,
         "Qwen3VLForConditionalGeneration": VisionTransformerLMModelConfig,
@@ -1849,3 +2036,6 @@ ARCH_TABLE = defaultdict(
 
 # Default tokenization transform
 TOK_TABLE = defaultdict(lambda: "huggingface_tokenize")
+
+# These predictors use tokenizer.json directly, independently of the input transforms.
+HF_TOKENIZER_REQUIRED = {"CohereAsrV2ForConditionalGeneration"}

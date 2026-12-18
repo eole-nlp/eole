@@ -269,6 +269,11 @@ def prepare_inference_projections(model, config):
     _prepare_marlin_fp8(model, config)
     # Release native dense/head weights before allocating bounded expert banks.
     prepare_hybrid_experts(model, config)
+    if getattr(config, "cpu_backend", "native") == "onednn":
+        from eole.modules.onednn import prepare_onednn
+
+        count = prepare_onednn(model)
+        logger.info("oneDNN CPU FP32 linear projections: %d", count)
     if dense_quantization != "none":
         logger.info("Runtime %s decoder projections: %d (group size 32)", dense_quantization, dense_count)
 
@@ -326,6 +331,15 @@ class Inference(object):
         report_score (bool) : Whether to report scores
         logger (logging.Logger or NoneType): Logger.
     """
+
+    # Only fixed, fully valid encoder windows can omit the cross-attention mask.
+    all_audio_frames_valid = False
+
+    def _source_padding_mask(self, enc_out, src_len):
+        if enc_out is None or (self.data_type == "audio" and self.all_audio_frames_valid):
+            return None
+        memory = enc_out[0] if isinstance(enc_out, tuple) else enc_out
+        return sequence_mask(src_len, memory.size(1)).unsqueeze(1)
 
     def _prepare_inference_projections(self, config):
         """Prepare every fused or quantised projection once, before decoding."""
@@ -1017,14 +1031,7 @@ class Inference(object):
         # in case of inference tgt_len = 1, batch = beam times batch_size
         # in case of Gold Scoring tgt_len = actual length, batch = 1 batch
         # we still rely on src_len here because updated at each beam search step
-        if isinstance(enc_out, tuple):  # ensemble decoding
-            src_max_len = enc_out[0].size(1)
-            src_pad_mask = sequence_mask(src_len, src_max_len).unsqueeze(1)  # [B, 1, T_src]
-        elif enc_out is not None:
-            src_max_len = enc_out.size(1)  # src_len.max() ce bug était sournois
-            src_pad_mask = sequence_mask(src_len, src_max_len).unsqueeze(1)  # [B, 1, T_src]
-        else:
-            src_pad_mask = None
+        src_pad_mask = self._source_padding_mask(enc_out, src_len)
 
         if images is not None and step == 0:
             emb, pos_ids_2d = self.model.embed_vision_language_features(decoder_in, images=images)
