@@ -9,7 +9,7 @@ import glob
 import json
 import os
 
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 """
     This script merges or concat LoRa weights into the main model
@@ -23,7 +23,6 @@ from eole.bin import BaseBin, register_bin
 """
 
 
-@register_bin(name="lora")
 class LoraWeights(BaseBin):
     @classmethod
     def add_args(cls, parser):

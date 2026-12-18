@@ -1,5 +1,5 @@
 from typing import List, Literal, Dict, Any  # noqa F401
-from pydantic import Field, field_validator, model_validator, computed_field
+from pydantic import PositiveInt, Field, field_validator, model_validator, computed_field
 from functools import cached_property
 import torch
 
@@ -119,7 +119,10 @@ class TrainingConfig(
         default=None,
         description="If a valid path is specified, will load pretrained " "word embeddings on the decoder side.",
     )
-    data_type: str | None = "text"  # not really useful for now
+    data_type: str | None = Field(
+        default="text",
+        description="Kind of data the model is trained on: ``text`` or ``audio``.",
+    )
     bucket_size: int = Field(
         default=262144,
         description="A bucket is a buffer of bucket_size examples "
@@ -149,6 +152,10 @@ class TrainingConfig(
         default=None,
         description="Pretrained model/checkpoint weights to continue training from.",
     )
+    comet_data: str | None = Field(
+        default=None,
+        description="Prepared COMET-26 directory for native frozen-encoder joint score-head training.",
+    )
     num_workers: int = Field(
         default=2, description="Number of workers for pytorch.DataLoader objects."
     )  # dataloading related stuff (move to dataloader config ?
@@ -166,7 +173,9 @@ class TrainingConfig(
         "Recommended for transformer.",
     )
     accum_steps: List[int] = Field(default=[0], description="Steps at which accum_count values change.")
-    valid_steps: int = Field(default=10000, description="Frequency of validation, in steps.")
+    valid_steps: PositiveInt | list[PositiveInt] = Field(
+        default=10000, description="Validation interval or explicit list of update numbers."
+    )
     valid_batch_size: int = Field(default=32, description="Maximum batch size for validation.")
     train_steps: int = Field(default=100000, description="Number of training steps.")
     single_pass: bool = Field(
@@ -230,6 +239,11 @@ class TrainingConfig(
     lm_prior_tau: float = Field(default=1.0, description="LM Prior Tau")
     estim_loss_lambda: List[float] = Field(default=[1.0], description="Weight applied to estimator loss")
     estim_loss_lambda_steps: List[int] = Field(default=[0], description="Steps at which estimator loss lambda changes")
+    adjust_corpus_weights: bool = Field(
+        default=False,
+        description="Adjust training corpus sampling after each bucket to target example ratios after transforms "
+        "and score filtering, before batching. Each worker estimates retention independently.",
+    )
     score_threshold: float = Field(default=0.68, description="Threshold to filterout data")
 
     # Attention entropy configuration
@@ -316,6 +330,23 @@ class TrainingConfig(
             raise ValueError(f"use_ckpting only supports these layers: {_layers}")
         return field
 
+    # The trainer reads every schedule with ``values[0]``, so an empty list is not a
+    # schedule: it means "leave this one alone", which is what an unset option does.
+    # Keep reading it that way, from the default declared next to the field.
+    @field_validator(
+        "accum_count",
+        "accum_steps",
+        "dropout",
+        "attention_dropout",
+        "dropout_steps",
+        "estim_loss_lambda",
+        "estim_loss_lambda_steps",
+        mode="before",
+    )
+    @classmethod
+    def empty_schedule_keeps_the_default(cls, value, info):
+        return value or cls.model_fields[info.field_name].default
+
     def get_model_path(self):
         # TODO: clarify this
         if self.train_from is not None:
@@ -328,28 +359,26 @@ class TrainingConfig(
         self.check_self_attn_backend()
         # self._validate_language_model_compatibilities_opts()
         if self.world_size < len(self.gpu_ranks):
-            raise AssertionError("parameter counts of -gpu_ranks must be less or equal " "than -world_size.")
+            raise ValueError("parameter counts of -gpu_ranks must be less or equal than -world_size.")
         if self.world_size == len(self.gpu_ranks) and self.world_size > 0 and min(self.gpu_ranks) > 0:
-            raise AssertionError(
-                "-gpu_ranks should have master(=0) rank " "unless -world_size is greater than len(gpu_ranks)."
+            raise ValueError(
+                "-gpu_ranks should have master(=0) rank unless -world_size is greater than len(gpu_ranks)."
             )
 
-        assert len(self.dropout) == len(self.dropout_steps), "Number of dropout values must match accum_steps values"
+        if len(self.dropout) != len(self.dropout_steps):
+            raise ValueError("Number of dropout values must match dropout_steps values")
 
-        assert len(self.attention_dropout) == len(
-            self.dropout_steps
-        ), "Number of attention_dropout values must match accum_steps values"
+        if len(self.attention_dropout) != len(self.dropout_steps):
+            raise ValueError("Number of attention_dropout values must match dropout_steps values")
 
-        assert len(self.accum_count) == len(
-            self.accum_steps
-        ), "Number of accum_count values must match number of accum_steps"
+        if len(self.accum_count) != len(self.accum_steps):
+            raise ValueError("Number of accum_count values must match number of accum_steps")
 
         if self.update_vocab:
-            assert self.train_from, "-update_vocab needs -train_from option"
-            assert self.reset_optim in [
-                "states",
-                "all",
-            ], '-update_vocab needs -reset_optim "states" or "all"'
+            if not self.train_from:
+                raise ValueError("-update_vocab needs -train_from option")
+            if self.reset_optim not in ["states", "all"]:
+                raise ValueError('-update_vocab needs -reset_optim "states" or "all"')
 
         if (
             "param_init" in self.model_fields_set
@@ -358,9 +387,8 @@ class TrainingConfig(
         ):
             logger.warn(f"xavier_uniform initialization does not require param_init ({self.param_init})")
 
-        assert (
-            self.compute_dtype != torch.int8
-        ), "int8 compute_dtype is currently only used for inference dynamic quantization"
+        if self.compute_dtype == torch.int8:
+            raise ValueError("int8 compute_dtype is currently only used for inference dynamic quantization")
 
         if self.lora_embedding and (self.freeze_encoder or self.freeze_decoder):
             raise ValueError("Cannot use LoRa embedding with Enc/Dec-oder freezing")

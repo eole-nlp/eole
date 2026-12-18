@@ -19,7 +19,7 @@
 # It will search in all hyp the best comet score
 
 import codecs
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
 def chunks(lgth, n):
@@ -31,7 +31,6 @@ def chunks(lgth, n):
 # when choosing a reference-less model no nbest-ref is required
 
 
-@register_bin(name="oracle_comet")
 class OracleComet(BaseBin):
     @classmethod
     def add_args(cls, parser):

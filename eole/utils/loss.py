@@ -7,11 +7,11 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 import eole
-from eole.modules.sparse_losses import SparsemaxLoss
-from eole.modules.sparse_activations import LogSparsemax
+from eole.modules.legacy.sparse_losses import SparsemaxLoss
+from eole.modules.legacy.sparse_activations import LogSparsemax
 from eole.constants import DefaultTokens
 from eole.models.model import DecoderModel
-from eole.utils.misc import get_device
+from eole.utils.misc import get_device, optional_dependency_error
 from eole.utils.attention_entropy import compute_batch_attention_entropy
 
 try:
@@ -131,8 +131,8 @@ class LossCompute(nn.Module):
                         device="cuda",
                         compute_type="float16",
                     )
-                except ImportError:
-                    raise ImportError("Could not import ctranslate2")
+                except ImportError as error:
+                    raise optional_dependency_error("The LM prior model", "ct2", "ctranslate2") from error
         else:
             lm_generator = None
             lm_prior_model = None
@@ -180,6 +180,9 @@ class LossCompute(nn.Module):
         # 0 was resulted by the context attention src_pad_mask
         # So, the correspand position in ref_align should also be 0
         # Therefore, clip align_head to > 1e-18 should be bias free.
+        # In FP16 the clamp floor underflows, making zero-weight entries produce 0 * log(0).
+        if align_head.dtype == torch.float16:
+            align_head = align_head.float()
         align_loss = -align_head.clamp(min=1e-18).log().mul(ref_align).sum()
         align_loss *= self.lambda_align
         return align_loss
@@ -305,7 +308,7 @@ class LossCompute(nn.Module):
         Returns:
             Updated loss tensor with alignment loss added.
         """
-        if self.lambda_align == 0.0:
+        if self.lambda_align == 0.0 or batch["align"].numel() == 0:
             return loss
         align_head = attns["align"]
         if align_head.dtype != loss.dtype:  # Fix FP16

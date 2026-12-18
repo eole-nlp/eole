@@ -3,10 +3,33 @@ import json
 import os
 from glob import glob
 
-from huggingface_hub import hf_hub_download, list_repo_files, snapshot_download
-
 from eole.config.run import TrainConfig
 from eole.utils.logging import logger
+
+
+# The Hub client is imported on first use: resolving a local checkpoint must not
+# pull huggingface_hub, which imports requests and warns about installed versions
+# that have nothing to do with the run. The names stay module-level so tests and
+# callers can still patch them.
+def hf_hub_download(*args, **kwargs):
+    """Download one file from the Hub, importing huggingface_hub on first use."""
+    from huggingface_hub import hf_hub_download as download
+
+    return download(*args, **kwargs)
+
+
+def list_repo_files(*args, **kwargs):
+    """List a Hub repo, importing huggingface_hub on first use."""
+    from huggingface_hub import list_repo_files as list_files
+
+    return list_files(*args, **kwargs)
+
+
+def snapshot_download(*args, **kwargs):
+    """Download a Hub snapshot, importing huggingface_hub on first use."""
+    from huggingface_hub import snapshot_download as download_snapshot
+
+    return download_snapshot(*args, **kwargs)
 
 
 def is_hf_model_id(model_path):
@@ -20,6 +43,30 @@ def is_hf_model_id(model_path):
     if os.path.isabs(s) or s.startswith("."):
         return False
     return "/" in s and not os.path.exists(s)
+
+
+def is_hf_model_directory(model_path, config=None):
+    """Recognize a local Transformers snapshot by its config and weight files."""
+    if config is None:
+        try:
+            with open(os.path.join(model_path, "config.json"), encoding="utf-8") as file:
+                config = json.load(file)
+        except (OSError, ValueError):
+            return False
+    return (
+        isinstance(config, dict)
+        and bool(config.get("architectures"))
+        and "model" not in config
+        and any(
+            os.path.isfile(os.path.join(model_path, filename))
+            for filename in (
+                "model.safetensors.index.json",
+                "model.safetensors",
+                "pytorch_model.bin.index.json",
+                "pytorch_model.bin",
+            )
+        )
+    )
 
 
 def hf_cache_dir(model_id):

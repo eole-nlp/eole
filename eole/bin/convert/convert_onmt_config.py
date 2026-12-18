@@ -1,4 +1,5 @@
-from eole.bin import BaseBin, register_bin
+import ast
+from eole.bin import BaseBin
 import yaml
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
@@ -7,7 +8,6 @@ from collections import defaultdict, OrderedDict
 from eole.config.models import BaseModelConfig
 from rich import print
 from eole.config import reorder_fields
-
 
 # to be extended
 KEY_MAP = {
@@ -56,7 +56,6 @@ def _to_dict(d):
     return d
 
 
-@register_bin(name="onmt_config")
 class OnmtConfigConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):
@@ -108,7 +107,7 @@ class OnmtConfigConverter(BaseBin):
                                 try:
                                     # handle edge cases like {src,tgt}_onmttok_kwargs
                                     # str to dict conversion
-                                    v = eval(v)
+                                    v = ast.literal_eval(v)
                                 except Exception:
                                     pass
                                 new_config["transforms_configs"][t_name][k] = v

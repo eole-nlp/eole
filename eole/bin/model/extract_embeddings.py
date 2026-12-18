@@ -1,10 +1,11 @@
 import torch
-from eole.models.model import get_model_class
+from eole.models.checkpoint_io import CheckpointLoader
+from eole.models.registry import get_model_class
 from eole.models.model_saver import get_metadata
 from eole.inputters.inputter import dict_to_vocabs
 
 from eole.utils.logging import logger
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
 def write_embeddings(filename, vocab, embeddings):
@@ -16,7 +17,6 @@ def write_embeddings(filename, vocab, embeddings):
             file.write(str + b"\n")
 
 
-@register_bin(name="extract_embeddings")
 class ExtractEmbeddings(BaseBin):
     @classmethod
     def add_args(cls, parser):
@@ -40,7 +40,7 @@ class ExtractEmbeddings(BaseBin):
         model_config = checkpoint["config"].model
 
         model = get_model_class(model_config).build(model_config, vocabs, running_config=None)
-        model.load_safe_state_dict(args.model)
+        CheckpointLoader(model).load(args.model)
 
         encoder_embeddings = model.src_emb.embeddings.weight.data.tolist()
         decoder_embeddings = model.tgt_emb.embeddings.weight.data.tolist()

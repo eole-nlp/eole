@@ -1,4 +1,4 @@
-""" Prediction main class """
+"""Prediction main class"""
 
 import os
 from eole.constants import DefaultTokens

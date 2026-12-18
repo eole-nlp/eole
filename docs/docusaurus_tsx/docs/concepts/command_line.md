@@ -16,20 +16,35 @@ description: Recap of command line utilities and how to call them.
 - **`serve`**
 
 ### Model Conversion Tools
-- **`convert`** 
-  - Flavors: `HF` (supported Hugging Face architectures), `T5`, `COMET`, `MetricX`, `onmt_config` (legacy OpenNMT-py config migration)
+- **`convert`**
+  - Subcommands: `HF`, `GGUF`, `T5`, `COMET`, `MetricX`, and `onmt_config` for OpenNMT-py YAML migration.
 
 ### Model Management Tools
 - **`model`**
-  - Subcommands: `lora`, `release`, `extract_embeddings`, `average`
+  - Subcommands: `lora`, `extract_embeddings`, and `average`. The CLI also lists `release`, which is currently unimplemented.
 
-### Miscellaneous Tools (Mostly Legacy)
+### Miscellaneous Tools
 - **`tools`**
-  - Subcommands: `LM_scoring`, `oracle_comet`, `run_mmlu`, `spm_to_vocab`, `mbr_bleu`, `embeddings_to_torch`, `oracle_bleu`, `hellaswag`
+  - Subcommands: `LM_scoring`, `oracle_comet`, `run_mmlu`, `spm_to_vocab`, `mbr_bleu`, `embeddings_to_torch`, `oracle_bleu`, `eval_hellaswag`, and `load_test`
 
 ## Usage
 
 The main entrypoints are typically used with a `yaml` configuration file. Top-level run parameters can be overridden with CLI flags; edit nested YAML fields directly. Dotted overrides are not supported.
+
+Each flag keeps the type of its config field, so `--beam_size 3` reaches the config
+as an integer and a malformed value fails at parse time. Boolean fields also accept
+a `--no-` form, which is how a value set to `true` in YAML is turned off from the
+command line:
+
+```sh
+eole predict -c predict.yaml --no-stepwise_penalty -beam_size 3
+```
+
+A flag given explicitly always wins over the YAML file, including when its value
+equals the config default.
+
+Use `eole predict -c predict.yaml --check-config` or
+`eole serve -c serve.yaml --check-config` to validate local paths and runtime requirements before loading weights.
 
 ### Examples
 
@@ -87,8 +102,8 @@ eole convert COMET --model Unbabel/wmt22-cometkiwi-da --output /path/to/converte
 eole convert COMET --model Unbabel/XCOMET-XL --token "$HF_TOKEN" --output /path/to/converted/XCOMET-XL
 ```
 
-See `recipes/scoring/comet_native/` for hosted model IDs, direct scoring examples,
-conversion options, and parity checks.
+For a current translation quality estimation workflow, see [native XCOMET-XXL and COMET-KIWI](../../../../recipes/scoring/comet26/README.md#score-translations-with-native-eole).
+The [COMET conversion recipe](../../../../recipes/scoring/comet_native/README.md) covers more checkpoints and parity checks.
 
 ## Native EOLE MetricX Scoring
 
@@ -126,13 +141,13 @@ Raw Google MetricX repos still need conversion before EOLE can load them:
 eole convert MetricX --model google/metricx-24-hybrid-large-v2p6 --dtype fp32 --output /path/to/converted/metricx-24-hybrid-large-v2p6-eole
 ```
 
-See `recipes/scoring/metricx_native/` for hosted model IDs, direct scoring
-examples, conversion options, and MetricX-23/24 input mode details.
+See the [MetricX recipe](../../../../recipes/scoring/metricx_native/README.md) for
+hosted model IDs, conversion options, and MetricX-23/24 input modes.
 
 
 ## Serving and speculative decoding
 
-Use [the server recipe](../recipes/server/README.md) for YAML configuration and
-API examples. [Qwen3.8/MTP](../recipes/qwen38/README.md) and
-[Claude Code](../recipes/claude-code/README.md) document native drafting,
+Use [the server recipe](../../../../recipes/server/README.md) for YAML configuration and
+API examples. [Qwen3.8/MTP](../../../../recipes/qwen38/README.md) and
+[Claude Code](../../../../recipes/claude-code/README.md) document native drafting,
 verification, current parity limitations, and the local client setup.

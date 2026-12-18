@@ -1,0 +1,6 @@
+# Corpus opts:
+data:
+    corpus_align:
+        path_src: tests/data/src-val.txt
+        path_tgt: tests/data/tgt-val.txt
+        path_align: tests/data/val.src-tgt.talp

@@ -6,6 +6,7 @@ Qwen tool blocks are buffered individually; ordinary text streams immediately.
 
 import asyncio
 import json
+from contextlib import asynccontextmanager
 import time
 import uuid
 
@@ -16,7 +17,7 @@ from jinja2.exceptions import TemplateError
 
 from eole.utils.logging import logger
 
-from eole.constants import DefaultTokens
+from eole.server.output_parser import _THINK_CLOSE, _THINK_OPEN, IncrementalScanner
 from eole.server.streaming import inference_stream
 from eole.server.tool_parsing import _coerce_tool_inputs_from_schema, _parse_anthropic_response_content
 
@@ -29,6 +30,7 @@ class ResponsesRequest(BaseModel):
     tools: list[dict] = Field(default_factory=list)
     tool_choice: str | dict = "auto"
     stream: bool = False
+    eole_metrics: bool = False
     store: bool = False
     previous_response_id: str | None = None
     max_output_tokens: int | None = Field(default=None, gt=0)
@@ -148,67 +150,17 @@ def responses_tools(request):
     return tools, schemas, custom, choice
 
 
-class OutputParser:
-    """Incremental tag scanner; never leak partial reasoning/tool markup."""
+class OutputParser(IncrementalScanner):
+    """Responses policy: watch every marker, hide reasoning, refuse partial blocks."""
+
+    emit_reasoning = False
+    strict_final = True
 
     def __init__(self):
-        self.pending = ""
-        self.thinking = False
-        self.tool_end = None
-        self.tool = ""
+        super().__init__(parse_tools=True)
 
-    def feed(self, chunk, final=False):
-        self.pending += chunk
-        result = []
-        tags = ("<think>", "</think>", "<tool_call>", "<tool_use", DefaultTokens.SEP)
-        while self.pending:
-            if self.tool_end:
-                end = self.pending.find(self.tool_end)
-                if end < 0:
-                    self.tool += self.pending
-                    self.pending = ""
-                    # Retain a suffix so a closing tag split across chunks is found.
-                    keep = len(self.tool_end) - 1
-                    self.pending, self.tool = self.tool[-keep:], self.tool[:-keep]
-                    break
-                end += len(self.tool_end)
-                # Normalize after assembling the whole block so sentinels
-                # split across chunks are replaced before XML/schema parsing.
-                tool = (self.tool + self.pending[:end]).replace(DefaultTokens.SEP, "\n")
-                result.append(("tool", tool))
-                self.pending, self.tool, self.tool_end = self.pending[end:], "", None
-                continue
-            found = [(self.pending.find(tag), tag) for tag in tags if tag in self.pending]
-            if found:
-                pos, tag = min(found)
-                if pos and not self.thinking:
-                    result.append(("text", self.pending[:pos]))
-                self.pending = self.pending[pos + len(tag) :]
-                if tag == "<think>":
-                    self.thinking = True
-                elif tag == "</think>":
-                    self.thinking = False
-                elif tag in ("<tool_call>", "<tool_use"):
-                    self.tool = tag
-                    self.tool_end = "</tool_call>" if tag == "<tool_call>" else "</tool_use>"
-                elif not self.thinking:
-                    result.append(("text", "\n"))
-                continue
-            keep = 0
-            if not final:
-                for size in range(1, min(len(self.pending), max(map(len, tags))) + 1):
-                    if any(tag.startswith(self.pending[-size:]) for tag in tags):
-                        keep = size
-            text = self.pending[:-keep] if keep else self.pending
-            self.pending = self.pending[-keep:] if keep else ""
-            if text and not self.thinking:
-                result.append(("text", text))
-            break
-        if final and self.thinking:
-            raise ValueError("Model output ended inside a reasoning block")
-        if final and self.tool_end:
-            raise ValueError("Model output ended inside a tool call; refusing to execute incomplete arguments")
-        return result
+    def think_tags(self):
+        return (_THINK_OPEN, _THINK_CLOSE)
 
 
 class ResponseEvents:
@@ -341,7 +293,7 @@ class ResponseEvents:
         events.append(self.event("response.output_item.done", output_index=index, item=item))
         return events
 
-    def finish(self, input_tokens, output_tokens, incomplete=False):
+    def finish(self, input_tokens, output_tokens, incomplete=False, generation_stats=None):
         events = self.close_text()
         if (
             not incomplete
@@ -361,6 +313,34 @@ class ResponseEvents:
                 "output_tokens_details": {"reasoning_tokens": 0},
             },
         )
+        if self.request.eole_metrics:
+            stats = generation_stats or {}
+            first = stats.get("stream_first_token_time")
+            last = stats.get("stream_last_token_time")
+            seconds = last - first if first is not None and last is not None else None
+            tokens = max(0, output_tokens - 1)
+            self.response["eole_metrics"] = {
+                "decode_tokens": tokens,
+                "decode_seconds": seconds,
+                "decode_tokens_per_second": tokens / seconds if seconds and seconds > 0 else None,
+            }
+            if "reused_prefix_tokens" in stats:
+                self.response["eole_metrics"]["reused_prefix_tokens"] = stats["reused_prefix_tokens"]
+            if stats.get("speculation_mode") in ("mtp", "dflash2"):
+                self.response["eole_metrics"].update(
+                    {
+                        key: stats[key]
+                        for key in (
+                            "speculation_mode",
+                            "mtp_drafted_tokens",
+                            "mtp_accepted_tokens",
+                            "mtp_acceptance",
+                            "mtp_cycles",
+                            "mtp_accepted_by_position",
+                        )
+                        if key in stats
+                    }
+                )
         events.append(self.event("response.incomplete" if incomplete else "response.completed", response=self.response))
         return events
 
@@ -369,43 +349,63 @@ class ResponseEvents:
         return self.event("response.failed", response=self.response)
 
 
-def register_responses(app, server):
-    locks = {}
+@asynccontextmanager
+async def unlocked():
+    yield
 
-    @app.post("/v1/responses")
-    async def responses(request: ResponsesRequest):
+
+class _BadRequest(Exception):
+    """A request the endpoint refuses with a 400 before the stream starts."""
+
+
+class ResponsesRoutes:
+    """OpenAI Responses API endpoint, addressable by name."""
+
+    def __init__(self, server):
+        self.server = server
+        # One lock per model: this endpoint serializes its own requests.
+        self.locks = {}
+
+    async def responses(self, request: ResponsesRequest):
+        try:
+            model, prepared = await self._prepare(request)
+            settings = self._settings(model, request, prepared["budget"])
+        except _BadRequest as exc:
+            return JSONResponse(
+                status_code=400, content={"error": {"type": "invalid_request_error", "message": str(exc)}}
+            )
+        continuous = getattr(model.engine, "continuous", None)
+        lock = self.locks.setdefault(request.model, asyncio.Lock()) if continuous is None else unlocked()
+        events = self._events(model, request, prepared, settings, lock)
+        if request.stream:
+            return StreamingResponse(
+                _sse(events),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            )
+        return await _final_response(events)
+
+    async def _prepare(self, request: ResponsesRequest):
+        """Resolve the model and the prompt, or refuse the request with a 400."""
         try:
             messages = responses_messages(request)
             tools, schemas, custom, choice = responses_tools(request)
         except (ValueError, KeyError, TypeError) as exc:
             logger.warning("Responses request rejected: %s", exc)
-            return JSONResponse(
-                status_code=400, content={"error": {"type": "invalid_request_error", "message": str(exc)}}
-            )
-        if request.model not in server.models:
+            raise _BadRequest(str(exc)) from exc
+        if request.model not in self.server.models:
             raise HTTPException(status_code=404, detail=f"Model '{request.model}' not found")
-        await server.maybe_load_model(request.model)
-        model = server.models[request.model]
+        await self.server.maybe_load_model(request.model)
+        model = self.server.models[request.model]
         try:
             prompt = model.apply_chat_template(messages, tools=tools or None, tool_choice=choice)
         except TemplateError as exc:
             logger.warning("Responses chat-template error: %s", exc)
-            return JSONResponse(
-                status_code=400,
-                content={"error": {"type": "invalid_request_error", "message": str(exc)}},
-            )
+            raise _BadRequest(str(exc)) from exc
         max_output, max_input = model.get_model_limits()
         budget = request.max_output_tokens or max_output
         if budget > max_output:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": f"max_output_tokens exceeds server maximum ({max_output})",
-                    }
-                },
-            )
+            raise _BadRequest(f"max_output_tokens exceeds server maximum ({max_output})")
         input_tokens = model.count_tokens(prompt)
         logger.info(
             "Responses request: model=%s input_tokens=%d max_output_tokens=%d tools=%d stream=%s",
@@ -416,15 +416,19 @@ def register_responses(app, server):
             request.stream,
         )
         if max_input > 0 and input_tokens > max_input:
-            return JSONResponse(
-                status_code=400,
-                content={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": f"Input exceeds context window ({max_input} input tokens)",
-                    }
-                },
-            )
+            raise _BadRequest(f"Input exceeds context window ({max_input} input tokens)")
+        prepared = dict(
+            prompt=prompt,
+            schemas=schemas,
+            custom=custom,
+            budget=budget,
+            input_tokens=input_tokens,
+        )
+        return model, prepared
+
+    @staticmethod
+    def _settings(model, request: ResponsesRequest, budget):
+        """Map the request onto decoding settings the engine accepts."""
         settings = {"max_length": budget}
         if request.temperature is not None:
             settings["temperature"] = request.temperature
@@ -433,47 +437,67 @@ def register_responses(app, server):
                 settings["temperature"] = 1.0
         if request.top_p is not None:
             settings["top_p"] = request.top_p
-        lock = locks.setdefault(request.model, asyncio.Lock())
+        continuous = getattr(model.engine, "continuous", None)
+        if continuous is not None:
+            try:
+                continuous.validate(settings)
+            except ValueError as exc:
+                raise _BadRequest(str(exc)) from exc
+        return settings
 
-        async def events():
-            state, parser = ResponseEvents(request, schemas, custom), OutputParser()
-            for event in state.start():
-                yield event
-            # Serialize this endpoint's requests; a disconnected client must not
-            # release the engine while its worker is still generating.
-            async with lock:
-                generation_stats = {}
-                async with inference_stream(
-                    model.engine, prompt, settings, generation_stats=generation_stats
-                ) as chunks:
-                    raw = []
-                    try:
-                        async for chunk in chunks:
-                            raw.append(chunk)
-                            for kind, value in parser.feed(chunk):
-                                for event in state.accept(kind, value):
-                                    yield event
-                        for kind, value in parser.feed("", final=True):
+    async def _events(self, model, request: ResponsesRequest, prepared, settings, lock):
+        """Stream the response events, serialized per model."""
+        state, parser = ResponseEvents(request, prepared["schemas"], prepared["custom"]), OutputParser()
+        for event in state.start():
+            yield event
+        # Serialize this endpoint's requests; a disconnected client must not
+        # release the engine while its worker is still generating.
+        async with lock:
+            generation_stats = {}
+            async with inference_stream(
+                model.engine, prepared["prompt"], settings, generation_stats=generation_stats
+            ) as chunks:
+                raw = []
+                try:
+                    async for chunk in chunks:
+                        raw.append(chunk)
+                        for kind, value in parser.feed(chunk):
                             for event in state.accept(kind, value):
                                 yield event
-                        output_tokens = generation_stats.get("output_tokens", model.count_tokens("".join(raw)))
-                        incomplete = not generation_stats.get("stopped_on_eos", False) and output_tokens >= budget
-                        for event in state.finish(input_tokens, output_tokens, incomplete=incomplete):
+                    for kind, value in parser.feed("", final=True):
+                        for event in state.accept(kind, value):
                             yield event
-                    except Exception as exc:
-                        yield state.fail(exc)
+                    output_tokens = generation_stats.get("output_tokens", model.count_tokens("".join(raw)))
+                    incomplete = (
+                        not generation_stats.get("stopped_on_eos", False) and output_tokens >= prepared["budget"]
+                    )
+                    for event in state.finish(
+                        prepared["input_tokens"],
+                        output_tokens,
+                        incomplete=incomplete,
+                        generation_stats=generation_stats,
+                    ):
+                        yield event
+                except Exception as exc:
+                    yield state.fail(exc)
 
-        if request.stream:
 
-            async def sse():
-                async for event in events():
-                    yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+async def _sse(events):
+    """Encode response events as server-sent events."""
+    async for event in events:
+        yield f"event: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
 
-            return StreamingResponse(
-                sse(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
-            )
-        final = None
-        async for event in events():
-            if event["type"] in ("response.completed", "response.incomplete", "response.failed"):
-                final = event["response"]
-        return JSONResponse(content=final, status_code=500 if final["status"] == "failed" else 200)
+
+async def _final_response(events):
+    """Drain the events and return the closing response as JSON."""
+    final = None
+    async for event in events:
+        if event["type"] in ("response.completed", "response.incomplete", "response.failed"):
+            final = event["response"]
+    return JSONResponse(content=final, status_code=500 if final["status"] == "failed" else 200)
+
+
+def register_responses(app, server):
+    """Wire the Responses API route onto *app*."""
+    routes = ResponsesRoutes(server)
+    app.post("/v1/responses")(routes.responses)

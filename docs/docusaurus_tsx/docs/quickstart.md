@@ -1,104 +1,43 @@
----
-sidebar_position: 2
----
-
 # Quickstart
 
-Complete the [installation](index.md#installation) first. Commands below run from
-the repository root. For a clone without an installed console command, replace
-`eole` with `python -m eole.bin.main`.
+Choose what you want to run first. The [installation instructions](index.md#installation)
+cover Python and CUDA, and the [model and hardware guide](../../model-compatibility.md)
+helps you pick a checkpoint.
 
-## Train a small translation model
+## Open the browser workspace
 
-Download and extract the toy data, keeping your working directory at the root:
-
-```bash
-wget https://s3.amazonaws.com/opennmt-trainingdata/toy-ende.tar.gz
-tar xf toy-ende.tar.gz
-```
-
-Create `toy_en_de.yaml` with the complete configuration below. Parallel text
-contains one tokenized sentence per line, with corresponding source and target
-lines aligned. This short run demonstrates the workflow, not translation quality.
-
-```yaml
-src_vocab: toy-ende/run/example.vocab.src
-tgt_vocab: toy-ende/run/example.vocab.tgt
-save_data: toy-ende/run/samples
-overwrite: false
-data:
-  corpus_1:
-    path_src: toy-ende/src-train.txt
-    path_tgt: toy-ende/tgt-train.txt
-  valid:
-    path_src: toy-ende/src-val.txt
-    path_tgt: toy-ende/tgt-val.txt
-model:
-  architecture: transformer
-training:
-  world_size: 1
-  gpu_ranks: [0]
-  model_path: toy-ende/run/model
-  save_checkpoint_steps: 500
-  train_steps: 1000
-  valid_steps: 500
-  bucket_size: 1000
-```
-
-```bash
-eole build_vocab -c toy_en_de.yaml --n_sample 10000
-eole train -c toy_en_de.yaml
-eole predict --model_path ./toy-ende/run/model --src toy-ende/src-test.txt \
-  --output toy-ende/pred_1000.txt --gpu_ranks 0
-```
-
-`build_vocab` samples up to 10,000 lines per corpus. The checkpoint root selects
-the latest saved step; use a step subdirectory to select a specific checkpoint.
-See [WMT17](recipes/wmt17/README.md) for a larger training workflow.
+Use [Eole Workspace](workspace.md) on your own GPU or on RunPod for chat,
+translation, OCR, and document search. The workspace guide links to the setup
+for each environment.
 
 ## Generate with a supported Hugging Face model
 
-The [direct HF recipe](recipes/hf/README.md) uses a small Qwen model without a
-separate conversion command:
+- **CLI** · [Run direct Hugging Face inference](../../../recipes/hf/README.md) from
+  a YAML configuration. The recipe uses a small Qwen checkpoint and one NVIDIA GPU.
+- **Chat API** · [Convert a small checkpoint and serve it](index.md#quickstart-serve-a-small-chat-model).
+  The quickstart waits for readiness and sends
+  an OpenAI-compatible request.
 
-```bash
-eole predict -c recipes/hf/predict.yaml
-```
+## Train a small translation model
 
-Its YAML specifies GPU 0 through `gpu_ranks: [0]`, BF16 compute, PyTorch attention,
-and an input fixture. Supported model IDs are resolved at inference time;
-this still downloads weights. For a reusable converted artifact:
-
-```bash
-export EOLE_MODEL_DIR="$PWD/models"
-eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
-  --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
-eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1
-```
-
-See the [server recipe](recipes/server/README.md) for API requests. Model support
-is architecture-specific; the HF converter does not support every Hub model.
-For knowledge evaluation, use [MMLU](recipes/mmlu/README.md); that harness
-generates an answer token rather than ranking option log probabilities.
+[Run the English–German CPU tutorial](../../../recipes/wmt17/README.md#run-the-small-example-on-cpu).
+It uses bundled data to build a vocabulary, train a tiny Transformer, and
+translate two sentences with the resulting checkpoint.
 
 ## Fine-tune a pretrained model
 
-The [Llama2 recipe](recipes/llama2/README.md) documents NF4/LoRA fine-tuning.
-The [REINFORCE recipe](recipes/rl/README.md) describes scorer-reward fine-tuning.
-Supply the required model and data before launching either template.
+[Fine-tune Qwen with LoRA](../../../recipes/finetuning/README.md) for a short
+single-GPU run with bundled data. Follow the [REINFORCE recipe](../../../recipes/rl/README.md)
+for scorer-reward fine-tuning with your own data.
 
-For instruction datasets, prompt masking can be configured as a fragment in a
-complete training YAML:
+## Score translations
 
-```yaml
-transforms: [insert_mask_before_placeholder, sentencepiece, filtertoolong]
-transforms_configs:
-  insert_mask_before_placeholder:
-    response_patterns: ["Response : ｟newline｠"]
-training:
-  zero_out_prompt_loss: true
-```
+[Run native COMET](../../../recipes/scoring/comet26/README.md#score-translations-with-native-eole)
+to estimate translation quality from aligned source and translation files. The
+recipe includes the [XCOMET-XXL checkpoint](https://huggingface.co/eole-nlp/xcomet26-xxl-eole-fp16)
+with optional references and a smaller COMET-KIWI checkpoint for reference-free scoring.
 
-Choose a response pattern and tokenizer matching your dataset and checkpoint.
-The transform inserts a loss-mask marker; `training.zero_out_prompt_loss` makes
-the loss ignore the prompt portion.
+## Contribute
+
+Start with the [contributor guide](contributing.md) for the architecture map,
+CPU checks, and documentation build.

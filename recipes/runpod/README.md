@@ -12,11 +12,11 @@ that volume; it does not attach it automatically. The 60 GB container disk alone
 is not sufficient. Private cloud validation has passed INT4/BF16 Chat,
 translation, PDF OCR and automatic model switching with an attached volume.
 
-This recipe targets **`eole-runpod:0.6.7`**, with prebuilt Eole CUDA ops and
+This recipe targets **`eole-runpod:0.7.1`**, with prebuilt Eole CUDA ops and
 pre-converted models from the public [eole-nlp organization](https://huggingface.co/eole-nlp).
 No HF token is required for these four checkpoints; no model conversion runs on the Pod.
 Maintainers must first build a full Eole image containing those ops, publish the
-RunPod wrapper, and update the existing public template before the button uses it; see the [publishing steps](MAINTAINERS.md#publish-067).
+RunPod wrapper, and update the existing public template before the button uses it; see the [publishing steps](MAINTAINERS.md#publish-a-release).
 
 ## Get started
 
@@ -39,8 +39,9 @@ RunPod wrapper, and update the existing public template before the button uses i
    you saved in `eole_password` (not your RunPod account password).
 4. **Wait for preparation, then start using Eole.** With images built from this
    revision, Qwen loads and warms inference before the workspace opens. Its first
-   startup compiles the full MTP verification chunk and saves it locally; restarts
-   reuse that verifier from the volume. Translation and OCR still load and warm
+   startup warms the configured decoding mode, normally DFlash2 with the INT8
+   drafter. Restarts can reuse a compatible verifier from the volume.
+   Translation and OCR still load and warm
    on first use. First preparation can take several minutes.
 5. **Clean up when finished.** For a disposable test, choose **Terminate** in
    RunPod to delete the Pod and its attached Volume disk and end their charges.
@@ -97,7 +98,7 @@ and non-MTP paths retain their existing policy. New prompt/image shapes can stil
 need additional kernel warmup.
 
 **Publishing:** these startup changes require a full Eole image and RunPod wrapper
-built from this revision. Publishing the `0.6.7` image and updating the public template are separate steps;
+built from this revision. Publishing the `0.7.1` image and updating the public template are separate steps;
 merging this recipe leaves existing images and Pods unchanged. Update the template
 using [MAINTAINERS.md](MAINTAINERS.md). The wrapper build rejects parent images
 that lack the matching server/cache implementation.
@@ -171,4 +172,4 @@ of compiling it on the rented GPU. A source-build fallback handles incompatible
 binaries. Model downloads, checksum verification and Triton/torch.compile warmup still take time.
 Older published images retain their original startup behavior. Maintainers must
 publish a new image and update the deployment template to enable this change;
-see [publishing instructions](MAINTAINERS.md#publish-067).
+see [publishing instructions](MAINTAINERS.md#publish-a-release).

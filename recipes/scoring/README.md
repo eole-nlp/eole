@@ -17,6 +17,10 @@ Hosted scorer model collections:
 
 ## Native COMET
 
+Start with [native WMT26 scoring](comet26/README.md#score-translations-with-native-eole)
+for COMET-KIWI quality estimation and XCOMET-XXL scoring with optional human
+references.
+
 See [`comet_native/`](comet_native/) for native scoring with converted
 [Unbabel COMET](https://github.com/Unbabel/COMET) / COMET-KIWI / XCOMET models:
 
@@ -81,3 +85,43 @@ class PrivateMetricScorer(Scorer):
 
 Custom scorers can read their private settings from `config.scorer_configs`
 without adding scorer-specific fields to EOLE's public config.
+
+## Rerank translation candidates during file prediction
+
+Add this to a translation YAML and run `eole predict -c predict.yaml`.
+Use a converted reference-free scorer. For prompted translation, point
+`source_path` at the original sentences without instructions or chat markers.
+Otherwise omit it to use the prediction input.
+
+```yaml
+beam_size: 5
+n_best: 5
+reranking:
+  scorer: EOLE-COMET-KIWI
+  model_path: models/cometkiwi
+  batch_size: 8
+  device: cuda
+  compute_dtype: fp16
+  weight: 1.0
+  return_n_best: 1
+  source_path: clean-source.txt
+  output_jsonl: candidates.jsonl
+```
+
+Generate multiple candidates with beam search or sampling. Each UTF-8 input
+line must yield one group of detokenized hypotheses. Use single-process file
+prediction without alignment reporting. The translation model stays resident
+while the scorer runs. Set the scorer device to cpu and compute_dtype to fp32
+to save GPU memory.
+
+Candidates are sorted by descending
+`(1 - weight) * generation_score + weight * utility`, with original order
+breaking ties. Utility is the raw Kiwi score or the negative raw error score
+for `EOLE-METRICX-QE`. Scores have different scales, so tune intermediate
+weights on held-out data. The default weight 1 uses quality alone.
+
+Normal output retains the selected candidates' generation scores and estimates
+when `with_score` is enabled. The optional JSONL file contains the source and
+all candidates in reranked order with one-based original ranks, text, raw
+generation and quality scores, and the combined score. Treat it as sensitive
+when translating private documents.

@@ -8,6 +8,34 @@ from eole.constants import TORCH_DTYPES
 # from eole.utils.logging import logger
 
 
+def cuda_capability():
+    """Return the ``(major, minor)`` capability of the current CUDA device, or ``None``.
+
+    Configuration is validated in environments that have no usable GPU at all:
+    ``--check-config`` on a machine without a driver, a container that exposes a
+    device count but cannot open the device, a CPU-only torch build. Torch raises
+    ``RuntimeError`` from ``get_device_capability`` in exactly those cases, so
+    every failure mode has to mean "no CUDA" here rather than escape as a
+    validation error.
+    """
+    if torch.version.cuda is None:  # CPU-only build
+        return None
+    try:
+        if not torch.cuda.is_available() or torch.cuda.device_count() < 1:
+            return None
+        return torch.cuda.get_device_capability()
+    except (ImportError, RuntimeError, AssertionError):
+        return None
+
+
+def flash_attn_available():
+    """True when the installed flash-attn exports the entry point eole calls."""
+    try:
+        return hasattr(import_module("flash_attn"), "flash_attn_func")
+    except ImportError:
+        return False
+
+
 class DistributedConfig(Config):
     gpu_ranks: List[int] = Field(default=[], description="List of ranks for each process.")
     world_size: int = Field(default=1, description="Total number of distributed processes.")
@@ -58,8 +86,8 @@ class QuantizeConfig(Config):
         default=[],
         description="Modules to quantize: bare leaf names, exact model-root paths, or shell-style glob patterns.",
     )  # validate against list of layers names ?
-    quant_type: Literal["", "bnb_8bit", "bnb_FP4", "bnb_NF4", "awq_gemm", "awq_gemv", "autoround", "gguf"] = Field(
-        default="", description="Type of compression."
+    quant_type: Literal["", "bnb_8bit", "bnb_FP4", "bnb_NF4", "awq_gemm", "awq_gemv", "autoround", "gguf", "nvfp4"] = (
+        Field(default="", description="Type of compression.")
     )
     w_bit: int = Field(default=4, description="W_bit quantization")  # single authorized value for now actually
     group_size: int = Field(default=128, description="Group size quantization.")  # same
@@ -167,8 +195,9 @@ class LoggingConfig(Config):
         default="runs/eole",
         description="Log directory for tensorboard (also the name of the run).",
     )
-    tensorboard_log_dir_dated: str | None = (
-        None  # field dynamically populated in build_report_manager, might improve later
+    tensorboard_log_dir_dated: str | None = Field(
+        default=None,
+        description="Dated run directory under ``tensorboard_log_dir``. Filled in by the report manager.",
     )
     trackio: bool = Field(default=False, description="Use trackio for experiment tracking during training.")
     trackio_project: str = Field(default="eole", description="Trackio project name.")
@@ -240,17 +269,20 @@ class RunningConfig(DistributedConfig):
         return v
 
     def check_self_attn_backend(self):
-        try:
-            flash_pack = import_module("flash_attn")
-            if (
-                hasattr(flash_pack, "flash_attn_func")
-                and torch.cuda.is_available()
-                and torch.cuda.get_device_capability()[0] >= 8
-                and self.self_attn_backend == "flash"
-                and self.compute_dtype in [torch.float16, torch.bfloat16]
-            ):
-                pass
-            else:
-                self.__dict__["self_attn_backend"] = "pytorch"
-        except ImportError:
-            self.__dict__["self_attn_backend"] = "pytorch"
+        # Only consult the driver when flash-attention is actually a candidate,
+        # so an fp32 or explicitly torch-backed configuration stays offline.
+        if (
+            self.self_attn_backend == "flash"
+            and self.compute_dtype in [torch.float16, torch.bfloat16]
+            and self.flash_attention_usable()
+        ):
+            return
+        self.__dict__["self_attn_backend"] = "pytorch"
+
+    def flash_attention_usable(self):
+        # Check the library before the driver: probing CUDA initializes the
+        # context, which an installation without flash-attn never needs.
+        if not flash_attn_available():
+            return False
+        capability = cuda_capability()
+        return capability is not None and capability[0] >= 8

@@ -1,6 +1,6 @@
 # EOLE
 
-[![Documentation](https://img.shields.io/badge/docs-latest-blue.svg)](https://eole-nlp.github.io/eole)
+[![Documentation](https://img.shields.io/badge/docs-latest-blue.svg)](https://eole-nlp.github.io/eole/)
 
 Eole is an open language modeling toolkit built on PyTorch, originally spun off
 from OpenNMT-py. Train, fine-tune, evaluate, and serve encoder, decoder, and
@@ -10,10 +10,107 @@ Use it for language generation, machine translation, neural translation scoring,
 vision and OCR, and speech recognition. Bring supported Hugging Face checkpoints
 or train your own architecture.
 
-| New support | Try it |
-| --- | --- |
-| **DFlash2 speculative decoding for Qwen3.8-27B** | [DFlash2 recipe and benchmarks](recipes/qwen38/dflash2/README.md) |
+## Start here
 
+Browse the [documentation website](https://eole-nlp.github.io/eole/) or pick a workflow below.
+
+### Choose your workflow
+
+| I want to… | Start here |
+|---|---|
+| Use Eole in a browser | [Run the workspace locally or on RunPod](#a-local-workspace-included) |
+| Run a model from the CLI or serve an API | [Direct Hugging Face inference](recipes/hf/README.md) · [Small chat API](#quickstart-serve-a-small-chat-model) |
+| Train or fine-tune a model | [CPU translation tutorial](#try-eole-on-cpu) · [Qwen LoRA](recipes/finetuning/README.md) |
+| Estimate translation quality | [Native COMET and XCOMET-XXL](recipes/scoring/comet26/README.md#score-translations-with-native-eole) |
+
+Use the [model and hardware guide](docs/model-compatibility.md) to choose a
+checkpoint for chat, translation, scoring, OCR, or speech. The
+[recipe index](recipes/README.md) covers advanced serving, evaluation, and more
+models.
+
+The CPU and chat API quickstarts below use configs and fixtures from a source
+checkout. If you installed Eole from a wheel, get the source for that version.
+
+### Try Eole on CPU
+
+Follow the [small translation tutorial](recipes/wmt17/README.md#run-the-small-example-on-cpu)
+to build a vocabulary, train a tiny English–German Transformer, and translate
+two sentences with the saved checkpoint. The example uses bundled data.
+
+For faster FP32 CPU prediction on supported machines, try
+`eole predict --cpu_backend onednn --compute_dtype fp32` with your usual
+model and input arguments and no GPU ranks. This optional backend uses
+the system oneDNN shared library for dense linear projections. PyTorch
+remains the default. See the [setup and CPU measurements](benchmarks/genai/README.md#use-onednn-in-eole).
+
+### Quickstart: serve a small chat model
+
+Use an NVIDIA GPU and a Python environment with [compatible CUDA-enabled
+PyTorch](#installation). This example uses PyTorch attention and the Qwen3.5-0.8B checkpoint
+from Hugging Face. The first run downloads the weights and writes a converted
+checkpoint under `models/`.
+
+```bash
+git clone https://github.com/eole-nlp/eole
+cd eole
+EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e .
+export EOLE_MODEL_DIR="$PWD/models"
+mkdir -p "$EOLE_MODEL_DIR"
+eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
+  --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
+eole serve -c recipes/server/serve.example.yaml --check-config &&
+eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1
+```
+
+The configuration check verifies the checkpoint path and local runtime requirements
+without loading weights. In a second terminal, wait for the preloaded model and
+send a request.
+
+```bash
+curl --fail --silent --show-error --retry 60 --retry-delay 2 --retry-connrefused \
+  http://127.0.0.1:5000/ready &&
+curl --fail-with-body http://127.0.0.1:5000/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.5-0.8B","messages":[{"role":"user","content":"Explain machine translation in one sentence."}],"max_tokens":128,"temperature":0}'
+```
+
+The response contains the generated text in `choices[0].message.content`.
+Interactive API documentation is available at `http://127.0.0.1:5000/docs`.
+See the server recipe for [quickstart troubleshooting](recipes/server/README.md#troubleshoot-the-quickstart)
+and [examples for the supported APIs](recipes/server/README.md#openai-style-chat).
+
+## A local workspace, included
+
+Chat with text and images, translate documents, extract OCR Markdown, and ask
+questions over a local document collection. Watch GPU usage and run a warmed
+benchmark from the bundled browser UI, with no frontend build step.
+
+- **On your own GPU:** [Run the workspace locally](recipes/ui/README.md)
+  or [start from Docker](docs/docker.md#quick-start-run-the-workspace-locally).
+- **On a rented GPU:** Follow the [RunPod quickstart](recipes/runpod/README.md)
+  to launch the authenticated workspace with Chat, Translate, and Documents
+  (OCR) preconfigured. Create the password secret and attach the required
+  250 GB model volume before deploying.
+
+[![Deploy on RunPod](https://img.shields.io/badge/RunPod-Deploy%20Eole-673AB7?style=for-the-badge)](https://console.runpod.io/deploy?template=e9e19ozt9c&type=gpu)
+
+![Eole workspace: Chat, Translate, Documents (OCR), Knowledge (RAG), Monitor and Benchmark](recipes/ui/images/showcase.gif)
+
+[Watch the 39-second MP4 tour](recipes/ui/images/showcase.mp4) ·
+[Chat workspace](recipes/ui/README.md) ·
+[Hy-MT2 translation workspace](recipes/translation/README.md) ·
+[Knowledge (RAG)](recipes/rag/README.md)
+
+The edited tour uses real local results: RedHat Qwen3.8-27B INT4 for visual chat,
+RAG answers and benchmarking, Hy-MT2-7B for translation, and DeepSeek-OCR for
+page extraction. The complete workspace menu stays visible. Model loading and
+compilation waits are omitted; the displayed generation measurements come from
+Eole's inference worker on an RTX 5090. Benchmark numbers measure post-first-token
+decode speed and depend on the prompt, settings and hardware.
+
+## Qwen3.8-27B speculative decoding
+
+DFlash2 delivered **3.4× the greedy decode throughput** on the code workload.
 Measured on one **RTX 5090** with the RedHat Qwen3.8-27B INT4 target, shared
 INT8 vocabulary heads. DFlash2 uses seven draft tokens unless specified;
 native MTP uses three draft tokens:
@@ -32,117 +129,27 @@ acceptance and workload. See the [recipe](recipes/qwen38/dflash2/README.md) for
 settings, supported scope and numerical limitations. All rows were rerun with
 PyTorch 2.15.0 / Triton 3.9.0 and `TRITON_DEFAULT_FP_FUSION=1`.
 See the [block-size sweep](recipes/qwen38/dflash2/README.md#block-size-sweep)
-for the comparison of six through ten draft tokens.
+for the comparison of six through ten draft tokens. The recipe includes
+[commands and JSON reports for a pinned code comparison](recipes/qwen38/dflash2/README.md#reproduce-the-pinned-code-comparison).
 
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
-## A local workspace, included
+## Highlights in 0.7.1
 
-Chat with text and images, translate documents, extract OCR Markdown, and ask
-questions over a local document collection. Watch GPU usage and run a warmed
-benchmark from the bundled browser UI, with no frontend build step.
+- Install the lean core with `pip install eole` or use `pip install "eole[all]"` for the optional features previously included by default. See the [migration notes](CHANGELOG.md#071).
+- Run `eole doctor` to check your installation, CUDA kernels, and optional backends.
+- Try [TranslateGemma 4B](recipes/translategemma/README.md) or [rerank translation candidates](recipes/scoring/README.md#rerank-translation-candidates-during-file-prediction) with batched quality estimation.
 
-![Eole workspace: Chat, Translate, Documents (OCR), Knowledge (RAG), Monitor and Benchmark](recipes/ui/images/showcase.gif)
+## Highlights in 0.7.0
 
-[Watch the 39-second MP4 tour](recipes/ui/images/showcase.mp4) ·
-[Chat workspace](recipes/ui/README.md) ·
-[Hy-MT2 translation workspace](recipes/translation/README.md) ·
-[Knowledge (RAG)](recipes/rag/README.md)
+- Start with the redesigned [documentation](https://eole-nlp.github.io/eole/), with CPU and NVIDIA quickstarts and guides for the [local workspace](recipes/ui/README.md) and [RunPod deployment](recipes/runpod/README.md).
+- Estimate translation quality with the native [COMET-26 recipe](recipes/scoring/comet26/README.md) and the [XCOMET-XXL WMT26 checkpoint](https://huggingface.co/eole-nlp/xcomet26-xxl-eole-fp16).
+- Run [Qwen4 NVFP4](recipes/qwen4/README.md) on Blackwell or try [Inkling 2 Mini](recipes/inkling2/README.md) for text and vision.
+- Reproduce the [DFlash2 code comparison](recipes/qwen38/dflash2/README.md#reproduce-the-pinned-code-comparison) from pinned JSON results and measure throughput spread across independent processes.
 
-The edited tour uses real local results: RedHat Qwen3.8-27B INT4 for visual chat,
-RAG answers and benchmarking, Hy-MT2-7B for translation, and DeepSeek-OCR for
-page extraction. The complete workspace menu stays visible. Model loading and
-compilation waits are omitted; the displayed generation measurements come from
-Eole's inference worker on an RTX 5090. Benchmark numbers measure post-first-token
-decode speed and depend on the prompt, settings and hardware.
-
-## Latest: 0.6.7
-
-This patch aligns server startup warmup with the workspace default: when available,
-DFlash2/INT8 is prepared before readiness, avoiding a reload and compilation on
-the first default Chat request. Missing/incompatible drafters retain native startup
-settings.
-
-The workspace includes DFlash2 decoding for Qwen3.8-27B and controls for
-Off/MTP/DFlash2 with separate drafter and vocabulary-head precision. Generation
-settings open by default, and Chat allows up to 16,384 output tokens. The expanded
-benchmark compares code, English and translation across six decoding profiles,
-with warmups, measured results and JSON export. RunPod automatically downloads
-and verifies the pinned drafter alongside the pre-converted showcase models.
-
-Eole supports **PyTorch >= 2.14.1 and < 2.15**. The refreshed
-Docker defaults use PyTorch 2.14.1 with CUDA 13.2. Start with the
-[workspace UI](recipes/ui/README.md), [Qwen3.8/MTP recipe](recipes/qwen38/README.md),
-or [Docker guide](docs/docker.md). See the [changelog](CHANGELOG.md#067) for release
-details and remaining limitations.
-
-[![Deploy on RunPod](https://img.shields.io/badge/RunPod-Deploy%20Eole-673AB7?style=for-the-badge)](https://console.runpod.io/deploy?template=e9e19ozt9c&type=gpu)
-
-Browser-based Chat, translation and OCR on a rented GPU. See the
-[RunPod quick start](recipes/runpod/README.md) for password setup, GPU choices and
-the required persistent-volume attachment. The `0.6.7` deployment
-uses prebuilt GPU kernels and pre-converted public Eole checkpoints. Maintainers
-publish the new images and update the public template before the button selects
-this release.
-
-## Choose your workflow
-
-| I want to… | Start here |
-|---|---|
-| Run a supported HF model without a separate conversion step | [Direct HF inference](recipes/hf/README.md) |
-| Deploy an authenticated Chat, translation and OCR workspace on a rented GPU | [RunPod deployment recipe](recipes/runpod/README.md) |
-| Chat with a local LLM in your browser | [Local workspace UI](recipes/ui/README.md) |
-| Translate through a web interface: text, terminology, subtitles, and documents | [Hy-MT2 translation workspace](recipes/translation/README.md) |
-| Try Qwen3.8-27B with MTP speculative decoding | [Qwen3.8 and MTP](recipes/qwen38/README.md) |
-| Try DFlash2 speculative decoding with Qwen3.8-27B | [DFlash2 recipe](recipes/qwen38/dflash2/README.md) or [workspace controls](recipes/ui/README.md#choose-off-mtp-or-dflash2) |
-| Use Codex with a locally served Qwen model | [Codex Responses API](recipes/codex/README.md) |
-| Use Claude Code with a locally served Qwen model | [Claude Code endpoint](recipes/claude-code/README.md) |
-| Ask questions about your documents with sources | [Local Knowledge / RAG workspace](recipes/rag/README.md) |
-| Chat with images in the browser | [Qwen vision Chat workspace](recipes/ui/README.md#images-in-chat) |
-| Try Qwen3.5 text and image inputs | [Qwen3.5](recipes/qwen35/README.md) |
-| Train a translation model | [WMT17](recipes/wmt17/README.md) |
-| Translate with a pretrained multilingual model | [NLLB](recipes/nllb/README.md) |
-| Generate text with Mistral | [Mistral](recipes/mistral/README.md) |
-| Fine-tune an LLM | [Llama2 LoRA](recipes/llama2/README.md) |
-| Fine-tune with a scorer reward | [REINFORCE](recipes/rl/README.md) |
-| Score translations or use neural metrics during training | [COMET, KIWI, XCOMET, and MetricX](recipes/scoring/README.md) |
-| Extract scanned PDFs through a web interface | [DeepSeek-OCR / HunyuanOCR Documents workspace](recipes/ui/README.md#documents-pdf-and-image-ocr) |
-| Extract text from images and documents | [HunyuanOCR](recipes/hunyuanocr/README.md) or [DeepSeek-OCR](recipes/deepseekocr/README.md) |
-| Transcribe audio | [Whisper](recipes/whisper/README.md) |
-| Train a language model from scratch | [WikiText-103](recipes/wiki_103/README.md) or [FineWeb](recipes/fineweb10B/README.md) |
-| Evaluate model quality or inference speed | [LiveCodeBench coding](recipes/livecodebench/README.md), [MMLU](recipes/mmlu/README.md), [model validator](recipes/model-validator/README.md), or [benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) |
-
-Browse the [full recipe index](recipes/README.md) for more workflows.
-
-## Quickstart: serve a small chat model
-
-Run from the repository root in a Python environment with a compatible CUDA
-PyTorch installation and an NVIDIA GPU. See [installation](#installation) for
-requirements and optional kernels.
-
-```bash
-git clone https://github.com/eole-nlp/eole
-cd eole
-python -m pip install -e . --no-build-isolation
-export EOLE_MODEL_DIR="$PWD/models"
-mkdir -p "$EOLE_MODEL_DIR"
-eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
-  --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
-eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1
-```
-
-In a second terminal:
-
-```bash
-curl --fail-with-body http://127.0.0.1:5000/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"qwen3.5-0.8B","messages":[{"role":"user","content":"Explain machine translation in one sentence."}],"max_tokens":128,"temperature":0}'
-```
-
-The response contains the generated text in `choices[0].message.content`.
-Interactive API documentation is available at `http://127.0.0.1:5000/docs`.
-The [server recipe](recipes/server/README.md) explains streaming and the supported API formats.
+Eole supports **PyTorch >= 2.14.1 and < 2.16**. The default [Docker image](docs/docker.md)
+uses PyTorch 2.15.0 with CUDA 13.2.1. See the [changelog](CHANGELOG.md#070) for release details.
 
 ## Features
 
@@ -154,11 +161,11 @@ The [server recipe](recipes/server/README.md) explains streaming and the support
   caching, and optional `torch.compile` / CUDA graphs. Availability depends on
   model, hardware, installed kernels, and configuration.
 - **Multi-token prediction:** Auxiliary MTP heads for decoder-only training and
-  native speculative decoding for compatible checkpoints, including Qwen3.8-27B. Current inference
-  support is text-only, single-sequence, deterministic greedy decoding;
-  unsupported configurations fall back to ordinary decoding.
-- **Serving:** FastAPI server with native inference, OpenAI-style chat completions,
-  and Anthropic-style Messages endpoints, including tool-use handling.
+  native speculative decoding for compatible checkpoints, including Qwen3.8-27B.
+  The Qwen recipe covers standalone greedy decoding and sampling.
+- **Serving:** FastAPI server with native inference, OpenAI-style Chat and Responses,
+  and Anthropic-style Messages. The dedicated Responses backend supports continuous
+  greedy text serving with optional MTP, DFlash2, and FP8 target KV.
 - **Evaluation:** BLEU, chrF, TER, perplexity, native COMET/KIWI/XCOMET and MetricX
   scorers, custom scorer modules, and scorer-based early stopping.
 - **Reinforcement learning:** On-policy REINFORCE with registered scorer rewards,
@@ -167,15 +174,18 @@ The [server recipe](recipes/server/README.md) explains streaming and the support
 
 ## Supported Hugging Face model families
 
+See the [model and hardware guide](docs/model-compatibility.md) for exact
+checkpoint IDs, loading steps, and the evidence behind each example.
+
 | Family / task | Examples and notes |
 |---|---|
 | Qwen | Qwen, Qwen2, Qwen3 (including MoE); Qwen3.5 text/vision; Qwen3.8-27B with MTP |
-| Gemma | Gemma3 text/image and Gemma4 support |
+| Gemma | [Gemma 3 text quickstart](recipes/gemma3/README.md), Gemma 3 vision, and Gemma 4 support |
 | Mistral | Mistral, Mixtral, Mathstral, and supported multimodal / Ministral variants |
 | Llama and Phi | Llama3.x and Phi2/3 |
-| Translation | Hy-MT2 workspace; EuroLLM, NLLB, and Tower model recipes |
+| Translation | [Hy-MT2-7B](recipes/translation/README.md) is the local workspace default. See also [NLLB](recipes/nllb/README.md). |
 | OCR and vision | HunyuanOCR, DeepSeek-OCR, Pixtral, and supported vision-language checkpoints |
-| Speech | Whisper |
+| Speech | Whisper, [Cohere Transcribe 2 and Nano](recipes/cohere_asr_v2/README.md) |
 | Translation scoring | COMET, COMET-KIWI, XCOMET, MetricX, and MetricX-QE |
 
 Support is architecture-specific; this table does not imply every checkpoint,
@@ -185,7 +195,7 @@ also be used [directly for inference](recipes/hf/README.md); conversion creates 
 
 ## Performance and reproducibility
 
-See the [inference benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) for example scripts and historical results (with incomplete environment metadata), and the [compilation guide](https://github.com/eole-nlp/eole/blob/main/TORCHCOMPILE_README.md) for
+See the [inference benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) for Gemma 3 1B GPU and CPU results and reproduction scripts, and the [compilation guide](https://github.com/eole-nlp/eole/blob/main/TORCHCOMPILE_README.md) for
 `torch.compile` configuration. Separate compilation/warmup from repeated warm
 runs. Throughput depends on model, precision, prompt length, generation length,
 and batch size; benchmark results are not a universal ranking of engines.
@@ -196,10 +206,56 @@ must be measured on the chosen checkpoint.
 
 ## Installation
 
+### From a wheel
+
+The default install is CPU-complete: training on local corpora, prediction,
+checkpoint conversion, and serving all work out of the box.
+
+```bash
+python -m pip install eole
+```
+
+Optional features install as extras:
+
+| Extra | Provides |
+|---|---|
+| `eole[train]` | Hugging Face `datasets` corpora and TensorBoard logging |
+| `eole[transforms]` | The terminology, inline tags, clean language-id, and fuzzymatch transforms |
+| `eole[ct2]` | The CTranslate2 inference backend |
+| `eole[audio]` | Speech input with `torchcodec` |
+| `eole[all]` | All of the above in one command |
+| `eole[ui]`, `eole[translation]`, `eole[ocr]`, `eole[rag]`, `eole[wer]`, `eole[trackio]`, `eole[nvfp4]` | Workspace, document, RAG, speech-evaluation, tracking, and NVFP4 extras |
+
+Combine several extras in one command, for example
+`python -m pip install "eole[all,ui]"`.
+
+The PyPI wheel is pure Python. On a GPU, unquantized inference runs on
+PyTorch and Triton kernels, with PyTorch implementations standing in when
+the compiled `eole._ops` extension is absent. The extension is required by
+the quantized routes: Marlin INT4 checkpoints, runtime INT8 quantization,
+W8A8 dense quantization, and FP8 Marlin. Build it from source (next) or use
+the Docker image.
+
+Starting with the 0.7.1 release, each release also publishes a prebuilt
+CUDA wheel carrying the extension for the Docker default combination
+(PyTorch 2.15.0, CUDA 13.2, Python 3.12) and the architectures of the Docker
+build. On Linux x86-64, download the index first because GitHub serves
+release assets as binary downloads and pip requires HTML for a remote index.
+
+```bash
+index=$(mktemp --suffix=.html) && \
+  curl -fsSL https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html -o "$index" && \
+  python -m pip install "eole[all]==0.7.1+cu132torch215" --find-links "$index"
+```
+
+Run `eole doctor` to check the installed variant and compiled kernels.
+In 0.7.1, use the command above in place of the remote `--find-links`
+URL printed by `eole doctor`.
+
 ### From source
 
 - Python >= 3.11 (current CI uses Python 3.12).
-- PyTorch >= 2.14.1 and < 2.15, with a CUDA build compatible with your GPU and driver.
+- PyTorch >= 2.14.1 and < 2.16, with a CUDA build compatible with your GPU and driver.
 - To compile CUDA extensions: the CUDA toolkit (`nvcc`), a compatible C++ compiler,
   and the build dependencies below. The CUDA runtime bundled with PyTorch alone
   does not provide `nvcc`.
@@ -213,6 +269,9 @@ python -c 'import torch; print(torch.__version__, torch.version.cuda); print("GP
 nvcc --version
 MAX_JOBS=2 python -m pip install -e . --no-build-isolation
 ```
+
+Source installs use the same extras as the wheel; add them to the same command,
+for example `MAX_JOBS=2 python -m pip install -e ".[all]" --no-build-isolation`.
 
 `setup.py` builds Eole's `eole._ops` CUDA extension, including normalization,
 rotary embeddings, activations, and Marlin quantization kernels. It enables
@@ -262,7 +321,8 @@ Use a release or wheel compatible with your GPU, Python, PyTorch, and CUDA
 versions. The Qwen3.8 measurements used FlashAttention 2.8.3; installing a newer
 package alone does not reproduce that environment.
 
-The Linux PyTorch 2.14.1 wheel requires Triton 3.8.x; the Docker image pins 3.8.0.
+PyTorch selects the compatible Triton version on Linux. The default Docker
+image uses PyTorch 2.15.0 and Triton 3.9.x.
 For Qwen3.5/Qwen3.8 fast gated-delta computation, install
 [FLA kernels (`fla-core`)](https://pypi.org/project/fla-core/):
 
@@ -283,7 +343,11 @@ runtime. Import checks confirm availability, not kernel execution or backend
 selection; inspect the recipe's backend diagnostics during a GPU run. INT4
 Marlin recipes require Eole's compiled CUDA extension.
 
-Install other optional task dependencies as needed:
+Optional feature stacks install as pip extras rather than through this file:
+`eole[transforms]` provides the `spacy` and `rapidfuzz` imports used by the
+terminology, inline tags, clean language-id, and fuzzymatch transforms, and
+`eole[train]` provides the TensorBoard logging that some training recipes
+enable. Other optional task dependencies install as before:
 
 ```bash
 python -m pip install -r requirements.opt.txt
@@ -298,7 +362,7 @@ Requires Docker, a compatible NVIDIA driver, and the
 [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 
 Use a [published image](https://github.com/eole-nlp/eole/pkgs/container/eole) or
-build an image from your checkout (the tested default is PyTorch 2.14.1 / CUDA 13.2).
+build an image from your checkout (the default is PyTorch 2.15.0 / CUDA 13.2.1).
 Images include the Chat, Translate, Documents and Knowledge dependencies. The [Docker guide](docs/docker.md) covers GPU
 prerequisites, local builds, CUDA kernels, model/data mounts, YAML inference and
 training, and serving an API endpoint.
@@ -310,6 +374,7 @@ which a normal Docker image build does not provide.
 ## Documentation and contributing
 
 - [Full documentation](https://eole-nlp.github.io/eole)
+- [Architecture map](docs/ARCHITECTURE.md): package layout, import rules, and where to add a model, backend or endpoint
 - [Recipes](recipes/README.md) and [release changelog](https://github.com/eole-nlp/eole/blob/main/CHANGELOG.md)
 - [Training precision](https://github.com/eole-nlp/eole/blob/main/docs/training-precision.md)
 - [Contributing](https://github.com/eole-nlp/eole/blob/main/CONTRIBUTING.md)

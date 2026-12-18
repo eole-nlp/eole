@@ -23,9 +23,11 @@ python recipes/qwen35/test_inference2.py  # text generation
 python recipes/qwen35/test_stream.py      # live text streaming
 ```
 
-The first script prints one response per image in `eole/tests/data/images`.
+The first script prints one response per image in `tests/data/images`.
 The second prints a generated passage. Adjust GPU ranks, generation length, and
 model paths in the scripts to fit your hardware.
+
+For a small text fine-tuning run, see [Qwen LoRA](../finetuning/README.md).
 
 ## Serve a model
 
@@ -468,7 +470,8 @@ and inspect the recorded output lengths as well as throughput.
 
 Use `dense_quantization: w8a8` instead of `int8` to additionally quantize the
 selected projections' activations dynamically, in groups of 32. This requires
-Triton and the Eole CUDA extension on a single NVIDIA GPU. The vocabulary head,
+the rebuilt Eole CUDA extension on a single NVIDIA GPU. Small-row INT8
+projections and activation rounding use CUDA DP4A kernels. The vocabulary head,
 routed experts, routers, normalization and separate MTP/drafter modules keep
 their independent precision settings.
 

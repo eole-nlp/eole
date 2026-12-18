@@ -124,4 +124,7 @@ docs/sphinx_markdown
 docs/docusaurus_tsx/.yarn/install-state.gz
 
 # test-generated sample data
-eole/tests/data/test_data_prepare/samples/
+tests/data/test_data_prepare/samples/
+
+# Legacy local PR-check script wrote run logs here before its removal
+tests_outputs/

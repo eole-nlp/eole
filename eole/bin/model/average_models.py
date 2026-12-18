@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 import torch
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 from eole.models import model_saver
 from eole.config import recursive_model_fields_set
 from safetensors.torch import load_file, save_file
@@ -37,7 +37,6 @@ def average_models(model_paths, fp32=False):
     return final
 
 
-@register_bin(name="average")
 class AverageModels(BaseBin):
     @classmethod
     def add_args(cls, parser):

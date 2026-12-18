@@ -9,7 +9,6 @@ from eole.transforms import get_transforms_cls, make_transforms
 from eole.transforms.tokenize import BaseTokenizerConfig
 from eole.utils.misc import clear_gpu_cache
 
-
 SCORER_INFERENCE_DEFAULTS = {
     "transforms": [],
     "optional_eos": [],
@@ -145,7 +144,7 @@ def encode_scorer_inputs(texts, tokenizer, model):
     return encoded
 
 
-def build_segment_rows(preds, texts_srcs, texts_refs, tokenizer, model, encode_texts_fn):
+def build_segment_rows(preds, texts_srcs, texts_refs, tokenizer, model, encode_texts_fn, *, encode_context_fn=None):
     if len(texts_srcs) != len(preds):
         raise ValueError(f"preds and texts_srcs lengths differ: {len(preds)} vs {len(texts_srcs)}")
     if texts_refs is not None and len(texts_refs) != len(preds):
@@ -154,9 +153,10 @@ def build_segment_rows(preds, texts_srcs, texts_refs, tokenizer, model, encode_t
     requires_reference = bool(getattr(model, "requires_reference", False))
     input_segments = list(getattr(model, "input_segments", []))
     needs_ref_ids = requires_reference or "ref" in input_segments
-    src_ids = encode_texts_fn(texts_srcs, tokenizer, model)
+    encode_context_fn = encode_context_fn or encode_texts_fn
+    src_ids = encode_context_fn(texts_srcs, tokenizer, model)
     mt_ids = encode_texts_fn(preds, tokenizer, model)
-    ref_ids = encode_texts_fn(texts_refs, tokenizer, model) if needs_ref_ids and texts_refs is not None else None
+    ref_ids = encode_context_fn(texts_refs, tokenizer, model) if needs_ref_ids and texts_refs is not None else None
 
     def _ids(item):
         return item["ids"] if isinstance(item, dict) else item

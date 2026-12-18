@@ -1,22 +1,18 @@
 """
-    Code taken and adapted from https://github.com/FranxYao/chain-of-thought-hub
+Code taken and adapted from https://github.com/FranxYao/chain-of-thought-hub
 """
 
 import json
-import yaml
 import os
 import time
-from argparse import ArgumentParser
 from eole.utils.logging import init_logger
 from eole.inference_engine import InferenceEnginePY
 from eole.utils.misc import use_gpu, set_random_seed
 
-from eole.bin import BaseBin, register_bin
-from eole.config.cli import add_model
-from eole.config import get_non_default_values
+from eole.bin import BaseBin
+from eole.config.cli import add_config_args, config_from_args, read_config_file
 from eole.config.run import PredictConfig
 from eole import ROOT_DIR
-
 
 TASKS = [
     "abstract_algebra",
@@ -131,7 +127,12 @@ def gen_prompt(train_df, subject, k=-1):
 
 
 def evaluate(args, data_dir):
-    import pandas as pd
+    try:
+        import pandas as pd
+    except ImportError as error:
+        raise ImportError(
+            "The MMLU evaluation script requires pandas. Install it with: python -m pip install pandas"
+        ) from error
 
     logger = init_logger(args.log_file)
     set_random_seed(args.seed, use_gpu(args))
@@ -191,7 +192,6 @@ def evaluate(args, data_dir):
     logger.info("total run time %.2f" % (end_time - start_time))
 
 
-@register_bin(name="run_mmlu")
 class RunMMLU(BaseBin):
     @classmethod
     def add_args(cls, parser):
@@ -211,28 +211,13 @@ class RunMMLU(BaseBin):
             help="Path to the MMLU data root.",
             default=os.path.join(os.path.dirname(ROOT_DIR), "recipes", "mmlu", "data"),
         )
-        add_model(parser, PredictConfig)
+        add_config_args(parser, PredictConfig)
 
     def run(args):
         # same as in eole.bin.translate, should be improved/factorized
-        if args.config is not None:
-            with open(args.config) as f:
-                config = yaml.safe_load(os.path.expandvars(f.read()))
-        else:
-            config = {}
-        _parser = ArgumentParser()
-        add_model(_parser, PredictConfig)
-        defaults = vars(_parser.parse_args([]))
-        stuff_to_update = get_non_default_values(args, defaults)
-        config.update(stuff_to_update)
-
-        # pop extra fields added by argparse, not supported in pydantic configs
-        if "bin" in config.keys():
-            config.pop("bin")
-        if "sub_bin" in config.keys():
-            config.pop("sub_bin")
-        if "config" in config.keys():
-            config.pop("config")
+        config = read_config_file(args.config)
+        # explicit command line flags win over the YAML file
+        config.update(config_from_args(args))
 
         # not supported in PredictConfig schema
         data_dir = config.pop("data_dir")

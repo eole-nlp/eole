@@ -1,9 +1,9 @@
 # Run a supported Hugging Face model directly
 
-Run from the repository root in a CUDA-enabled PyTorch environment:
+Install Eole in a CUDA-enabled PyTorch environment using the
+[installation guide](../../README.md#installation), then run from the repository root:
 
 ```bash
-pip install -e .
 eole predict -c recipes/hf/predict.yaml
 ```
 
@@ -12,6 +12,12 @@ checkpoint. Eole resolves supported HF architecture/configuration, downloads
 the required files, and loads weights without a separate `eole convert HF`
 step. First run needs network access and model-storage space. The response is
 saved to `/tmp/eole-hf-output.txt`.
+
+Run `eole predict -c recipes/hf/predict.yaml --check-config` to check local
+paths and runtime settings before downloading weights. The check exits with
+an error if it finds an issue such as an unset path variable or an unavailable
+requested GPU. Hub access, memory fit, and kernel execution are checked during
+the actual run.
 
 The bundled prompt is already formatted for Qwen chat, including Eole's newline
 marker and an empty thinking block. Change the prompt format when switching

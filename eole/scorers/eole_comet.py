@@ -102,8 +102,13 @@ class _EoleCometBase(Scorer):
         )
 
     def compute_score(self, preds, texts_refs, texts_srcs=None):
+        scores = self.score_segments(preds, texts_refs, texts_srcs)
+        return float(sum(scores) / len(scores)) if scores else 0
+
+    def score_segments(self, preds, texts_refs, texts_srcs=None):
+        """Return raw scores in input order, loading the model once per call."""
         if not preds:
-            return 0
+            return []
         if texts_srcs is None:
             texts_srcs = [""] * len(preds)
 
@@ -122,7 +127,7 @@ class _EoleCometBase(Scorer):
 
         del model
         clear_gpu_cache()
-        return float(sum(all_scores) / len(all_scores))
+        return all_scores
 
 
 @register_scorer(metric="EOLE-COMET")

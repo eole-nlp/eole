@@ -1,24 +1,22 @@
 import torch
 import torch.nn as nn
-from glob import glob
 from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Union
 import os
-import itertools
 from safetensors.torch import load_file
 
 from eole.utils.logging import logger
 
 # might not be useful after full refactor
-from eole.modules.lora import (
+from eole.modules.mlp.lora import (
     replace_lora_linear,
     replace_lora_embedding,
     mark_only_lora_as_trainable,
 )
 from torch.nn.utils import skip_init
 from torch.nn.init import xavier_uniform_, zeros_, uniform_, normal_
-from eole.utils.misc import get_device
+from eole.utils.misc import get_device, sequence_mask
 from eole.inputters.inputter import dict_to_vocabs
 from eole.config.inference import InferenceConfig
 
@@ -27,15 +25,17 @@ from eole.encoders import str2enc
 from eole.decoders import str2dec
 from eole.adapters import str2adapter
 from eole.constants import DefaultTokens, LayerNormFP32, TORCH_DTYPES
-from eole.modules.embeddings import Embeddings, RobertaEmbeddings
-from eole.models.model_saver import get_metadata, TP_COL_PARALLEL_LAYERS, TP_ROW_PARALLEL_LAYERS
-from eole.modules.estimator import FeedForward
-from eole.modules.representation import LayerwiseAttention, RepresentationExtractor
+from eole.modules.mlp.embeddings import Embeddings, RobertaEmbeddings
+from eole.models.checkpoint_io import CheckpointLoader
+from eole.models.model_saver import get_metadata
+from eole.modules.alignment.heads import AudioAlignmentHead
+from eole.modules.mlp.estimator import FeedForward
+from eole.modules.mlp.representation import LayerwiseAttention, RepresentationExtractor
 
-from eole.modules.mtp import MTPHead
+from eole.modules.speculation.mtp import MTPHead
 
 from eole.encoders.vision import VisionEncoder
-from eole.encoders.audio import AudioEncoder
+from eole.encoders.encoder import AudioEncoderBase
 
 
 @dataclass
@@ -195,9 +195,12 @@ class BaseModel(nn.Module):
         self.estimator_type = kwargs.get("estimator_type", "average")
         self.hidden_size = kwargs.get("hidden_size", None)
         self.share_decoder_embeddings = False
-        if self.encoder is not None and self.src_emb is None:
-            if not isinstance(self.encoder, (VisionEncoder, AudioEncoder)):
-                raise ValueError("An Encoder needs source Embeddings")
+        if (
+            self.encoder is not None
+            and self.src_emb is None
+            and not isinstance(self.encoder, (VisionEncoder, AudioEncoderBase))
+        ):
+            raise ValueError("An Encoder needs source Embeddings")
         if self.decoder is not None and self.tgt_emb is None:
             raise ValueError("A Decoder needs target Embeddings")
         if self.encoder is None and self.decoder is None:
@@ -247,15 +250,24 @@ class BaseModel(nn.Module):
             torch.quantization.quantize_dynamic(self, dtype=torch.qint8, inplace=True)
 
         if getattr(running_config, "quant_type", "") == "autoround":
-            from eole.modules.autoround_linear import post_init_autoround_linear
+            from eole.config.inference import resolve_auto_flag
+            from eole.modules.quant.autoround_linear import post_init_autoround_linear
 
+            # Deferral must follow the same auto resolution as the fusion pass,
+            # which runs later and keys off the decoder's fixed-cache graph.
+            extended_graph = getattr(getattr(self, "decoder", None), "extended_decode_cuda_graph", False)
             post_init_autoround_linear(
                 self,
-                defer_kvq=getattr(running_config, "fuse_kvq", False),
-                defer_gate=getattr(running_config, "fuse_gate", False),
+                defer_kvq=resolve_auto_flag(getattr(running_config, "fuse_kvq", None), auto=extended_graph),
+                defer_gate=resolve_auto_flag(getattr(running_config, "fuse_gate", None), auto=extended_graph),
             )
 
         self.eval()
+        decoder = getattr(self, "decoder", None)
+        if getattr(decoder, "layer_schedule", None) is not None:
+            decoder.prepare_looped_inference(running_config)
+        elif getattr(running_config, "block_float_expert_backend", "weight_only") == "native_fp4":
+            raise ValueError("native_fp4 expert execution currently requires a compatible looped model")
         for name, module in self.named_modules():
             if hasattr(module, "dropout_p"):
                 module.dropout_p = 0.0
@@ -270,14 +282,8 @@ class BaseModel(nn.Module):
 
         if should_load:
             strict = not getattr(running_config, "update_vocab", False)
-            self.load_safe_state_dict(
-                running_config.get_model_path(),
-                running_config=running_config,
-                vocabs=vocabs,
-                metadata=metadata,
-                device=device,
-                tp_offset=tp_offset,
-                strict=strict,
+            CheckpointLoader(self, running_config=running_config, vocabs=vocabs, metadata=metadata).load(
+                running_config.get_model_path(), device=device, tp_offset=tp_offset, strict=strict
             )
         else:
             self.to(running_config.storage_dtype)
@@ -372,7 +378,7 @@ class BaseModel(nn.Module):
         if "autoround_sym" not in running_config.model_fields_set:
             update_dict["autoround_sym"] = metadata["config"].training.autoround_sym
         running_config.update(**update_dict)
-        from eole.modules.expert_placement import validate_expert_placement
+        from eole.modules.moe.expert_placement import validate_expert_placement
 
         validate_expert_placement(running_config)
 
@@ -387,14 +393,8 @@ class BaseModel(nn.Module):
 
         # Load weights
         logger.info("Loading data into the model")
-        model.load_safe_state_dict(
-            model_path,
-            running_config=running_config,
-            vocabs=vocabs,
-            metadata=metadata,
-            device=device,
-            tp_offset=tp_offset,
-            strict=True,
+        CheckpointLoader(model, running_config=running_config, vocabs=vocabs, metadata=metadata).load(
+            model_path, device=device, tp_offset=tp_offset, strict=True
         )
 
         # Apply inference-specific setup
@@ -428,68 +428,11 @@ class BaseModel(nn.Module):
             logger.info("%s compression of layers %s", running_config.quant_type, quant_names)
             logger.debug("Quantization selection: %s", nonlora_to_quant)
 
-            def target_prefix(target):
-                return next(name for name, module in self.named_modules() if module is target)
+            from eole.modules.quant import apply_quant_backend
 
-            if running_config.quant_type in ["bnb_8bit", "bnb_FP4", "bnb_NF4"]:
-                try:
-                    from eole.modules.bnb_linear import replace_bnb_linear
-                except ImportError:
-                    raise ImportError("Install bitsandbytes to use 4/8bit compression")
-                # try to do this inplace, not sure it'll work
-                for quant_target in quant_targets:
-                    replace_bnb_linear(
-                        quant_target,
-                        module_to_convert=nonlora_to_quant,
-                        q_type=running_config.quant_type,
-                        module_to_not_convert=getattr(running_config, "quant_exclude_modules", []),
-                        prefix=target_prefix(quant_target),
-                    )
-            elif running_config.quant_type in ["awq_gemm", "awq_gemv"]:
-                try:
-                    from eole.modules.awq_linear import replace_awq_linear
-                except ImportError:
-                    raise ImportError("Install AutoAWQ to use awq quantized model")
-                # try to do this inplace, not sure it'll work
-                for quant_target in quant_targets:
-                    replace_awq_linear(
-                        quant_target,
-                        module_to_convert=nonlora_to_quant,
-                        w_bit=running_config.w_bit,
-                        group_size=running_config.group_size,
-                        q_type=running_config.quant_type,
-                        module_to_not_convert=getattr(running_config, "quant_exclude_modules", []),
-                        prefix=target_prefix(quant_target),
-                    )
-            elif running_config.quant_type == "autoround":
-                try:
-                    from eole.modules.autoround_linear import replace_autoround_linear
-                except ImportError:
-                    raise ImportError("Install auto-round to use autoround quantized model")
-                for quant_target in quant_targets:
-                    replace_autoround_linear(
-                        quant_target,
-                        module_to_convert=nonlora_to_quant,
-                        w_bit=running_config.w_bit,
-                        group_size=running_config.group_size,
-                        packing_format=getattr(running_config, "autoround_packing_format", "auto_round:auto_gptq"),
-                        sym=getattr(running_config, "autoround_sym", True),
-                        module_to_not_convert=getattr(running_config, "quant_exclude_modules", []),
-                        prefix=target_prefix(quant_target),
-                    )
-            elif running_config.quant_type == "gguf":
-                try:
-                    from eole.modules.gguf_linear import replace_gguf_linear
-                except ImportError:
-                    raise ImportError("Install gguf to use GGUF quantized models: pip install gguf")
-                for quant_target in quant_targets:
-                    replace_gguf_linear(
-                        quant_target,
-                        module_to_convert=nonlora_to_quant,
-                        module_to_not_convert=getattr(running_config, "quant_exclude_modules", []),
-                        prefix=target_prefix(quant_target),
-                    )
-            else:
+            if not apply_quant_backend(
+                running_config.quant_type, self, running_config, quant_targets, nonlora_to_quant
+            ):
                 logger.info("compression type %s not supported." % running_config.quant_type)
 
     def maybe_lora(self, running_config):
@@ -527,6 +470,18 @@ class BaseModel(nn.Module):
 
     def build_generator(self, model_config, running_config, vocabs):
         # patched to make it work with decoder config, but might be improved
+        loop = getattr(model_config.decoder, "layer_loop", None)
+        if loop is not None:
+            from eole.modules.looped.looped_transformer import SoftcappedLinear
+
+            self.generator = skip_init(
+                SoftcappedLinear,
+                model_config.decoder.hidden_size,
+                len(vocabs["tgt"]),
+                loop.output_vocab_size,
+                loop.logit_softcap,
+            )
+            return
         self.generator = skip_init(
             nn.Linear,
             in_features=model_config.decoder.hidden_size,
@@ -675,320 +630,8 @@ class BaseModel(nn.Module):
     def update_dropout(self, dropout, attention_dropout):
         raise NotImplementedError
 
-    def _reset_lora_to_fp32(self):
-        """Reset LoRA parameters to FP32 after dtype conversion"""
-        for name, param in self.named_parameters():
-            if "lora" in name:
-                module_name, param_name = name.rsplit(".", 1)
-                module = self.get_submodule(module_name)
-                setattr(module, param_name, nn.Parameter(param.to(torch.float32)))
-
-    def _reset_invfreq_to_fp32(self, buf_list):
-        """Reset inv_freq rope buffer to FP32 after dtype conversion"""
-        for buf in buf_list:
-            if "inv_freq" in buf:
-                *module_path, buf_name = buf.split(".")
-                module = self
-                for attr in module_path:
-                    module = getattr(module, attr)
-                old_buf = getattr(module, buf_name)
-                new_buf = old_buf.to(dtype=torch.float32)
-                module.register_buffer(buf_name, new_buf, persistent=False)
-
-    def _report_extra_keys(self, keys_shard, keyfound, buf_list):
-        """Report any extra keys found in checkpoint"""
-        for key in keys_shard:
-            if key not in keyfound and key not in buf_list:
-                logger.warning(f"Extra key in checkpoint: {key}")
-
-    def _get_tp_slices(self, param, base_name, tp_offset, param_name="weight"):
-        """
-        Returns a tuple of size 2 or 4 depending on param.
-
-        In tensor parallel:
-        - Column-parallel layers (TP_COL_PARALLEL_LAYERS) split on output dim (dim 0).
-          Their lora_A is replicated (same on all GPUs), so it must NOT be sliced.
-        - Row-parallel layers (TP_ROW_PARALLEL_LAYERS) split on input dim (dim 1).
-          Their lora_B is replicated (same on all GPUs), so it must NOT be sliced.
-        """
-        col_start, col_end = 0, param.size(0)
-        # lora_A in column-parallel is replicated across GPUs, do not slice
-        if base_name in TP_COL_PARALLEL_LAYERS and param_name != "lora_A":
-            col_start = param.size(0) * tp_offset
-            col_end = param.size(0) * (tp_offset + 1)
-        if param.dim() == 2:
-            row_start, row_end = 0, param.size(1)
-            # lora_B in row-parallel is replicated across GPUs, do not slice
-            if base_name in TP_ROW_PARALLEL_LAYERS and param_name != "lora_B":
-                row_start = param.size(1) * tp_offset
-                row_end = param.size(1) * (tp_offset + 1)
-            return col_start, col_end, row_start, row_end
-        return col_start, col_end
-
-    def _load_param(self, module_name, module, param_name, param, buf_list, ckpt_t, tp_offset):
-        base_name = module_name.split(".")[-1]
-        is_buffer = f"{module_name}.{param_name}" in buf_list
-        is_wq = module.__class__.__name__ == "WQLinear_GEMM"
-
-        # GGUFLinear stores quantized weights as variable-size uint8 buffers
-        # whose shape depends on the per-tensor quantization type loaded from
-        # the shard.  Skip the size assertion and register the buffer directly.
-        if module.__class__.__name__ == "GGUFLinear" and param_name in ("weight", "gguf_qtype"):
-            module.register_buffer(param_name, ckpt_t.contiguous())
-            if param_name == "gguf_qtype":
-                module._sync_qtype_attr()
-            return
-
-        if getattr(module, "checkpoint_weight_layout", None) == "gptq":
-            from eole.modules.quantization_loading import slice_gptq_checkpoint
-
-            sliced = slice_gptq_checkpoint(
-                module,
-                param_name,
-                param,
-                ckpt_t,
-                tp_offset,
-                column_parallel=base_name in TP_COL_PARALLEL_LAYERS,
-                row_parallel=base_name in TP_ROW_PARALLEL_LAYERS,
-            )
-            if sliced is not None:
-                if sliced.shape != param.shape:
-                    raise ValueError(
-                        f"Invalid packed tensor-parallel shard for {module_name}.{param_name}: "
-                        f"expected {tuple(param.shape)}, got {tuple(sliced.shape)}"
-                    )
-                if is_buffer:
-                    module.register_buffer(param_name, sliced.contiguous())
-                else:
-                    param.data = sliced.contiguous()
-                return
-
-        # WQLinear_GEMM fix MUST happen before slicing
-        if is_wq:
-            param.data = param.data.transpose(0, 1)
-            ckpt_t = ckpt_t.transpose(0, 1)
-
-        slices = self._get_tp_slices(param, base_name, tp_offset, param_name)
-
-        if param.dim() == 2:
-            col_start, col_end, row_start, row_end = slices
-            sliced = ckpt_t[col_start:col_end, row_start:row_end]
-            assert param.size() == sliced.size(), (
-                "An error in model's partition and checkpoint's slice was detected, "
-                f"[{module_name}, {module}, {param_name}, {param.size()}, {ckpt_t.size()}]"
-            )
-            if is_buffer:
-                if is_wq:
-                    module.register_buffer(param_name, sliced.transpose(0, 1).contiguous())
-                else:
-                    module.register_buffer(param_name, sliced.contiguous())
-            else:
-                param.data = sliced.contiguous()
-        else:
-            col_start, col_end = slices
-            sliced = ckpt_t[col_start:col_end]
-            assert param.size() == sliced.size(), (
-                "An error in model's partition and checkpoint's slice was detected, "
-                f"[{module_name}, {module}, {param_name}, {param.size()}, {ckpt_t.size()}]"
-            )
-            if is_buffer:
-                module.register_buffer(param_name, sliced.contiguous())
-            else:
-                param.data = sliced.contiguous()
-
     def _checkpoint_key_for_param(self, full_name):
         return full_name
-
-    def _try_load_parameter(
-        self, module_name, module, param_name, param, f, keys_shard, updated_params, buf_list, keyfound, tp_offset
-    ):
-        """Try to load a parameter from updated_params or keys_shard."""
-        # in the case of "adapter.new_line" adapter is not a module hence module_name is ""
-        full_name = f"{module_name}.{param_name}" if module_name else f"{param_name}"
-        checkpoint_name = self._checkpoint_key_for_param(full_name)
-        ckpt_t = updated_params.get(full_name)
-        loaded_name = full_name
-        if ckpt_t is None and checkpoint_name in keys_shard:
-            ckpt_t = f[keys_shard[checkpoint_name]].get_tensor(checkpoint_name)
-            loaded_name = checkpoint_name
-        if ckpt_t is None:
-            return False
-        self._load_param(module_name, module, param_name, param, buf_list, ckpt_t, tp_offset)
-        keyfound[loaded_name] = True
-        return True
-
-    def _maybe_warn_missing_parameter(self, module_name, param_name, module, buffers_list):
-        """Conditionally warn about a missing parameter with helpful context."""
-        full_name = f"{module_name}.{param_name}"
-        skip_patterns = ["lora", "slopes", "rope", "g_idx", "layer_scalar"]
-        if any(p in full_name or p in param_name for p in skip_patterns):
-            return
-        logger.info(f"Missing key in safetensors checkpoint: {full_name}")
-        if buffers_list and param_name in [n for n, _ in module.named_buffers()]:
-            logger.info("└─> Found in buffers, probably ok")
-        if full_name in ("generator.weight", "generator.bias") and self.share_decoder_embeddings:
-            logger.info("└─> Sharing from embeddings matrix since " "`share_decoder_embeddings` flag is enabled.")
-            self.generator.weight = self.tgt_emb.embeddings.weight
-
-    def _load_module_parameters(
-        self, module_name, module, f, keys_shard, updated_params, buf_list, keyfound, tp_offset, strict
-    ):
-        """Load all parameters for a single module"""
-        buffers_list = list(module.named_buffers(recurse=False))
-        for param_name, param in itertools.chain(
-            module.named_buffers(recurse=False), module.named_parameters(recurse=False)
-        ):
-            loaded = self._try_load_parameter(
-                module_name, module, param_name, param, f, keys_shard, updated_params, buf_list, keyfound, tp_offset
-            )
-            if not loaded and strict:
-                self._maybe_warn_missing_parameter(module_name, param_name, module, buffers_list)
-
-    def _load_parameters_by_module(
-        self, f, keys_shard, updated_params, buf_list, device, dtype, tp_offset, strict, running_config
-    ):
-        """Load parameters module by module, moving to device as we go"""
-        from eole.modules.expert_placement import ExpertWeightPlacement
-
-        placement = ExpertWeightPlacement(self, running_config, device)
-        keyfound = {}
-        # Load leaf modules
-        for module_name, module in self.named_modules():
-            has_children = any(module.children())
-            has_own_params = (
-                next(module.parameters(recurse=False), None) is not None
-                or next(module.buffers(recurse=False), None) is not None
-            )
-            if not has_children or has_own_params:
-                self._load_module_parameters(
-                    module_name, module, f, keys_shard, updated_params, buf_list, keyfound, tp_offset, strict
-                )
-                module_device = placement.device_for(module_name)
-                module_dtype = placement.dtype_for(module_name, dtype)
-                if has_children:
-                    # Module has both own params and children (e.g. VisionEncoderDecoderModel
-                    # with image_newline/view_separator). Move only direct params/buffers to
-                    # avoid a recursive .to() that would prematurely pack bitsandbytes 4-bit
-                    # weights in child modules before those modules have loaded their weights.
-                    for param_name, param in module._parameters.items():
-                        if param is not None:
-                            param.data = param.data.to(device=module_device, dtype=module_dtype)
-                    for buf_name, buf in module._buffers.items():
-                        if buf is not None:
-                            buf_dtype = module_dtype if buf.is_floating_point() else buf.dtype
-                            module._buffers[buf_name] = buf.to(device=module_device, dtype=buf_dtype)
-                else:
-                    module.to(device=module_device, dtype=module_dtype)
-                if getattr(running_config, "compute_dtype", None) == torch.int8:
-                    torch.quantization.quantize_dynamic(module, inplace=True)
-        return keyfound
-
-    def _handle_vocab_updates(self, running_config, vocabs, metadata, f, keys_shard):
-        """Handle vocabulary updates when update_vocab flag is set"""
-        updated_params = {}
-        if not getattr(running_config, "update_vocab", False):
-            return updated_params
-        updated_params["generator.weight"] = self.generator.state_dict()["weight"]
-        updated_params["generator.bias"] = self.generator.state_dict()["bias"]
-        # Update embeddings for src and tgt
-        emb_names = {"src": "src_emb.embeddings.weight", "tgt": "tgt_emb.embeddings.weight"}
-        metadata_vocabs = dict_to_vocabs(metadata["vocab"])
-        for side, emb_name in emb_names.items():
-            if emb_name not in keys_shard:
-                continue
-            # Initialize embedding tensor
-            updated_params[emb_name] = self.state_dict()[emb_name]
-            new_tokens = []
-            checkpoint_emb = f[keys_shard[emb_name]].get_tensor(emb_name)
-            # Copy embeddings for existing tokens
-            for i, tok in enumerate(vocabs[side].ids_to_tokens):
-                if tok in metadata_vocabs[side]:
-                    old_i = metadata_vocabs[side].lookup_token(tok)
-                    updated_params[emb_name][i] = checkpoint_emb[old_i]
-                    # Update generator for target side
-                    if side == "tgt":
-                        generator_weight = f[keys_shard["generator.weight"]].get_tensor("generator.weight")
-                        updated_params["generator.weight"][i] = generator_weight[old_i]
-                        generator_bias = f[keys_shard["generator.bias"]].get_tensor("generator.bias")
-                        updated_params["generator.bias"][i] = generator_bias[old_i]
-                else:
-                    new_tokens.append(tok)
-            logger.info(f"{side}: {len(new_tokens)} new tokens")
-        return updated_params
-
-    def _load_safetensors_shards(self, model_path):
-        """Load all safetensors shards and build key->shard mapping"""
-        try:
-            import safetensors
-        except ImportError:
-            raise ImportError("run: pip install safetensors, to use safetensors")
-
-        shards = glob(os.path.join(model_path, "model.*.safetensors"))
-        if len(shards) == 0:
-            raise ValueError("No safetensors file found")
-        f = []
-        keys_shard = {}
-        for i, shard in enumerate(shards):
-            f.append(safetensors.safe_open(shard, framework="pt", device="cpu"))
-            for key in f[i].keys():
-                keys_shard[key] = i
-        return f, keys_shard
-
-    def _validate_packed_quantization_selection(self, keys_shard):
-        """Reject replacements that disagree with packed checkpoint weights."""
-        for name, module in self.named_modules():
-            if not isinstance(module, nn.Linear) and not hasattr(module, "qweight"):
-                continue
-            packed_key = self._checkpoint_key_for_param(f"{name}.qweight")
-            weight_key = self._checkpoint_key_for_param(f"{name}.weight")
-            stored_packed = packed_key in keys_shard
-            replaced = hasattr(module, "qweight")
-            if stored_packed != replaced and (stored_packed or weight_key in keys_shard):
-                raise ValueError(
-                    f"Quantization selection for {name} conflicts with checkpoint weights: "
-                    f"checkpoint is {'packed' if stored_packed else 'floating-point'}. "
-                    "Check quant_layers and quant_exclude_modules."
-                )
-
-    def load_safe_state_dict(
-        self,
-        model_path,
-        running_config=None,
-        vocabs=None,
-        metadata=None,
-        device=torch.device("cpu"),
-        tp_offset=0,
-        strict=False,
-    ):
-        """Custom state_dict loading to enable moving module on device as they are loaded
-
-        Args:
-            model_path: Model path
-            running_config: RunningConfig (either training or predict)
-            vocabs: src/tgt vocabs
-            metadata: config/vocabs
-            device: device to move parameters to
-            tp_offset: for tensor_parallel
-            strict: strict loading of all parameters
-        """
-        # bitsandbytes quantize weights when .cuda() is called
-        # for huge models we need to save Ram
-        # so we load the weights  module by module and transfer them to GPU for quantization
-        dtype = getattr(running_config, "storage_dtype", torch.float32)
-        f, keys_shard = self._load_safetensors_shards(model_path)
-        self._validate_packed_quantization_selection(keys_shard)
-        self._last_loaded_checkpoint_keys = set(keys_shard)
-        if device == torch.device("cpu"):
-            tp_offset = 0
-        buf_list = [name for name, _ in self.named_buffers()]
-        updated_params = self._handle_vocab_updates(running_config, vocabs, metadata, f, keys_shard)
-        keyfound = self._load_parameters_by_module(
-            f, keys_shard, updated_params, buf_list, device, dtype, tp_offset, strict, running_config
-        )
-        self._report_extra_keys(keys_shard, keyfound, buf_list)
-        self._reset_lora_to_fp32()
-        self._reset_invfreq_to_fp32(buf_list)
-        return keyfound
 
     def count_parameters(self, log=print):
         """Count number of parameters in model (& print with `log` callback).
@@ -1206,14 +849,8 @@ class EncoderDecoderScoringModel(EncoderDecoderModel):
             tp_offset = 0
 
         logger.info("Loading data into the model")
-        model.load_safe_state_dict(
-            model_dir,
-            running_config=running_config,
-            vocabs=vocabs,
-            metadata=metadata,
-            device=resolved_device,
-            tp_offset=tp_offset,
-            strict=True,
+        CheckpointLoader(model, running_config=running_config, vocabs=vocabs, metadata=metadata).load(
+            model_dir, device=resolved_device, tp_offset=tp_offset, strict=True
         )
         model._prepare_for_inference(running_config)
         del metadata
@@ -1391,128 +1028,161 @@ class MTPDraftingMixin:
         self._mtp_pending = None
         self._mtp_refresh = None
 
+    @staticmethod
+    def _mtp_select_token(logits, parallel_gpu):
+        """Take the argmax draft token and keep every rank on the same one."""
+        from eole.utils.tensor_parallel import broadcast_from_rank_zero
+
+        return broadcast_from_rank_zero(logits.argmax(dim=-1, keepdim=True), parallel_gpu)
+
+    @staticmethod
+    def _mtp_record_start(profile_events):
+        """Open a profiling window for one MTP step, or nothing when disabled."""
+        if profile_events is None:
+            return None
+        start_event = torch.cuda.Event(enable_timing=True)
+        start_event.record()
+        return start_event
+
+    @staticmethod
+    def _mtp_record_end(profile_events, bucket, start_event):
+        """Close a profiling window opened by :meth:`_mtp_record_start`."""
+        if start_event is None:
+            return
+        end_event = torch.cuda.Event(enable_timing=True)
+        end_event.record()
+        profile_events.setdefault(bucket, []).append((start_event, end_event))
+
+    def _mtp_position_embeddings(self, position, length):
+        """Slice the rotary table for one MTP pass."""
+        rope = getattr(self.decoder, "rope", None)
+        if rope is None or rope.cos_sin is None:
+            return None
+        return rope.cos_sin[position : position + length]
+
     @torch.no_grad()
     def draft_mtp_tokens(self, hidden, seed_token, position, max_tokens=None, profile_events=None):
         """Draft tokens with native MTP heads and their causal prefix state."""
-        from eole.utils.tensor_parallel import broadcast_from_rank_zero
+        if not self.mtp_heads:
+            return []
+        parallel_gpu = self.mtp_heads[0].layer.self_attn.parallel_gpu
+        if getattr(self.mtp_heads[0], "emb_norm", None) is not None:
+            return self._draft_mtp_recurrent(
+                hidden,
+                seed_token,
+                position,
+                max_tokens,
+                profile_events,
+                parallel_gpu,
+            )
+        return self._draft_mtp_static_heads(
+            hidden,
+            seed_token,
+            position,
+            max_tokens,
+            profile_events,
+            parallel_gpu,
+        )
 
-        parallel_gpu = self.mtp_heads[0].layer.self_attn.parallel_gpu if self.mtp_heads else 1
+    def _draft_mtp_recurrent(self, hidden, seed_token, position, max_tokens, profile_events, parallel_gpu):
+        """Draft with one Qwen-style head that is fed its own previous output.
 
-        def select_token(logits):
-            selected = logits.argmax(dim=-1, keepdim=True)
-            return broadcast_from_rank_zero(selected, parallel_gpu)
+        Like vLLM, the first pass is refreshed from verified target states and
+        subsequent draft positions reuse the MTP KV cache.
+        """
+        draft_count = max_tokens if max_tokens is not None else len(self.mtp_heads)
+        head = self.mtp_heads[0]
+        attention = getattr(self, "_mtp_cache_attention", None)
+        if attention is None:
+            # Direct callers without a prefill cache can still request the
+            # first draft token, but cannot use recurrent context safely.
+            output = head(
+                hidden,
+                self.tgt_emb.embeddings(seed_token),
+                position_embeddings=self._mtp_position_embeddings(position, 1),
+            )
+            return [self._mtp_select_token(self.generator(output[:, -1, :]), parallel_gpu)]
+
+        start_cache_len = self._mtp_cache_len
+        refresh = getattr(self, "_mtp_refresh", None)
+        if refresh is not None:
+            hidden_states, token, first_position = refresh
+            self._mtp_refresh = None
+        else:
+            hidden_states, token, first_position = hidden, seed_token, position
+        first_input_len = hidden_states.size(1)
+        if start_cache_len != first_position:
+            raise RuntimeError(f"MTP prefix length {start_cache_len} does not match target position {first_position}")
+        self._mtp_pending = (start_cache_len, first_input_len)
+        use_flash_cache = hidden.is_cuda and hasattr(attention, "flash_attn_with_kvcache")
 
         drafts = []
-        if not self.mtp_heads:
-            return drafts
-
-        def record_start():
-            if profile_events is None:
-                return None
-            start_event = torch.cuda.Event(enable_timing=True)
-            start_event.record()
-            return start_event
-
-        def record_end(events, start_event):
-            if start_event is not None:
-                end_event = torch.cuda.Event(enable_timing=True)
-                end_event.record()
-                events.append((start_event, end_event))
-
-        qwen_recurrent_mtp = getattr(self.mtp_heads[0], "emb_norm", None) is not None
-        rope = getattr(self.decoder, "rope", None)
-        token = seed_token
-
-        if qwen_recurrent_mtp:
-            # Like vLLM, refresh the first pass from verified target states;
-            # feed the last MTP output back for subsequent draft positions.
-            draft_count = max_tokens if max_tokens is not None else len(self.mtp_heads)
-            head = self.mtp_heads[0]
-            attention = getattr(self, "_mtp_cache_attention", None)
-            if attention is None:
-                # Direct callers without a prefill cache can still request the
-                # first draft token, but cannot use recurrent context safely.
-                position_embeddings = None
-                if rope is not None and rope.cos_sin is not None:
-                    position_embeddings = rope.cos_sin[position : position + 1]
-                output = head(
-                    hidden,
-                    self.tgt_emb.embeddings(seed_token),
-                    position_embeddings=position_embeddings,
-                )
-                return [select_token(self.generator(output[:, -1, :]))]
-            start_cache_len = self._mtp_cache_len
-            refresh = getattr(self, "_mtp_refresh", None)
-            if refresh is not None:
-                hidden_states, token, first_position = refresh
-                self._mtp_refresh = None
-            else:
-                hidden_states, first_position = hidden, position
-            first_input_len = hidden_states.size(1)
-            if start_cache_len != first_position:
-                raise RuntimeError(
-                    f"MTP prefix length {start_cache_len} does not match target position {first_position}"
-                )
-            self._mtp_pending = (start_cache_len, first_input_len)
-            use_flash_cache = hidden.is_cuda and hasattr(attention, "flash_attn_with_kvcache")
-            for index in range(draft_count):
-                input_len = first_input_len if index == 0 else 1
-                cache_index = start_cache_len if index == 0 else start_cache_len + first_input_len + index - 1
-                input_position = first_position if index == 0 else position + index
-                token_embedding = self.tgt_emb.embeddings(token)
-                # FlashAttention's KV-cache kernel gets the causal boundary
-                # from cache_seqlens. Building a capacity-sized mask here is
-                # both redundant and expensive (especially with long-context
-                # cache reservations), and the Flash path never consumes it.
-                attn_mask = None
-                if not use_flash_cache:
-                    query_positions = torch.arange(cache_index, cache_index + input_len, device=hidden.device)
-                    attn_mask = (
-                        torch.arange(self._mtp_cache_capacity, device=hidden.device)[None, :]
-                        <= query_positions[:, None]
-                    )[None, None]
-                position_embeddings = None
-                if rope is not None and rope.cos_sin is not None:
-                    position_embeddings = rope.cos_sin[input_position : input_position + input_len]
-                head_start = record_start()
-                output = head(
-                    hidden_states,
-                    token_embedding,
-                    attn_mask=attn_mask,
-                    position_embeddings=position_embeddings,
-                    cache_seqlens=torch.full((hidden.size(0),), cache_index, device=hidden.device, dtype=torch.int32),
-                    **(
-                        {}
-                        if use_flash_cache
-                        else {"cache_slice": torch.arange(cache_index, cache_index + input_len, device=hidden.device)}
-                    ),
-                )
-                if profile_events is not None:
-                    record_end(profile_events.setdefault("mtp_head", []), head_start)
-                hidden_states = output[:, -1:, :]
-                vocab_start = record_start()
-                token = select_token(self.generator(hidden_states[:, 0, :]))
-                if profile_events is not None:
-                    record_end(profile_events.setdefault("draft_vocab", []), vocab_start)
-                drafts.append(token)
-            return drafts
-
-        # DeepSeek-style checkpoints have distinct heads trained for each
-        # successive draft position, each conditioned on the main hidden.
-        draft_count = min(max_tokens if max_tokens is not None else len(self.mtp_heads), len(self.mtp_heads))
-        for index, head in enumerate(self.mtp_heads[:draft_count]):
-            position_embeddings = None
-            if rope is not None and rope.cos_sin is not None:
-                position_embeddings = rope.cos_sin[position : position + 1]
+        for index in range(draft_count):
+            input_len = first_input_len if index == 0 else 1
+            cache_index = start_cache_len if index == 0 else start_cache_len + first_input_len + index - 1
+            input_position = first_position if index == 0 else position + index
             token_embedding = self.tgt_emb.embeddings(token)
-            head_start = record_start()
+            attn_mask = None
+            if not use_flash_cache:
+                attn_mask = self._mtp_attention_mask(cache_index, input_len, hidden.device)
+            position_embeddings = self._mtp_position_embeddings(input_position, input_len)
+            # The window opens after the lookups and covers the cache tensors,
+            # so ``mtp_head`` stays comparable with earlier revisions.
+            head_start = self._mtp_record_start(profile_events)
+            output = head(
+                hidden_states,
+                token_embedding,
+                attn_mask=attn_mask,
+                position_embeddings=position_embeddings,
+                **self._mtp_cache_kwargs(hidden, cache_index, input_len, use_flash_cache),
+            )
+            self._mtp_record_end(profile_events, "mtp_head", head_start)
+            hidden_states = output[:, -1:, :]
+            vocab_start = self._mtp_record_start(profile_events)
+            token = self._mtp_select_token(self.generator(hidden_states[:, 0, :]), parallel_gpu)
+            self._mtp_record_end(profile_events, "draft_vocab", vocab_start)
+            drafts.append(token)
+        return drafts
+
+    def _mtp_attention_mask(self, cache_index, input_len, device):
+        """Mask the MTP cache window when the FlashAttention path is unavailable.
+
+        FlashAttention's KV-cache kernel gets the causal boundary from
+        ``cache_seqlens``, so building a capacity-sized mask there is redundant
+        and expensive, especially with long-context cache reservations.
+        """
+        query_positions = torch.arange(cache_index, cache_index + input_len, device=device)
+        mask = torch.arange(self._mtp_cache_capacity, device=device)[None, :] <= query_positions[:, None]
+        return mask[None, None]
+
+    def _mtp_cache_kwargs(self, hidden, cache_index, input_len, use_flash_cache):
+        """Build the KV-cache tensors of one MTP head call."""
+        cache_seqlens = torch.full((hidden.size(0),), cache_index, device=hidden.device, dtype=torch.int32)
+        if use_flash_cache:
+            return {"cache_seqlens": cache_seqlens}
+        return {
+            "cache_seqlens": cache_seqlens,
+            "cache_slice": torch.arange(cache_index, cache_index + input_len, device=hidden.device),
+        }
+
+    def _draft_mtp_static_heads(self, hidden, seed_token, position, max_tokens, profile_events, parallel_gpu):
+        """Draft with DeepSeek-style heads, one per draft position.
+
+        Each head is trained for its own position and conditioned on the main
+        hidden states rather than on the previous draft output.
+        """
+        draft_count = min(max_tokens if max_tokens is not None else len(self.mtp_heads), len(self.mtp_heads))
+        token = seed_token
+        drafts = []
+        for head in self.mtp_heads[:draft_count]:
+            token_embedding = self.tgt_emb.embeddings(token)
+            position_embeddings = self._mtp_position_embeddings(position, 1)
+            head_start = self._mtp_record_start(profile_events)
             output = head(hidden, token_embedding, position_embeddings=position_embeddings)
-            if profile_events is not None:
-                record_end(profile_events.setdefault("mtp_head", []), head_start)
-            vocab_start = record_start()
-            token = select_token(self.generator(output[:, -1, :]))
-            if profile_events is not None:
-                record_end(profile_events.setdefault("draft_vocab", []), vocab_start)
+            self._mtp_record_end(profile_events, "mtp_head", head_start)
+            vocab_start = self._mtp_record_start(profile_events)
+            token = self._mtp_select_token(self.generator(output[:, -1, :]), parallel_gpu)
+            self._mtp_record_end(profile_events, "draft_vocab", vocab_start)
             drafts.append(token)
         return drafts
 
@@ -1568,6 +1238,8 @@ class DecoderModel(MTPDraftingMixin, BaseModel):
         with the source lengths vector. It is a decoder only LM (cf GPT-2)"""
 
         self.decoder.init_state()
+        if getattr(self.decoder, "requires_token_ids", False):
+            kwargs.setdefault("src_ids", src)
         dec_out, attns = self.decoder(
             self.tgt_emb(src),
             tgt_pad_mask=src.eq(self.pad_idx).unsqueeze(1),
@@ -1667,7 +1339,20 @@ class EncoderModel(BaseModel):
         if self.encoder is None:
             raise ValueError("EncoderModel requires an Encoder")
         if self.add_estimator:
-            self.estimator = FeedForward(self.hidden_size)
+            hidden_sizes = kwargs.get("estimator_hidden_sizes") or [3072, 1024]
+            activations = kwargs.get("estimator_activations") or "ReLU"
+            self.estimator = FeedForward(self.hidden_size, hidden_sizes=hidden_sizes, activations=activations)
+
+        mix = kwargs.get("estimator_layer_mix")
+        self.layerwise_attention = None
+        if mix is not None:
+            if not self.add_estimator or self.estimator_type != "first_token":
+                raise ValueError("Encoder estimator layer mixing requires a first-token estimator")
+            self.layerwise_attention = LayerwiseAttention(
+                num_layers=len(self.encoder.transformer_layers) + 1,
+                layer_transformation=mix,
+                layer_norm=kwargs.get("estimator_layer_mix_norm", False),
+            )
 
     @classmethod
     def build_blocks(cls, model_config, vocabs, running_config=None):
@@ -1678,6 +1363,11 @@ class EncoderModel(BaseModel):
             src_emb=src_emb,
             add_estimator=model_config.add_estimator,
             hidden_size=model_config.encoder.hidden_size,
+            estimator_type=model_config.estimator_type,
+            estimator_layer_mix=model_config.estimator_layer_mix,
+            estimator_layer_mix_norm=model_config.estimator_layer_mix_norm,
+            estimator_hidden_sizes=getattr(model_config, "estimator_hidden_sizes", None),
+            estimator_activations=getattr(model_config, "estimator_activations", None),
         )
         # from there, the base blocks exist, and the rest is done in the from_opt from base class
 
@@ -1685,12 +1375,26 @@ class EncoderModel(BaseModel):
         """An EncoderModel encodes the source sentence to build hidden states"""
 
         pad_mask = src.eq(self.pad_idx).unsqueeze(1)  # [B, 1, T_src]
-        enc_out, enc_final_hs = self.encoder(
-            self.src_emb(src),
-            pad_mask=pad_mask,
-        )
+        embeddings = self.src_emb(src)
+        if self.layerwise_attention is None:
+            enc_out, enc_final_hs = self.encoder(embeddings, pad_mask=pad_mask)
+        else:
+            enc_out, enc_final_hs, hidden_states = self.encoder(
+                embeddings, pad_mask=pad_mask, return_hidden_states=True
+            )
         if self.add_estimator:
-            if self.estimator_type == "average":
+            if self.layerwise_attention is not None:
+                attention_mask = ~pad_mask.squeeze(1)
+                if self.training and self.layerwise_attention.layer_norm:
+                    from torch.utils.checkpoint import checkpoint
+
+                    mixed = checkpoint(
+                        self.layerwise_attention, hidden_states, attention_mask, first_token=True, use_reentrant=False
+                    )
+                else:
+                    mixed = self.layerwise_attention(hidden_states, attention_mask, first_token=True)
+                in_estim1 = mixed[:, 0, :]
+            elif self.estimator_type == "average":
                 pad_mask1 = ~src.eq(self.pad_idx)
                 in_estim1 = (enc_out * pad_mask1.unsqueeze(-1).float()).sum(dim=1) / pad_mask1.sum(
                     dim=1, keepdim=True
@@ -1841,13 +1545,8 @@ class EncoderScoringModel(BaseModel):
             checkpoint_dims=checkpoint_dims,
             device=resolved_device,
         )
-        keyfound = model.load_safe_state_dict(
-            model_dir,
-            running_config=running_config,
-            vocabs=vocabs,
-            metadata=metadata,
-            device=resolved_device,
-            strict=True,
+        keyfound = CheckpointLoader(model, running_config=running_config, vocabs=vocabs, metadata=metadata).load(
+            model_dir, device=resolved_device, strict=True
         )
         model._validate_strict_checkpoint_load(keyfound)
         model.to(model.device)
@@ -1951,11 +1650,11 @@ class EncoderScoringModel(BaseModel):
         sentemb = embeddings[:, 0, :]
         score = self.estimator(sentemb).view(-1)
         if self.class_identifier != "xcomet_metric":
-            return {"score": score}
+            return {"score": score, "features": sentemb}
         word_layer = self.word_layer if self.word_layer is not None else len(hidden_states) - 1
         if word_layer < 0 or word_layer >= len(hidden_states):
             raise ValueError(f"Invalid xCOMET word_layer={word_layer}; model returned {len(hidden_states)} layers")
-        return {"score": score, "logits": self.hidden2tag(hidden_states[word_layer])}
+        return {"score": score, "features": sentemb, "logits": self.hidden2tag(hidden_states[word_layer])}
 
     def _unified_forward_score_from_ids(self, ids_batch):
         return self._unified_forward_from_ids(ids_batch)["score"]
@@ -2048,6 +1747,10 @@ class EncoderScoringModel(BaseModel):
             return {"scores": [], "metadata": {"error_spans": []}}
         if self.class_identifier != "xcomet_metric":
             raise ValueError("predict_xcomet requires class_identifier='xcomet_metric'.")
+        scores, metadata, _ = self._xcomet_forward(rows)
+        return {"scores": scores.detach().cpu().tolist(), "metadata": metadata}
+
+    def _xcomet_forward(self, rows):
         mt = [r["mt_ids"] for r in rows]
         src = [r.get("src_ids", [self.bos_id, self.eos_id]) for r in rows]
         ref = [r.get("ref_ids", [self.bos_id, self.eos_id]) for r in rows]
@@ -2100,7 +1803,20 @@ class EncoderScoringModel(BaseModel):
         final_scores = regression_scores + mqm_scores.to(regression_scores.device) * self.score_weights[3]
         metadata["mqm_scores"] = mqm_scores.detach().cpu().tolist()
         metadata["error_spans"] = error_spans
-        return {"scores": final_scores.detach().cpu().tolist(), "metadata": metadata}
+        return final_scores, metadata, outputs
+
+    @torch.inference_mode()
+    def comet_head_inputs(self, rows):
+        """Return frozen native views, span penalties and scores for head training."""
+        if self.class_identifier == "xcomet_metric":
+            scores, metadata, outputs = self._xcomet_forward(rows)
+            features = torch.stack([output["features"] for output in outputs], dim=1)
+            return features, metadata["mqm_scores"], scores
+        if self.class_identifier != "unified_metric" or self.input_segments != ["mt", "src"]:
+            raise ValueError("COMET head inputs require XCOMET or source+hypothesis Kiwi")
+        segments = [[row[name] for row in rows] for name in ("mt_ids", "src_ids")]
+        result = self._unified_forward_from_ids(self._concat_segments_from_ids(segments))
+        return result["features"].unsqueeze(1), [0.0] * len(rows), result["score"]
 
     @torch.inference_mode()
     def predict_scores(self, rows):
@@ -2422,13 +2138,15 @@ class VisionEncoderDecoderModel(MTPDraftingMixin, BaseModel):
 
 
 class AudioEncoderDecoderModel(BaseModel):
-    """AudioEncoderDecoderModel for Whisper-style speech-to-text models.
+    """AudioEncoderDecoderModel for speech-to-text models.
 
     Audio encoder (no src_emb) + text decoder with cross-attention.
     See :class:`~eole.models.BaseModel` for options."""
 
     def __init__(self, **kwargs):
         super(AudioEncoderDecoderModel, self).__init__(**kwargs)
+        self.encoder_projection = kwargs.get("encoder_projection")
+        self.alignment_head = kwargs.get("alignment_head")
         self.tgt_shift = 1
         self.tgt_pad_idx = self.tgt_emb.word_padding_idx
         if self.encoder is None or self.decoder is None:
@@ -2446,29 +2164,50 @@ class AudioEncoderDecoderModel(BaseModel):
         )
         model_config.decoder.with_cross_attn = True
         decoder = build_decoder(model_config, running_config=running_config)
+        projection = None
+        if model_config.encoder.hidden_size != model_config.decoder.hidden_size:
+            projection = nn.Linear(model_config.encoder.hidden_size, model_config.decoder.hidden_size, bias=False)
+        alignment = getattr(model_config, "alignment_head", None)
         return cls(
             encoder=encoder,
             decoder=decoder,
             tgt_emb=tgt_emb,
+            encoder_projection=projection,
+            alignment_head=AudioAlignmentHead(model_config.encoder, alignment) if alignment else None,
             add_estimator=model_config.add_estimator,
             hidden_size=model_config.decoder.hidden_size,
         )
 
+    def _prepare_for_inference(self, running_config):
+        super()._prepare_for_inference(running_config)
+        if self.alignment_head is not None:
+            for name in self.alignment_head.state_dict():
+                if f"alignment_head.{name}" not in self._last_loaded_checkpoint_keys:
+                    raise ValueError(f"Missing alignment_head.{name}; reconvert the audio checkpoint.")
+            # Keep only the small boundary network in FP32, not the entire CTC vocabulary.
+            self.alignment_head.boundary.float()
+
+    def encode_for_alignment(self, features, lengths, *, refine):
+        """Return only the encoder states required to time a supplied transcript."""
+        layers = self.alignment_head.required_layers(refine)
+        _, hidden = self.encoder(features, lengths=lengths, return_layers=layers, layers_only=True)
+        return hidden
+
+    def encode_audio(self, features, lengths, *, with_alignment=False, refine_alignment=True):
+        """Return decoder memory, valid lengths and optional unprojected alignment states."""
+        layers = self.alignment_head.required_layers(refine_alignment) if with_alignment else ()
+        enc_out, hidden = self.encoder(features, lengths=lengths, return_layers=layers)
+        if self.encoder_projection is not None:
+            enc_out = self.encoder_projection(enc_out)
+        return enc_out, self.encoder.output_lengths(lengths, enc_out), hidden
+
     def forward(self, src, tgt, src_len, with_align=False, **kwargs):
         """Forward pass: encode mel features, decode with cross-attention."""
-        # src is mel spectrogram (batch, num_mels, time) - no embedding needed
-        enc_out, _ = self.encoder(src)
+        enc_out, src_len, _ = self.encode_audio(src, src_len)
         dec_in = tgt[:, :-1]
         tgt_pad_mask = dec_in.eq(self.tgt_pad_idx).unsqueeze(1)
 
-        # Audio input is fixed-length (zero-padded to chunk_length before mel) — no padding mask needed
-        src_pad_mask = torch.zeros(
-            enc_out.size(0),
-            1,
-            enc_out.size(1),
-            device=enc_out.device,
-            dtype=torch.bool,
-        )
+        src_pad_mask = sequence_mask(src_len, enc_out.size(1)).unsqueeze(1)
         dec_out, attns = self.decoder(
             self.tgt_emb(dec_in),
             enc_out=enc_out,
@@ -2484,28 +2223,3 @@ class AudioEncoderDecoderModel(BaseModel):
         self.encoder.update_dropout(dropout, attention_dropout)
         self.decoder.update_dropout(dropout, attention_dropout)
         self.tgt_emb.update_dropout(dropout)
-
-
-def get_model_class(model_config):
-    if model_config is None:
-        raise ValueError(
-            "Model config is missing. Expected an EOLE model directory with a valid config.json. "
-            "If this is a local model path, ensure it points to an EOLE-converted model directory "
-            "containing config.json, vocab.json, and model.*.safetensors. If this is a Hugging Face "
-            "model ID, ensure it is either a supported HF Transformers model or a pre-converted EOLE model repo."
-        )
-    # might have more cases later
-    if getattr(model_config, "architecture", None) == "transformer_encoder_scorer":
-        return EncoderScoringModel
-    if getattr(model_config, "architecture", None) == "transformer_encoder_decoder_scorer":
-        return EncoderDecoderScoringModel
-    if model_config.decoder is None:
-        return EncoderModel
-    elif model_config.encoder is None:
-        return DecoderModel
-    elif model_config.encoder.encoder_type == "vision":
-        return VisionEncoderDecoderModel
-    elif getattr(model_config.encoder, "data_type", "text") == "audio":
-        return AudioEncoderDecoderModel
-    else:
-        return EncoderDecoderModel

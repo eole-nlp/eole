@@ -11,6 +11,7 @@ export EOLE_MODEL_DIR="$PWD/models"
 mkdir -p "$EOLE_MODEL_DIR"
 eole convert HF --model_dir Qwen/Qwen3.5-0.8B \
   --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
+eole serve -c recipes/server/serve.example.yaml --check-config &&
 eole serve -c recipes/server/serve.example.yaml --host 127.0.0.1 --port 5000
 ```
 
@@ -20,6 +21,11 @@ latter is downloaded beneath `models_root`. A raw HF checkpoint is a different
 case: consult the supported-HF inference path or convert it explicitly first.
 Change both `id` and `path` in the YAML to serve another checkpoint.
 
+The configuration check reports the local checkpoint path, GPU ranks, dtype, attention backend,
+and Eole CUDA extension availability without loading the model or starting
+the server. For a Hugging Face model ID, the check skips remote metadata and
+weights.
+
 ## Browser workspace
 
 For text, terminology, subtitles and document translation, use the dedicated
@@ -28,17 +34,37 @@ server and browser interface with Chat.
 
 Open `http://127.0.0.1:5000` for the bundled Eole UI: streaming chat,
 conversation history, hardware monitoring, request timings, and a warmed
-benchmark. No Gradio or frontend runtime is required. See the
+benchmark. The UI comes with the server. See the
 [workspace recipe](../ui/README.md) for Qwen3.8 INT4 and metric definitions.
 
 ## Check the server
 
 ```bash
 curl --fail-with-body http://127.0.0.1:5000/health
+curl --fail-with-body http://127.0.0.1:5000/ready
 curl --fail-with-body http://127.0.0.1:5000/models
 ```
 
+`/health` checks liveness. Use `/ready` before sending inference requests. It
+returns HTTP 200 when ready and HTTP 503 when a required model is unavailable.
+Startup loads and configured warmups finish before the server starts listening.
+Once it is listening, `/ready` reports each model's status without loading weights.
+
+A preload is required on a single-model server or under `model_policy: keep_loaded`.
+A workspace that switches between models can evict a startup preload and report
+it as `on_demand`. Configured on-demand models allow the server to be ready
+while their weights are still unloaded.
+
 Open `http://127.0.0.1:5000/docs` for interactive API documentation.
+
+## Troubleshoot the quickstart
+
+| What you see | What to check |
+| --- | --- |
+| `model_path must point to an existing checkpoint directory` | Export `EOLE_MODEL_DIR` in the terminal running Eole. Check that the conversion completed in `$EOLE_MODEL_DIR/qwen3.5-0.8B`, then rerun `--check-config`. |
+| `gpu_ranks=[0] requests a GPU, but none is visible` | In the same Python environment, run `python -c 'import torch; print(torch.version.cuda, torch.cuda.is_available())'`. If CUDA is unavailable, check your PyTorch build, NVIDIA driver, and `CUDA_VISIBLE_DEVICES`. |
+| `GET /ready` returns HTTP 503 with `"status":"not_ready"` | Inspect `models` in the response for an `unavailable` required model and check the server log for load or runtime errors. If you explicitly unloaded the preloaded model, restart the example server to preload it again. If the connection is refused, check the host, port, and startup log. The server starts listening after preload finishes. |
+| Chat returns HTTP 404 with `model_not_found` | Run `curl --fail-with-body http://127.0.0.1:5000/models` and set the request's `model` to the configured ID, `qwen3.5-0.8B` in this example. |
 
 ## OpenAI-style chat
 

@@ -1,4 +1,4 @@
-""" Report manager utility """
+"""Report manager utility"""
 
 import json
 import os
@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 import eole
+from eole.utils.misc import optional_dependency_error
 
 from eole.utils.logging import logger
 
@@ -112,7 +113,10 @@ def build_report_manager(config, gpu_rank):
 
     # TensorBoard
     if config.tensorboard and gpu_rank <= 0:
-        from torch.utils.tensorboard import SummaryWriter
+        try:
+            from torch.utils.tensorboard import SummaryWriter
+        except ImportError as error:
+            raise optional_dependency_error("TensorBoard logging", "train", "tensorboard") from error
 
         if getattr(config, "tensorboard_log_dir_dated", None) is None:
             config.tensorboard_log_dir_dated = config.tensorboard_log_dir + datetime.now().strftime("/%b-%d_%H-%M-%S")
@@ -183,10 +187,8 @@ class ReportMgrBase(object):
             report_stats(Statistics): updated Statistics instance.
         """
         if self.start_time < 0:
-            raise ValueError(
-                """ReportMgr needs to be started
-                                (set 'start_time' or use 'start()'"""
-            )
+            raise ValueError("""ReportMgr needs to be started
+                                (set 'start_time' or use 'start()'""")
 
         if step % self.report_every == 0:
             if multigpu:
@@ -228,7 +230,7 @@ class StdoutReportMgr(ReportMgrBase):
         report_stats.output(step, num_steps, learning_rate, self.start_time)
 
     def _report_step(self, lr, patience, step, valid_stats=None, train_stats=None):
-        if train_stats is not None:
+        if train_stats is not None and train_stats.n_tokens:
             self.log("Train perplexity: %g" % train_stats.ppl())
             self.log("Train accuracy: %g" % train_stats.accuracy())
             self.log("Sentences processed: %g" % train_stats.n_sents)
@@ -241,9 +243,14 @@ class StdoutReportMgr(ReportMgrBase):
                     train_stats.n_sents / train_stats.n_batchs,
                 )
             )
-        if valid_stats is not None:
+        elif train_stats is not None and train_stats.n_batchs:
+            self.log("Train loss: %.6f" % (train_stats.loss / train_stats.n_batchs))
+        if valid_stats is not None and valid_stats.n_tokens:
             self.log("Validation perplexity: %g" % valid_stats.ppl())
             self.log("Validation accuracy: %g" % valid_stats.accuracy())
+        elif valid_stats is not None:
+            for name, value in valid_stats.computed_metrics.items():
+                self.log("Validation %s: %.6f" % (name, value))
 
 
 class TensorboardReportMgr(ReportMgrBase):

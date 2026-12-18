@@ -13,27 +13,32 @@ The public entry point for the inference pipeline is :func:`load_hf_model`.
 """
 
 import os
+import shutil
 from types import SimpleNamespace
 
 import safetensors
 import torch
 
-from eole.bin.convert.convert_HF import (
-    HuggingfaceFiles,
-    build_config_dict,
-    check_tokenizer_config,
-    check_special_tokens,
-    check_sentencepiece_tokenizer,
-    check_bpe_tokenizer,
-    check_generation_config,
-    get_weight,
-    get_huggingface_model,
-    get_shards_map,
-)
-from eole.bin.convert.HF_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
-from eole.inputters.inputter import vocabs_to_dict, dict_to_vocabs
+from eole.inputters.vocab_io import vocabs_to_dict, dict_to_vocabs
+from eole.models.checkpoint_io import CheckpointLoader
+from eole.models.hf_checkpoint import (
+    HuggingfaceFiles,
+    compressed_vocabulary_tensors,
+    get_huggingface_model,
+    get_shards_map,
+    get_weight,
+)
+from eole.models.hf_config import build_config_dict, check_generation_config
+from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, HF_TOKENIZER_REQUIRED, TOK_TABLE, global_weights
+from eole.models.hf_tokenizer_assets import (
+    check_bpe_tokenizer,
+    check_sentencepiece_tokenizer,
+    check_special_tokens,
+    check_tokenizer_config,
+    prepare_alignment_tokenizer,
+)
 from eole.utils.logging import logger
 
 
@@ -41,7 +46,7 @@ class _InMemoryTensorStore:
     """Mimics the ``safetensors.safe_open`` interface but keeps tensors in RAM.
 
     An instance of this class is passed to
-    :meth:`~eole.models.model.BaseModel._load_parameters_by_module` in place of
+    :meth:`~eole.models.checkpoint_io.CheckpointLoader.load_shards` in place of
     a real safetensors file handle so that the existing weight-loading machinery
     can be reused without modification.
     """
@@ -74,20 +79,20 @@ def _hf_cache_dir(model_id: str) -> str:
 
 def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_path=False):
     """Build the EOLE :class:`~eole.config.run.TrainConfig` and vocabulary from
-    a :class:`~eole.bin.convert.convert_HF.HuggingfaceFiles` instance.
+    a :class:`~eole.models.hf_checkpoint.HuggingfaceFiles` instance.
 
     This is the shared config-and-vocab building logic used by both the
     in-memory inference path (:class:`HFLoader`) and the disk-based conversion
     tool (:class:`~eole.bin.convert.convert_HF.LlamaHFConverter`).
 
     Args:
-        hf: :class:`~eole.bin.convert.convert_HF.HuggingfaceFiles` instance.
+        hf: :class:`~eole.models.hf_checkpoint.HuggingfaceFiles` instance.
         output_dir: Directory where tokenizer artifacts (e.g. BPE model file)
             are written.
         tokenizer_pref: ``"hf"`` to use the HuggingFace tokenizer transform;
             ``"onmt"`` to use the ONMT tokenizer transform.
         dtype: Optional compute-dtype string (e.g. ``"fp16"``). Falls back to
-            the model's ``torch_dtype`` field and then to ``"fp16"``.
+            the model's ``torch_dtype`` or ``dtype`` field and then to ``"fp16"``.
         use_env_path: When ``True``, the ONMT tokenizer model path in the
             produced transforms config uses the ``${MODEL_PATH}`` environment
             variable prefix — suitable for on-disk ``config.json`` files that
@@ -104,18 +109,21 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
         * *params* – list of HF parameter suffixes to extract
           (``["weight", "bias"]`` or quantised equivalents).
         * *model_config* – raw ``dict`` produced by
-          :func:`~eole.bin.convert.convert_HF.build_config_dict`; needed
+          :func:`~eole.models.hf_config.build_config_dict`; needed
           by :func:`~eole.bin.convert.convert_HF.build_shards` and by
           :meth:`HFLoader._build_tensors`.
         * *inference_dict* – ``dict`` of inference-related settings
           (``optional_eos``, ``chat_template``, generation params).
     """
+    if hf.arch in HF_TOKENIZER_REQUIRED and (tokenizer_pref != "hf" or not hf.tokenizer_json):
+        raise ValueError(f"{hf.arch} requires tokenizer.json and --tokenizer hf.")
+
     model_config, training_config, params = build_config_dict(hf)
 
-    compute_dtype = dtype or hf.config.get("torch_dtype") or "fp16"
+    compute_dtype = dtype or hf.config.get("torch_dtype") or hf.config.get("dtype") or "fp16"
     gpt2_pretok = False
 
-    (add_bos_token, chat_template, optional_eos, mapped_tokens) = check_tokenizer_config(hf)
+    add_bos_token, chat_template, optional_eos, mapped_tokens = check_tokenizer_config(hf)
     vocabs = check_special_tokens(hf)
 
     if hf.tokenizer_model is not None:
@@ -145,10 +153,18 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
     match TOK_TABLE[hf.arch], tokenizer_pref:
         case "huggingface_tokenize", "hf":
             transforms = ["huggingface_tokenize"]
-            transforms_configs = {
-                TOK_TABLE[hf.arch]: {"path": hf.tokenizer_json},
-            }
+            tokenizer_path = hf.tokenizer_json
+            if use_env_path and tokenizer_path is not None:
+                destination = os.path.join(output_dir, "tokenizer.json")
+                if os.path.realpath(tokenizer_path) != os.path.realpath(destination):
+                    shutil.copy2(tokenizer_path, destination)
+                tokenizer_path = "${MODEL_PATH}/tokenizer.json"
+            transforms_configs = {"huggingface_tokenize": {"path": tokenizer_path}}
         case _:
+            if use_env_path and hf.tokenizer_model is not None:
+                destination = os.path.join(output_dir, tokenizer_basename)
+                if os.path.realpath(hf.tokenizer_model) != os.path.realpath(destination):
+                    shutil.copy2(hf.tokenizer_model, destination)
             transforms = ["onmt_tokenize", "filtertoolong"]
             transforms_configs = {
                 "filtertoolong": {"src_seq_length": 512, "tgt_seq_length": 512},
@@ -197,6 +213,9 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
         ),
     )
 
+    if use_env_path and getattr(train_config.model, "alignment_head", None) is not None:
+        prepare_alignment_tokenizer(hf.alignment_tokenizer_json, train_config.model.alignment_head, output_dir)
+
     inference_dict = {
         "optional_eos": optional_eos,
         **generation_config_dict,
@@ -218,9 +237,9 @@ class HFLoader:
         train_config, vocabs_dict, f, keys_shard = HFLoader.load(model_id, token=token)
 
     The returned ``f`` and ``keys_shard`` have the same interface as those
-    produced by :meth:`~eole.models.model.BaseModel._load_safetensors_shards`
-    and can be passed directly to
-    :meth:`~eole.models.model.BaseModel._load_parameters_by_module`.
+    produced by :func:`~eole.models.checkpoint_io.load_safetensors_shards` and
+    can be passed directly to
+    :meth:`~eole.models.checkpoint_io.CheckpointLoader.load_shards`.
     """
 
     def __init__(self, model_id: str, token: str | None = None):
@@ -291,13 +310,18 @@ class HFLoader:
         shard_checkpoints, shard_layer_ranges = get_shards_map(model_config, hf, 1)
 
         # ---- Global tensors (embeddings, layer-norm, generator) ---------------
-        for target in KEY_MAPS[hf.arch].keys():
+        for target, source in global_weights(hf, model_config):
             if model_config.get("share_decoder_embeddings") and target == "generator.weight":
                 continue
-            source = KEY_MAPS[hf.arch][target]
             srckey, srcmap = source if isinstance(source, tuple) else (source, None)
             if not isinstance(srckey, str):
                 continue
+
+            if target == "generator.weight":
+                for param, _, value, _ in compressed_vocabulary_tensors(hf, srckey, srcmap, params):
+                    store["generator." + param] = value
+                if "generator.qweight" in store:
+                    continue
 
             if hf.wmap_path:
                 weight_map = hf.wmap["weight_map"]
@@ -325,6 +349,7 @@ class HFLoader:
                     store[target] = w
 
         # ---- Per-layer tensors ------------------------------------------------
+        num_mtp = model_config.get("decoder", {}).get("num_mtp_heads", model_config.get("num_mtp_heads", 0)) or 0
         for ckpt in shard_checkpoints[0]:
             checkpoint = hf.checkpoint(ckpt)
             if isinstance(checkpoint, dict):
@@ -352,6 +377,10 @@ class HFLoader:
                 )
                 for section, hf_prefix, eole_prefix, layer_offset, source_offset in prefix_mapping:
                     if hf_prefix is None:
+                        continue
+                    if section == "mtp" and not layer_offset <= i < layer_offset + num_mtp:
+                        continue
+                    if section == "decoder" and i >= model_config["layers"]:
                         continue
                     key_map = KEY_MAPS[hf.arch].get(section, {})
                     for target, source in key_map.items():
@@ -439,7 +468,7 @@ def load_hf_model(running_config, device_id: int = 0):
         tuple: ``(model, vocabs, model_config)`` — same shape as the tuple
         returned by :meth:`~eole.models.model.BaseModel.for_inference`.
     """
-    from eole.models.model import get_model_class
+    from eole.models.registry import get_model_class
     from eole.config.data import NestedAllTransformsConfig
 
     model_id = running_config.model_path[0]
@@ -503,18 +532,9 @@ def load_hf_model(running_config, device_id: int = 0):
 
     # ---- Load weights from in-memory store -----------------------------------
     logger.info("Loading weights from HuggingFace model into EOLE model")
-    dtype = getattr(running_config, "storage_dtype", torch.float32)
-    if device == torch.device("cpu"):
-        tp_offset = 0
-    buf_list = [name for name, _ in model.named_buffers()]
-
-    model._validate_packed_quantization_selection(keys_shard)
-    keyfound = model._load_parameters_by_module(
-        f, keys_shard, {}, buf_list, device, dtype, tp_offset, True, running_config
+    CheckpointLoader(model, running_config=running_config, vocabs=vocabs).load_shards(
+        f, keys_shard, device=device, tp_offset=tp_offset, strict=True
     )
-    model._report_extra_keys(keys_shard, keyfound, buf_list)
-    model._reset_lora_to_fp32()
-    model._reset_invfreq_to_fp32(buf_list)
 
     # ---- Inference-specific finalization ------------------------------------
     model._prepare_for_inference(running_config)

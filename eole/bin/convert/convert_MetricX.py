@@ -9,7 +9,7 @@ from huggingface_hub import snapshot_download
 from safetensors.torch import load_file, save_file
 from sentencepiece import SentencePieceProcessor
 
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 from eole.config import recursive_model_fields_set
 from eole.config.models import EmbeddingsConfig, TransformerEncoderDecoderScorerModelConfig
 from eole.config.run import TrainConfig
@@ -221,7 +221,6 @@ def _activation_name(params):
     return params.get("feed_forward_proj", "gated-gelu")
 
 
-@register_bin(name="MetricX")
 class MetricXConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):

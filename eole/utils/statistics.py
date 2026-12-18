@@ -171,6 +171,9 @@ class Statistics(object):
         step_fmt = "%2d" % step
         if num_steps > 0:
             step_fmt = "%s/%5d" % (step_fmt, num_steps)
+        if not self.n_tokens:
+            logger.info("Step %s; loss: %.6f; lr: %.2e", step_fmt, self.loss / max(self.n_batchs, 1), learning_rate)
+            return
         logger.info(
             (
                 "Step %s; acc: %2.1f; ppl: %5.2f; xent: %2.2f; aux: %2.3f; "
@@ -200,15 +203,18 @@ class Statistics(object):
 
     def log_tensorboard(self, prefix, writer, learning_rate, patience, step):
         """display statistics to tensorboard"""
-        t = self.elapsed_time()
-        writer.add_scalar(prefix + "/xent", self.xent(), step)
-        writer.add_scalar(prefix + "/ppl", self.ppl(), step)
-        writer.add_scalar(prefix + "/attention_entropy", self.avg_attention_entropy(), step)
-        writer.add_scalar(prefix + "/mtp_xent", self.mtp_xent(), step)
+        if self.n_tokens:
+            t = self.elapsed_time()
+            writer.add_scalar(prefix + "/xent", self.xent(), step)
+            writer.add_scalar(prefix + "/ppl", self.ppl(), step)
+            writer.add_scalar(prefix + "/attention_entropy", self.avg_attention_entropy(), step)
+            writer.add_scalar(prefix + "/mtp_xent", self.mtp_xent(), step)
+            writer.add_scalar(prefix + "/accuracy", self.accuracy(), step)
+            writer.add_scalar(prefix + "/tgtper", self.n_tokens / t, step)
+        elif self.n_batchs:
+            writer.add_scalar(prefix + "/loss", self.loss / self.n_batchs, step)
         for k, v in self.computed_metrics.items():
             writer.add_scalar(prefix + "/" + k, round(v, 4), step)
-        writer.add_scalar(prefix + "/accuracy", self.accuracy(), step)
-        writer.add_scalar(prefix + "/tgtper", self.n_tokens / t, step)
         writer.add_scalar(prefix + "/lr", learning_rate, step)
         if patience is not None:
             writer.add_scalar(prefix + "/patience", patience, step)
@@ -217,16 +223,20 @@ class Statistics(object):
         """Log statistics to trackio."""
         import trackio
 
-        t = self.elapsed_time()
-        metrics = {
-            f"{prefix}/xent": self.xent(),
-            f"{prefix}/ppl": self.ppl(),
-            f"{prefix}/attention_entropy": self.avg_attention_entropy(),
-            f"{prefix}/mtp_xent": self.mtp_xent(),
-            f"{prefix}/accuracy": self.accuracy(),
-            f"{prefix}/tgtper": self.n_tokens / (t + 1e-5),
-            f"{prefix}/lr": learning_rate,
-        }
+        metrics = {f"{prefix}/lr": learning_rate}
+        if self.n_tokens:
+            metrics.update(
+                {
+                    f"{prefix}/xent": self.xent(),
+                    f"{prefix}/ppl": self.ppl(),
+                    f"{prefix}/attention_entropy": self.avg_attention_entropy(),
+                    f"{prefix}/mtp_xent": self.mtp_xent(),
+                    f"{prefix}/accuracy": self.accuracy(),
+                    f"{prefix}/tgtper": self.n_tokens / (self.elapsed_time() + 1e-5),
+                }
+            )
+        elif self.n_batchs:
+            metrics[f"{prefix}/loss"] = self.loss / self.n_batchs
         for k, v in self.computed_metrics.items():
             metrics[f"{prefix}/{k}"] = round(v, 4)
         if patience is not None:

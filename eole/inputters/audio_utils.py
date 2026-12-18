@@ -1,6 +1,8 @@
 import numpy as np
 import torch
 
+from eole.utils.misc import optional_dependency_error
+
 
 class MelSpectrogram(torch.nn.Module):
     """Pure-Torch mel spectrogram transform for EOLE audio preprocessing.
@@ -147,6 +149,61 @@ class MelSpectrogram(torch.nn.Module):
         return torch.matmul(spec.transpose(-1, -2), fb).transpose(-1, -2)
 
 
+class NormalizedLogMel(torch.nn.Module):
+    """Cohere log-mel features normalized per frequency bin over valid frames only."""
+
+    def __init__(self, config, num_mel_bins):
+        super().__init__()
+        self.hop_length = config.hop_length
+        self.min_samples = 2 * self.hop_length
+        self.dither = config.dither
+        self.preemphasis = config.preemphasis
+        self.mel = MelSpectrogram(
+            sample_rate=config.sample_rate,
+            n_fft=config.n_fft,
+            win_length=config.win_length,
+            hop_length=config.hop_length,
+            n_mels=num_mel_bins,
+            wkwargs={"periodic": False},
+            pad_mode="constant",
+            norm="slaney",
+            mel_scale="slaney",
+        )
+
+    def forward(self, waveform):
+        waveform = waveform.float()
+        if waveform.numel() < self.min_samples:
+            raise ValueError("Audio must contain at least two feature hops.")
+        frames = waveform.numel() // self.hop_length
+        if self.dither:
+            # Seed by valid sample count so a clip is independent of its batch companions.
+            generator = torch.Generator(device=waveform.device).manual_seed(waveform.numel())
+            noise = torch.randn(waveform.shape, dtype=waveform.dtype, generator=generator, device=waveform.device)
+            waveform = waveform + self.dither * noise
+        waveform = torch.cat((waveform[:1], waveform[1:] - self.preemphasis * waveform[:-1]))
+        mel = (self.mel(waveform) + 2**-24).log()
+        valid = mel[:, :frames]
+        mean = valid.mean(dim=1, keepdim=True)
+        centered = valid - mean
+        variance = centered.square().sum(dim=1, keepdim=True) / (frames - 1)
+        features = centered / (variance.sqrt() + 1e-5)
+        return torch.nn.functional.pad(features, (0, mel.size(-1) - frames)), frames
+
+    def batch(self, clips, device):
+        """Pad short tails for the STFT, then batch the features with their valid lengths."""
+        from torch.nn.utils.rnn import pad_sequence
+
+        features, lengths = [], []
+        for clip in clips:
+            if len(clip) < self.min_samples:
+                clip = torch.nn.functional.pad(clip, (0, self.min_samples - len(clip)))
+            mel, length = self(clip)
+            features.append(mel.T)
+            lengths.append(length)
+        padded = pad_sequence(features, batch_first=True).transpose(1, 2)
+        return {"src": padded.to(device), "src_type": "mel", "srclen": torch.tensor(lengths, device=device)}
+
+
 def dynamic_time_warping(cost_matrix):
     """Classic DTW on a cost matrix.
 
@@ -219,7 +276,10 @@ def load_audio(audio_path, sample_rate=16000):
     Returns:
         1D float tensor of mono audio samples at the target sample rate.
     """
-    from torchcodec.decoders import AudioDecoder
+    try:
+        from torchcodec.decoders import AudioDecoder
+    except ImportError as error:
+        raise optional_dependency_error("Speech decoding", "audio", "torchcodec") from error
 
     samples = AudioDecoder(audio_path, sample_rate=sample_rate).get_all_samples()
     waveform = samples.data
@@ -232,21 +292,24 @@ def log_mel_spectrogram(audio, mel_transform, n_frames):
     """Compute Whisper-style log-mel spectrogram for audio preprocessing.
 
     Args:
-        audio: 1D tensor of audio samples (already padded/trimmed to chunk size)
+        audio: 1D tensor of audio samples (already padded/trimmed to chunk
+            size), or a 2D batch ``(batch, samples)`` of such chunks.
         mel_transform: callable mel spectrogram transform
         n_frames: expected number of mel frames to output
 
     Returns:
-        Log-mel spectrogram tensor of shape (n_mels, n_frames).
+        Log-mel spectrogram tensor of shape ``(n_mels, n_frames)`` for one
+        clip, or ``(batch, n_mels, n_frames)`` for a batch.
     """
     mel = mel_transform(audio)
     # With centered STFT, a 30s Whisper chunk produces 3001 frames. Whisper
     # models expect 3000 frames, so this truncation is intentional.
-    mel = mel[:, :n_frames]
+    mel = mel[..., :n_frames]
     # Whisper log-mel normalization (from OpenAI reference implementation):
-    # clamp, log10, cap at 8 dB below peak, then shift/scale to ~[-1, 1]
+    # Clip at 80 dB below each clip's peak across mel bins and frames.
     log_spec = torch.clamp(mel, min=1e-10).log10()
-    log_spec = torch.maximum(log_spec, log_spec.max() - 8.0)
+    peak = log_spec.amax(dim=(-2, -1), keepdim=True)
+    log_spec = torch.maximum(log_spec, peak - 8.0)
     log_spec = (log_spec + 4.0) / 4.0
 
     return log_spec
@@ -260,15 +323,17 @@ def tensorify_audio(minibatch, device):
         device: Target device for tensors
 
     Returns:
-        Dictionary of batch tensors with audio-specific fields.
+        Dictionary of batch tensors with audio-specific fields. ``src``
+        carries one waveform tensor per example; timestamp-seeking groups
+        them into one decode batch.
     """
     tensor_batch = {}
     examples = [ex for ex, _ in minibatch]
     indices = [idx for _, idx in minibatch]
 
-    tensor_batch["src"] = examples[0]["src"]
+    tensor_batch["src"] = [ex["src"] for ex in examples]
     tensor_batch["src_type"] = "waveform"
-    tensor_batch["srclen"] = torch.tensor([examples[0]["src"].shape[0]], dtype=torch.long)
+    tensor_batch["srclen"] = torch.tensor([ex["src"].shape[0] for ex in examples], dtype=torch.long)
     tensor_batch["prefix_len"] = None
     tensor_batch["images"] = None
     tensor_batch["left_pad"] = False

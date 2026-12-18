@@ -12,7 +12,6 @@ that every model and full training run was executed on the current checkout.
 | Qwen3.8 / MTP | RedHat INT4 now recommended (2026-10-08); native-head check retained | Historical Frozenlock RTX 5090 baseline/MTP runs retained; RedHat compiled, MTP-disabled targeted LCB 2/4 versus AutoRound 0/4; RedHat MTP not measured |
 | Claude Code | Explicit model ID, output budget, and writable CLI config directory | Live text/tool/API streaming checks and separate Read/Write/Bash sessions passed previously |
 | Qwen3.5 | Conversion path matches the bundled text/image scripts; large INT4 server is a separate example | Image runner config and fixtures, server config checked; generation not rerun |
-| EuroLLM | Explicit GPU/BF16/context defaults and Gradio dependencies | Server model config checked; translator UI and generation not rerun |
 | WMT17 | Fixed YAML name and preparation typo; prediction now consumes raw test input with saved transforms and GPU ranks | Five training YAMLs checked; full corpus preparation/training not rerun; old timings/results labelled historical |
 | NLLB | Correctly labelled pretrained translation; separate HF/onmt conversion directories | Both inference configs checked; translation not rerun |
 | Mistral | New BF16 prediction YAML matches converted base model; AWQ example identified as separate | Both inference configs checked; shell syntax checked; generation not rerun |
@@ -32,7 +31,7 @@ Validation completed: 39 configuration schema checks, including six fragments
 merged with required parent fields; four server model configurations; three
 image runner configurations and fixture paths; helper fixture checks; modified
 shell/Python syntax and formatting; local Markdown links and whitespace.
-The CI entry point `python eole/tests/test_recipes.py recipes` also passes.
+The CI entry point `python tests/test_recipes.py recipes` also passes.
 The Qwen3.8 validation-runner YAML uses its own shared schema, rather than being
 interpreted as a prediction config.
 
@@ -40,5 +39,8 @@ Schema validation does not check whether external weights/datasets are present,
 whether optional GPU kernels run, or whether model outputs are correct.
 
 GPU validation available so far concerns Qwen3.8 and its API/Claude Code route.
-The MTP output discrepancy remains a separate investigation; this recipe audit
-does not resolve or reclassify it.
+In the 2026-12-17 eager comparison, ordinary greedy and MTP decoding produced
+different text on 4–6 of 8 prompts, depending on checkpoint and RoPE settings.
+BF16 rounding during chunk verification is a plausible contributor. The
+comparison did not measure task quality or rule out other causes. See the
+[Qwen3.8 measurements](../recipes/qwen38/README.md#compare-against-ordinary-greedy-decoding).

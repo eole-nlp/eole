@@ -16,7 +16,7 @@
 
 import sacrebleu
 import codecs
-from eole.bin import BaseBin, register_bin
+from eole.bin import BaseBin
 
 
 # TODO: move this in a common library
@@ -26,7 +26,6 @@ def chunks(lgth, n):
         yield lgth[i : i + n]
 
 
-@register_bin(name="oracle_bleu")
 class OracleBleu(BaseBin):
     @classmethod
     def add_args(cls, parser):

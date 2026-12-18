@@ -1,0 +1,56 @@
+name: Publish CUDA Wheels
+
+# The release-only half of the wheel pipeline: attach the built CUDA wheel
+# to the release and regenerate the wheel-index.html find-links page. This
+# workflow is what build_wheels.yml deliberately does not do — every job
+# here writes to the repository, so only release.yml, which runs from a
+# release event with contents: write, calls it. The wheel artifact comes
+# from the Build CUDA Wheels call of the same workflow run.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  attach-release:
+    # release.yml calls this workflow from its release event, so the event
+    # context below is only present on that path.
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download the wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: cuda-wheel
+          path: dist
+      - name: Attach the wheel to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" dist/*.whl --repo "$GITHUB_REPOSITORY" --clobber
+
+  publish-index:
+    needs: attach-release
+    if: >-
+      !cancelled() && github.event_name == 'release' && needs.attach-release.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout the index generator
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.release.tag_name }}
+      - name: Regenerate the wheel index page
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/wheel_index.py --repo "$GITHUB_REPOSITORY" --output wheel-index.html
+      - name: Attach the index to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" wheel-index.html --clobber

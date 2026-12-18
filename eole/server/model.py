@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from threading import Event
 
 import torch
+from fastapi import HTTPException
 import yaml
 from jinja2.exceptions import TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
@@ -19,6 +20,14 @@ from eole.config.run import PredictConfig
 from eole.utils.logging import logger
 from eole.server.utils import _normalize_developer_role, estimate_tokens
 from eole.server.ui_speculation import capabilities
+
+
+def require_model(server, model_id):
+    """Return the loaded model for *model_id*, or the 404 every route answers with."""
+    model = server.models.get(model_id)
+    if model is None:
+        raise HTTPException(404, "Unknown model")
+    return model
 
 
 class Server(object):
@@ -36,7 +45,7 @@ class Server(object):
         self.model_lock = asyncio.Lock()
         self.model_activity = None
 
-    def start(self, server_config_path):
+    def start(self, server_config_path, *, load_preloaded=True):
         """
         Initialize the server with the given configuration.
         """
@@ -48,6 +57,9 @@ class Server(object):
             raise ValueError("model_policy must be single or keep_loaded")
         self.workspace = server_config.get("workspace", {})
         self.knowledge_config = server_config.get("knowledge", {})
+        if any(m.get("continuous") is not None for m in server_config["models"]):
+            if len(server_config["models"]) != 1 or self.model_policy == "single":
+                raise ValueError("Continuous serving requires a dedicated single-model server without single policy")
         defaults = self.workspace.get("models", {})
         ids = {model["id"] for model in server_config["models"]}
         if set(defaults) - {"chat", "translate", "ocr", "knowledge"} or set(defaults.values()) - ids:
@@ -63,14 +75,16 @@ class Server(object):
             self.models[model_id] = Model(
                 model_id=model_id,
                 model_path=model_path,
+                preload=bool(model.get("preload")),
                 models_root=self.models_root,
                 model_type=model.get("model_type", "default"),
                 pre_config=model.get("config", {}),
                 translation_config=model.get("translation", {}),
                 warmup=model.get("warmup", False),
                 dflash2_config=model.get("dflash2", {}),
+                continuous_config=model.get("continuous"),
             )
-            if model.get("preload", False):
+            if load_preloaded and self.models[model_id].preload:
                 self.models[model_id].load()
 
     def available_models(self):
@@ -81,6 +95,29 @@ class Server(object):
         for model_id, model in self.models.items():
             models.append({"id": model_id})
         return models
+
+    def readiness(self):
+        """Describe request readiness without loading or warming a model."""
+        models = []
+        ready = bool(self.models)
+        # Servers that switch between models may evict a startup preload.
+        keep_preloaded = self.model_policy == "keep_loaded" or len(self.models) == 1
+        for model_id, model in self.models.items():
+            required = keep_preloaded and model.preload
+            engine = model.engine
+            available = model.loaded and engine is not None
+            continuous = getattr(engine, "continuous", None)
+            if continuous is not None:
+                available = available and continuous.error is None and not continuous.stopping.is_set()
+            if available:
+                status = "ready"
+            elif required or model.loaded:
+                status = "unavailable"
+            else:
+                status = "on_demand"
+            models.append({"id": model_id, "status": status, "required": required})
+            ready = ready and (available or not required)
+        return ready, models
 
     async def unload_model(self, model_id):
         model = self.models[model_id]
@@ -156,7 +193,21 @@ class Model(object):
         translation_config=None,
         warmup=False,
         dflash2_config=None,
+        continuous_config=None,
     ):
+        self.continuous_config = continuous_config
+        if continuous_config is not None:
+            if not isinstance(continuous_config, dict) or set(continuous_config) - {
+                "slots",
+                "max_pending",
+                "prefill_chunk_size",
+                "prefill_idle_chunk_size",
+                "prefix_cache_entries",
+                "kv_cache_dtype",
+                "kv_cache_scales",
+                "compiled",
+            }:
+                raise ValueError("Invalid continuous serving options")
         self.loaded = False
         self.engine = None
         self.model_id = model_id
@@ -202,13 +253,13 @@ class Model(object):
         self.processing_task = None
 
     def get_config(self):
-        """
-        Instanciate the configuration for the model.
-        """
-        # transforms and inference settings are retrieved from the model config for now
-        self.config = PredictConfig(
+        self.config = self.build_config(self.local_path)
+
+    def build_config(self, model_path):
+        """Apply server defaults and checkpoint metadata without loading weights."""
+        return PredictConfig(
             src="dummy",
-            model_path=self.local_path,
+            model_path=model_path,
             # TODO improve this
             gpu_ranks=[0],
             world_size=1,
@@ -228,6 +279,8 @@ class Model(object):
             # Group by settings and is_chat flag (only batch compatible requests)
             groups = {}
             for req in batch:
+                if req.future.done():
+                    continue
                 key = settings_key(req.settings, req.is_chat)
                 if key not in groups:
                     groups[key] = []
@@ -273,7 +326,8 @@ class Model(object):
                 for req, (start_idx, end_idx) in zip(reqs, request_boundaries):
                     req_scores = scores[start_idx:end_idx]
                     req_preds = preds[start_idx:end_idx]
-                    req.future.set_result((req_scores, req_preds))
+                    if not req.future.done():
+                        req.future.set_result((req_scores, req_preds))
 
         except Exception as e:
             logger.error(f"Error processing batch: {e}")
@@ -294,14 +348,14 @@ class Model(object):
             try:
                 req = await self.request_queue.get()
                 batch.append(req)
-                deadline = time.time() + self.batch_timeout
+                deadline = time.monotonic() + self.batch_timeout
             except Exception:
                 continue
 
             # Collect more requests until timeout or batch full
-            while len(batch) < self.batch_size and time.time() < deadline:
+            while len(batch) < self.batch_size and time.monotonic() < deadline:
                 try:
-                    timeout = max(0, deadline - time.time())
+                    timeout = max(0, deadline - time.monotonic())
                     req = await asyncio.wait_for(self.request_queue.get(), timeout=timeout)
                     batch.append(req)
                 except asyncio.TimeoutError:
@@ -343,7 +397,9 @@ class Model(object):
         self.get_config()
         self.engine = InferenceEnginePY(self.config)
         try:
-            if self.warmup_on_load:
+            if self.continuous_config is not None:
+                self.engine.start_continuous(**self.continuous_config)
+            elif self.warmup_on_load:
                 self.warmup()
         except Exception:
             self.engine.terminate()
@@ -562,7 +618,7 @@ class Model(object):
 
         return rendered_output
 
-    async def infer_async(self, inputs, settings={}, is_chat=False):
+    async def infer_async(self, inputs, settings=None, is_chat=False):
         """
         Queue inference request and wait for result.
         """
@@ -570,10 +626,15 @@ class Model(object):
         if not self.loaded:
             self.load()
 
+        if getattr(self.engine, "continuous", None) is not None:
+            raise ValueError("Continuous mode reserves this engine for Responses streaming")
+
         # Ensure batch processor is running (async operation)
         await self.ensure_batch_processor()
 
         future = asyncio.Future()
-        req = QueuedRequest(inputs=inputs, settings=settings, is_chat=is_chat, future=future, timestamp=time.time())
+        req = QueuedRequest(
+            inputs=inputs, settings=dict(settings or {}), is_chat=is_chat, future=future, timestamp=time.time()
+        )
         await self.request_queue.put(req)
         return await future

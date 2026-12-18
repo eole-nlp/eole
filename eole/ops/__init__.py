@@ -553,6 +553,7 @@ if EOLE_TORCH_COMPILE:
         attn_mask: torch.Tensor | None = None,
         dropout_p: float = 0.0,
         scale: float | None = None,
+        enable_gqa: bool = False,
     ) -> torch.Tensor:
 
         return F.scaled_dot_product_attention(
@@ -562,10 +563,11 @@ if EOLE_TORCH_COMPILE:
             attn_mask=attn_mask,
             dropout_p=dropout_p,
             scale=scale,
+            enable_gqa=enable_gqa,
         ).transpose(1, 2)
 
     @_sdpa.register_fake
-    def _(q, k, v, attn_mask=None, dropout_p=0.0, scale=None):
+    def _(q, k, v, attn_mask=None, dropout_p=0.0, scale=None, enable_gqa=False):
         return torch.empty_like(q)
 
 else:
@@ -745,7 +747,7 @@ else:
                 "moe_wna16_marlin_gemm is not available: " "eole._ops was not compiled with the Marlin MoE kernel."
             )
 
-    def _sdpa(q, k, v, attn_mask=None, dropout_p=0.0, scale=None):
+    def _sdpa(q, k, v, attn_mask=None, dropout_p=0.0, scale=None, enable_gqa=False):
 
         return F.scaled_dot_product_attention(
             q.transpose(1, 2),
@@ -754,6 +756,7 @@ else:
             attn_mask=attn_mask,
             dropout_p=dropout_p,
             scale=scale,
+            enable_gqa=enable_gqa,
         ).transpose(1, 2)
 
 
@@ -773,3 +776,28 @@ __all__ = [
     "moe_wna16_marlin_gemm",
     "_sdpa",
 ]
+
+
+# These operators are opaque to torch.compile in both eager and compiled runs.
+_DYNAMIC_QUANT_OPS_AVAILABLE = _CPP_OPS_AVAILABLE and all(
+    hasattr(_ops, name) for name in ("fp8_mm", "int8_projection", "round_int8_inputs")
+)
+
+
+@custom_op("eole::fp8_mm", mutates_args=())
+def fp8_mm(
+    x: torch.Tensor, weight: torch.Tensor, scale_x: torch.Tensor, scale_w: torch.Tensor, bf16: bool
+) -> torch.Tensor:
+    return _ops.fp8_mm(x, weight, scale_x, scale_w, bf16)
+
+
+@fp8_mm.register_fake
+def _fake_fp8_mm(x, weight, scale_x, scale_w, bf16):
+    return x.new_empty((x.shape[0], weight.shape[0]), dtype=torch.bfloat16 if bf16 else torch.float16)
+
+
+def fp8_mma_supported(device):
+    """Check the selected compiled image once before capture, including PTX JIT."""
+    return bool(
+        _CPP_OPS_AVAILABLE and hasattr(_ops, "fp8_mma_supported") and _ops.fp8_mma_supported(torch.device(device).index)
+    )
