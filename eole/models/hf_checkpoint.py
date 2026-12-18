@@ -25,7 +25,7 @@ from eole.models.hf_config import (
     validate_float_config,
     validate_modelopt_config,
 )
-from eole.models.hf_mappings import KEY_MAPS
+from eole.models.hf_mappings import KEY_MAPS, MODEL_OVERRIDES
 
 
 @dataclass
@@ -48,6 +48,8 @@ class HuggingfaceFiles:
     special_tokens_json: Optional[str] = None
     chat_template_jinja_path: Optional[str] = None
     dspark_path: Optional[str] = None
+    processor_config_json: Optional[str] = None
+    alignment_tokenizer_json: Optional[str] = None
 
     # Unified dictionary to cache loaded files
     _loaded_files: dict = field(default_factory=dict, init=False)
@@ -122,11 +124,6 @@ class HuggingfaceFiles:
             "chat_template_jinja_path": get_file_fn("chat_template.jinja", required=False),
         }
 
-        if include_dspark:
-            with open(paths["config_path"], encoding="utf-8") as stream:
-                config = json.load(stream)
-            if config.get("model_type") == "inkling2_loop" and config.get("mtp_config"):
-                paths["dspark_path"] = get_file_fn("mtp.safetensors", required=False)
         if paths["tokenizer_json"] is None and paths["tokenizer_model"] is None:
             compatible = get_file_fn("tokenizer-compat/tokenizer.json", required=False)
             if compatible:
@@ -139,7 +136,15 @@ class HuggingfaceFiles:
                         "tokenizer-compat/chat_template.jinja", required=False
                     )
 
-        return cls(**paths, model_dir=args.model_dir, token=args.token)
+        hf = cls(**paths, model_dir=args.model_dir, token=args.token)
+        config = hf.config or {}
+        if include_dspark and config.get("model_type") == "inkling2_loop" and config.get("mtp_config"):
+            hf.dspark_path = get_file_fn("mtp.safetensors", required=False)
+        if config.get("architectures") and "processor_from_hf" in MODEL_OVERRIDES.get(hf.arch, {}):
+            hf.processor_config_json = get_file_fn("processor_config.json", required=True)
+            if config.get("alignment_head_config"):
+                hf.alignment_tokenizer_json = get_file_fn("alignment_tokenizer/tokenizer.json", required=True)
+        return hf
 
     def _get_file_content(self, file_attr):
         """Combined method to load and cache file contents."""

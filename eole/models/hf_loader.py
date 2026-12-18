@@ -31,12 +31,13 @@ from eole.models.hf_checkpoint import (
     get_weight,
 )
 from eole.models.hf_config import build_config_dict, check_generation_config
-from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, TOK_TABLE
+from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, HF_TOKENIZER_REQUIRED, TOK_TABLE, global_weights
 from eole.models.hf_tokenizer_assets import (
     check_bpe_tokenizer,
     check_sentencepiece_tokenizer,
     check_special_tokens,
     check_tokenizer_config,
+    prepare_alignment_tokenizer,
 )
 from eole.utils.logging import logger
 
@@ -114,6 +115,9 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
         * *inference_dict* – ``dict`` of inference-related settings
           (``optional_eos``, ``chat_template``, generation params).
     """
+    if hf.arch in HF_TOKENIZER_REQUIRED and (tokenizer_pref != "hf" or not hf.tokenizer_json):
+        raise ValueError(f"{hf.arch} requires tokenizer.json and --tokenizer hf.")
+
     model_config, training_config, params = build_config_dict(hf)
 
     compute_dtype = dtype or hf.config.get("torch_dtype") or hf.config.get("dtype") or "fp16"
@@ -209,6 +213,9 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
         ),
     )
 
+    if use_env_path and getattr(train_config.model, "alignment_head", None) is not None:
+        prepare_alignment_tokenizer(hf.alignment_tokenizer_json, train_config.model.alignment_head, output_dir)
+
     inference_dict = {
         "optional_eos": optional_eos,
         **generation_config_dict,
@@ -303,10 +310,9 @@ class HFLoader:
         shard_checkpoints, shard_layer_ranges = get_shards_map(model_config, hf, 1)
 
         # ---- Global tensors (embeddings, layer-norm, generator) ---------------
-        for target in KEY_MAPS[hf.arch].keys():
+        for target, source in global_weights(hf, model_config):
             if model_config.get("share_decoder_embeddings") and target == "generator.weight":
                 continue
-            source = KEY_MAPS[hf.arch][target]
             srckey, srcmap = source if isinstance(source, tuple) else (source, None)
             if not isinstance(srckey, str):
                 continue

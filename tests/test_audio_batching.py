@@ -22,6 +22,7 @@ def test_sequential_features():
     for attr, value in [
         ("condition_on_previous_text", True),
         ("timestamps_output", "word"),
+        ("timestamps_output", "both"),
         ("_fallback_temperatures", [0.0, 0.2]),
     ]:
         p = predictor()

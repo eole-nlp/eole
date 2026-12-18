@@ -268,15 +268,19 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             image_size = config.model.encoder.image_size
         except AttributeError:
             image_size = 0
-        pooling_kernel_size = getattr(getattr(config.model, "encoder", None), "pooling_kernel_size", 1)
-        mm_tokens_per_image = getattr(getattr(config.model, "encoder", None), "mm_tokens_per_image", 280)
-        # Audio model params (e.g. Whisper)
-        _encoder = getattr(config.model, "encoder", None)
-        sample_rate = getattr(_encoder, "sample_rate", 16000)
-        num_mel_bins = getattr(_encoder, "num_mel_bins", 80)
-        n_fft = getattr(_encoder, "n_fft", 400)
-        hop_length = getattr(_encoder, "hop_length", 160)
-        chunk_length = getattr(_encoder, "chunk_length", 30)
+        encoder = getattr(config.model, "encoder", None)
+        pooling_kernel_size = getattr(encoder, "pooling_kernel_size", 1)
+        mm_tokens_per_image = getattr(encoder, "mm_tokens_per_image", 280)
+        # Whisper stores its feature settings on the encoder.
+        audio_features = getattr(config.model, "audio_features", None)
+        if audio_features is not None and task != CorpusTask.INFER:
+            raise ValueError("Training with this audio frontend is not supported.")
+        audio = audio_features or encoder
+        sample_rate = getattr(audio, "sample_rate", 16000)
+        num_mel_bins = getattr(encoder, "num_mel_bins", 80)
+        n_fft = getattr(audio, "n_fft", 400)
+        hop_length = getattr(audio, "hop_length", 160)
+        chunk_length = getattr(audio, "chunk_length", 30)
         return cls(
             corpora,
             corpora_info,

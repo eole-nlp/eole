@@ -16,6 +16,9 @@ def resolve_auto_flag(value, *, auto):
     return bool(auto) if value is None else bool(value)
 
 
+TimestampMode = Literal["none", "segment", "word", "both"]
+
+
 class DecodingConfig(Config):
     beam_size: int = Field(default=5, description="Beam size.")
     ratio: float = Field(default=-0.0, description="Ratio based beam stop condition.")  # is the minus sign useful here?
@@ -131,12 +134,15 @@ class DecodingConfig(Config):
     )  # not sure it's still working/useful
     verbose: bool = Field(default=False, description="Print scores and predictions for each input.")
     with_score: bool = Field(default=False, description="Add a tab separated score to each output.")
-    # Audio/Whisper settings (used by AudioPredictor only)
-    timestamps: Literal["none", "segment", "word"] = Field(
+    # Audio settings
+    transcript_mode: Literal["verbatim", "clean"] = Field(
+        default="verbatim",
+        description="Cohere Transcribe 2: retain fillers and repetitions or produce a clean transcript.",
+    )
+    timestamps: TimestampMode = Field(
         default="none",
-        description="Audio models only. Timestamp output: "
-        "'none' = plain text, 'segment' = JSON with segment times, "
-        "'word' = per-word times via cross-attention DTW.",
+        description="Audio output: 'none' for text, 'segment' or 'word' for timed JSON arrays, "
+        "'both' for text, segments, words and timing metadata. Word timing requires alignment support.",
     )
     language: str | None = Field(
         default=None,

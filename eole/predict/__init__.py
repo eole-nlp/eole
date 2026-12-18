@@ -4,6 +4,7 @@ from eole.predict.translator import Translator
 from eole.predict.generator import GeneratorLM
 from eole.predict.encoder import Encoder
 from eole.predict.audio_predictor import AudioPredictor
+from eole.predict.transcription import PromptedTranscriptionPredictor
 from eole.predict.streamer import GenerationStreamer  # noqa: F401
 
 from eole.predict.beam_search import GNMTGlobalScorer
@@ -13,17 +14,24 @@ from eole.models.hf_resolver import is_hf_model_directory, is_hf_model_id, resol
 from eole import EOLE_TORCH_COMPILE
 
 
+AUDIO_PREDICTORS = {
+    "whisper": AudioPredictor,
+    "cohere_asr_v2": PromptedTranscriptionPredictor,
+}
+
+
 def get_infer_class(model_config):
     if model_config is None:
         raise ValueError(
             "Model config is missing. Cannot select an inference class without a valid EOLE model config. "
             "Check that model_path resolves to a valid EOLE model directory or supported Hugging Face model."
         )
-    if getattr(model_config, "architecture", None) == "transformer_encoder_scorer":
+    architecture = getattr(model_config, "architecture", None)
+    if architecture == "transformer_encoder_scorer":
         from eole.predict.encoder_scorer import EncoderScorer
 
         return EncoderScorer
-    if getattr(model_config, "architecture", None) == "transformer_encoder_decoder_scorer":
+    if architecture == "transformer_encoder_decoder_scorer":
         from eole.predict.encoder_decoder_scorer import EncoderDecoderScorer
 
         return EncoderDecoderScorer
@@ -34,7 +42,7 @@ def get_infer_class(model_config):
     elif model_config.encoder.encoder_type == "vision":
         return GeneratorLM
     elif getattr(model_config.encoder, "data_type", "text") == "audio":
-        return AudioPredictor
+        return AUDIO_PREDICTORS.get(architecture, AudioPredictor)
     else:
         return Translator
 

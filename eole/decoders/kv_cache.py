@@ -36,6 +36,13 @@ class KVCacheMixin:
 
         if self.dynamic_shapes:
             self.cache_len_tgt = l  # kv cache starts at target length and grows
+            if self.flash and l == 1:
+                # FlashAttention folds grouped query heads into the sequence dimension
+                # for single-token decode. Its initial cache must fit that group.
+                for layer in self.transformer_layers:
+                    attn = layer.self_attn
+                    if attn is not None:
+                        self.cache_len_tgt = max(self.cache_len_tgt, attn.heads // attn.heads_kv)
         else:
             self.cache_len_tgt = self.kvcache_maxsize  # kv cache is set to max and remains static
 

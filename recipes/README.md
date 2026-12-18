@@ -35,7 +35,7 @@ below for the model, commands, and expected output.
 | Ask questions about local documents and inspect cited passages | [Knowledge (RAG)](rag/README.md) |
 | Image understanding | [Pixtral](pixtral/README.md), [Qwen3.5](qwen35/README.md) |
 | OCR and document extraction | [HunyuanOCR](hunyuanocr/README.md), [DeepSeek-OCR](deepseekocr/README.md) |
-| Speech recognition and timestamps | [Whisper](whisper/README.md) |
+| Speech recognition and timestamps | [Whisper](whisper/README.md), [Cohere Transcribe 2 and Nano](cohere_asr_v2/README.md) |
 
 ## Training and fine-tuning
 
