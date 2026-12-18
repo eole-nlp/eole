@@ -149,6 +149,61 @@ class MelSpectrogram(torch.nn.Module):
         return torch.matmul(spec.transpose(-1, -2), fb).transpose(-1, -2)
 
 
+class NormalizedLogMel(torch.nn.Module):
+    """Cohere log-mel features normalized per frequency bin over valid frames only."""
+
+    def __init__(self, config, num_mel_bins):
+        super().__init__()
+        self.hop_length = config.hop_length
+        self.min_samples = 2 * self.hop_length
+        self.dither = config.dither
+        self.preemphasis = config.preemphasis
+        self.mel = MelSpectrogram(
+            sample_rate=config.sample_rate,
+            n_fft=config.n_fft,
+            win_length=config.win_length,
+            hop_length=config.hop_length,
+            n_mels=num_mel_bins,
+            wkwargs={"periodic": False},
+            pad_mode="constant",
+            norm="slaney",
+            mel_scale="slaney",
+        )
+
+    def forward(self, waveform):
+        waveform = waveform.float()
+        if waveform.numel() < self.min_samples:
+            raise ValueError("Audio must contain at least two feature hops.")
+        frames = waveform.numel() // self.hop_length
+        if self.dither:
+            # Seed by valid sample count so a clip is independent of its batch companions.
+            generator = torch.Generator(device=waveform.device).manual_seed(waveform.numel())
+            noise = torch.randn(waveform.shape, dtype=waveform.dtype, generator=generator, device=waveform.device)
+            waveform = waveform + self.dither * noise
+        waveform = torch.cat((waveform[:1], waveform[1:] - self.preemphasis * waveform[:-1]))
+        mel = (self.mel(waveform) + 2**-24).log()
+        valid = mel[:, :frames]
+        mean = valid.mean(dim=1, keepdim=True)
+        centered = valid - mean
+        variance = centered.square().sum(dim=1, keepdim=True) / (frames - 1)
+        features = centered / (variance.sqrt() + 1e-5)
+        return torch.nn.functional.pad(features, (0, mel.size(-1) - frames)), frames
+
+    def batch(self, clips, device):
+        """Pad short tails for the STFT, then batch the features with their valid lengths."""
+        from torch.nn.utils.rnn import pad_sequence
+
+        features, lengths = [], []
+        for clip in clips:
+            if len(clip) < self.min_samples:
+                clip = torch.nn.functional.pad(clip, (0, self.min_samples - len(clip)))
+            mel, length = self(clip)
+            features.append(mel.T)
+            lengths.append(length)
+        padded = pad_sequence(features, batch_first=True).transpose(1, 2)
+        return {"src": padded.to(device), "src_type": "mel", "srclen": torch.tensor(lengths, device=device)}
+
+
 def dynamic_time_warping(cost_matrix):
     """Classic DTW on a cost matrix.
 

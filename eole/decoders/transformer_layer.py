@@ -106,10 +106,10 @@ class TransformerDecoderLayer(nn.Module):
             self.precontext_layernorm = LayerNorm[decoder_config.layer_norm](
                 decoder_config.hidden_size, eps=decoder_config.norm_eps
             )
-            self.context_attn = ContextMHA(
-                decoder_config,
-                running_config=running_config,
-            )
+            context_config = decoder_config
+            if decoder_config.cross_attn_heads_kv is not None:
+                context_config = decoder_config.model_copy(update={"heads_kv": decoder_config.cross_attn_heads_kv})
+            self.context_attn = ContextMHA(context_config, running_config=running_config)
         else:
             self.context_attn = None
 

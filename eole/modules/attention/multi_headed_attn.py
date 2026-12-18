@@ -661,14 +661,15 @@ class ContextMHA(MultiHeadedAttention):
         value = self.linear_values(enc_out)
         key = bld_to_blhd(key, self.dim_per_head)
         value = bld_to_blhd(value, self.dim_per_head)
-        self.kcache = key
-        self.vcache = value
+        # Match _prepare_inputs, normalizing the memory just once before caching it.
+        self.kcache = self.k_norm(key) if hasattr(self, "k_norm") and not self.qk_norm_post_rope else key
+        self.vcache = self.v_norm(value) if hasattr(self, "v_norm") else value
 
-    def _prepare_inputs_w_cache(self, key: Tensor, value: Tensor, query: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
-        query = self.linear_query(query)
-        query = bld_to_blhd(query, self.dim_per_head)
-        key, value = self.kcache, self.vcache
-        return key, value, query
+    def _prepare_inputs_w_cache(self, query: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
+        query = bld_to_blhd(self.linear_query(query), self.dim_per_head)
+        if hasattr(self, "q_norm") and not self.qk_norm_post_rope:
+            query = self.q_norm(query)
+        return self.kcache, self.vcache, query
 
     def forward(
         self,
@@ -680,7 +681,7 @@ class ContextMHA(MultiHeadedAttention):
         cache_seqlens: Optional[Tensor] = None,
     ) -> Tuple[Tensor, Tensor]:
         if self.kcache is not None:
-            key, value, query = self._prepare_inputs_w_cache(key, value, query)
+            key, value, query = self._prepare_inputs_w_cache(query)
         else:
             key, value, query = super()._prepare_inputs(key, value, query)
 

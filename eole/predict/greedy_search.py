@@ -69,9 +69,9 @@ def sample_with_temperature(logits, temperature, top_k, top_p):
     """
 
     if temperature == 0.0 or top_k == 1:
-        # For temp=0.0, take the argmax to avoid divide-by-zero errors.
-        # top_k=1 is also equivalent to argmax.
-        topk_scores, topk_ids = logits.topk(1, dim=-1)
+        # Match the first-maximum tie rule of fast, graph and speculative argmax.
+        # topk(1) can choose another tied token.
+        topk_scores, topk_ids = logits.max(dim=-1, keepdim=True)
         if temperature > 0:
             topk_scores /= temperature
     else:

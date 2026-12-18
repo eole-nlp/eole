@@ -23,7 +23,7 @@ from eole.constants import TORCH_DTYPES
 from eole.inputters.vocab_io import save_vocab
 from eole.models.hf_checkpoint import HuggingfaceFiles, compressed_vocabulary_tensors, get_shards_map, get_weight
 from eole.models.hf_compressed_checkpoint import CompressedCheckpoint, FloatCheckpoint
-from eole.models.hf_mappings import KEY_MAPS
+from eole.models.hf_mappings import KEY_MAPS, global_weights
 
 # Keep the former import paths available for callers of the conversion helpers.
 from eole.inputters.vocab_io import get_sentencepiece_vocab  # noqa: F401
@@ -518,10 +518,9 @@ def _write_model_level_tensors(writer, hf):
     Gemma4MultiModalProjector uses RMSNormNoScale. A zeros tensor used to be
     written and then reported as an extra key when loading the checkpoint.
     """
-    for target in KEY_MAPS[hf.arch].keys():
+    for target, source in global_weights(hf, writer.model_config):
         if writer.model_config["share_decoder_embeddings"] and target == "generator.weight":
             continue
-        source = KEY_MAPS[hf.arch][target]
         srckey, srcmap = source if isinstance(source, tuple) else (source, None)
         if not isinstance(srckey, str):
             continue
