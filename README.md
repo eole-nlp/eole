@@ -78,6 +78,7 @@ The response contains the generated text in `choices[0].message.content`.
 Interactive API documentation is available at `http://127.0.0.1:5000/docs`.
 See the server recipe for [quickstart troubleshooting](recipes/server/README.md#troubleshoot-the-quickstart)
 and [examples for the supported APIs](recipes/server/README.md#openai-style-chat).
+See [operating the inference API](recipes/server/operations.md) for admission limits, deadlines, monitoring and graceful shutdown.
 
 ## A local workspace, included
 
