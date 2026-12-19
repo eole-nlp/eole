@@ -3,6 +3,11 @@
 import asyncio
 import threading
 from contextlib import asynccontextmanager
+from time import monotonic
+
+import anyio
+
+from eole.server.traffic import current_traffic
 
 
 @asynccontextmanager
@@ -18,6 +23,10 @@ async def inference_stream(
     """
     loop = asyncio.get_running_loop()
     queue = asyncio.Queue()
+    # Reserve space before scheduling callbacks on the event loop. Bounding
+    # only the asyncio queue still lets a fast producer flood the callback list.
+    available = threading.BoundedSemaphore(32)
+    started = monotonic()
     cancelled = threading.Event()
     cancel_event = cancel_event if cancel_event is not None else threading.Event()
     completed = False
@@ -30,8 +39,10 @@ async def inference_stream(
             if preserve_special_tokens:
                 kwargs["preserve_special_tokens"] = True
             for chunk in engine.infer_list_stream(prompt, **kwargs):
-                if not cancelled.is_set():
-                    loop.call_soon_threadsafe(queue.put_nowait, chunk)
+                while not cancelled.is_set():
+                    if available.acquire(timeout=0.05):
+                        loop.call_soon_threadsafe(queue.put_nowait, chunk)
+                        break
         except Exception as exc:
             loop.call_soon_threadsafe(queue.put_nowait, exc)
         finally:
@@ -39,6 +50,7 @@ async def inference_stream(
 
     async def chunks():
         nonlocal completed
+        traffic = current_traffic.get()
         while True:
             item = await queue.get()
             if item is None:
@@ -46,6 +58,10 @@ async def inference_stream(
                 return
             if isinstance(item, Exception):
                 raise item
+            available.release()
+            if traffic is not None and item:
+                traffic.first_chunk.observe(monotonic() - started)
+                traffic = None
             yield item
 
     worker = loop.run_in_executor(None, produce)
@@ -55,4 +71,5 @@ async def inference_stream(
         cancelled.set()
         if not completed:
             cancel_event.set()
-        await asyncio.shield(worker)
+        with anyio.CancelScope(shield=True):
+            await asyncio.shield(worker)

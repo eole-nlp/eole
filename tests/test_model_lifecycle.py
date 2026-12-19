@@ -21,7 +21,8 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
         events = []
 
         def model(name, loaded):
-            m = SimpleNamespace(loaded=loaded, processing_task=None)
+            m = Model(model_id=name)
+            m.loaded = loaded
 
             def load():
                 events.append("load:" + name)
@@ -51,6 +52,7 @@ class LifecycleTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_omitted_policy_preserves_existing_api_and_workspace_behavior(self):
         server, events = self.server(None)
+        self.assertIs(Workspace(server).lock, server.model_lock)
         await server.prepare_model("b", {})
         self.assertEqual(events, ["load:b"])
         await server.maybe_load_model("a")

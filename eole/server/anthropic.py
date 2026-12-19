@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from eole.utils.logging import logger
 from eole.server.streaming import inference_stream
+from eole.server.traffic import error_response
 from eole.server.tool_parsing import _coerce_tool_inputs_from_schema, _parse_anthropic_response_content
 from eole.server.utils import _log_json_payload, estimate_tokens
 from eole.server.utils import _post_process_model_output
@@ -359,8 +360,6 @@ class AnthropicRoutes:
 
         await self.server.maybe_load_model(resolved_id)
         model_obj = self.server.models[resolved_id]
-        if not model_obj.loaded:
-            model_obj.load()
 
         openai_messages = _anthropic_messages_to_openai(request.messages, request.system)
         template_tools = None
@@ -452,8 +451,6 @@ class AnthropicRoutes:
 
             await self.server.maybe_load_model(resolved_id)
             model_obj = self.server.models[resolved_id]
-            if not model_obj.loaded:
-                model_obj.load()
 
             completion_id = f"msg_{uuid.uuid4().hex[:24]}"
 
@@ -652,6 +649,8 @@ class AnthropicRoutes:
             return response
 
         except HTTPException as exc:
+            if exc.status_code in (503, 504):
+                return error_response("messages", exc.status_code, exc.detail)
             if exc.status_code != 429:
                 raise
             return JSONResponse(

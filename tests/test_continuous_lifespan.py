@@ -22,7 +22,7 @@ class ContinuousLifespanTests(unittest.TestCase):
 
     def test_other_generation_routes_are_rejected_before_headers_or_loading(self):
         server = Server()
-        server.models = {"test": SimpleNamespace(continuous_config={}, engine=None)}
+        server.models = {"test": SimpleNamespace(continuous_config={}, engine=None, loaded=False)}
         server.maybe_load_model = AsyncMock(side_effect=AssertionError("must reject before loading"))
         with patch("eole.server.app.Server", return_value=server), patch.object(server, "start"):
             app = create_app("unused")

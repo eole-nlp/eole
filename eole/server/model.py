@@ -7,6 +7,7 @@ import json
 import os
 import time
 from dataclasses import dataclass
+from functools import partial
 from threading import Event
 
 import torch
@@ -20,6 +21,7 @@ from eole.config.run import PredictConfig
 from eole.utils.logging import logger
 from eole.server.utils import _normalize_developer_role, estimate_tokens
 from eole.server.ui_speculation import capabilities
+from eole.server.traffic import Traffic
 
 
 def require_model(server, model_id):
@@ -37,6 +39,7 @@ class Server(object):
 
     def __init__(self):
         self.start_time = time.time()
+        self.traffic = Traffic()
         self.models = {}
         self.models_root = None
         self.model_policy = None
@@ -51,6 +54,10 @@ class Server(object):
         """
         with open(server_config_path) as f:
             server_config = yaml.safe_load(f)
+        options = server_config.get("serving", {})
+        if not isinstance(options, dict):
+            raise ValueError("serving must be a mapping")
+        self.traffic = Traffic(**options)
         self.models_root = server_config["models_root"]
         self.model_policy = server_config.get("model_policy")
         if self.model_policy not in (None, "single", "keep_loaded"):
@@ -85,6 +92,7 @@ class Server(object):
                 continuous_config=model.get("continuous"),
                 max_pending=model.get("max_pending", 32),
                 revision=model.get("revision"),
+                traffic=self.traffic,
             )
             if load_preloaded and self.models[model_id].preload:
                 self.models[model_id].load()
@@ -101,13 +109,13 @@ class Server(object):
     def readiness(self):
         """Describe request readiness without loading or warming a model."""
         models = []
-        ready = bool(self.models)
+        ready = bool(self.models) and not self.traffic.draining
         # Servers that switch between models may evict a startup preload.
         keep_preloaded = self.model_policy == "keep_loaded" or len(self.models) == 1
         for model_id, model in self.models.items():
             required = keep_preloaded and model.preload
             engine = model.engine
-            available = model.loaded and engine is not None
+            available = model.loaded and engine is not None and not model.unloading
             continuous = getattr(engine, "continuous", None)
             if continuous is not None:
                 available = available and continuous.error is None and not continuous.stopping.is_set()
@@ -123,24 +131,36 @@ class Server(object):
 
     async def unload_model(self, model_id):
         model = self.models[model_id]
-        if not model.loaded:
+        if not model.loaded or model.unloading:
             return
-        task = model.processing_task
-        if task is not None and not task.done():
-            task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-            model.processing_task = None
-        task = asyncio.create_task(asyncio.to_thread(model.unload))
+        model.unloading = True
+
+        async def shutdown():
+            try:
+                task = model.processing_task
+                if task is not None and not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+                model.processing_task = None
+                model.reject_pending()
+                await asyncio.to_thread(model.unload)
+            finally:
+                model.unloading = False
+
+        cleanup = asyncio.create_task(shutdown())
         try:
-            await asyncio.shield(task)
+            await asyncio.shield(cleanup)
         finally:
-            if not task.done():
-                await asyncio.shield(task)
+            if not cleanup.done():
+                await asyncio.shield(cleanup)
 
     async def maybe_load_model(self, model_id_to_load):
-        """Release other models under the caller's model lease, if configured."""
-        if self.model_policy == "keep_loaded":
-            return
+        """Prepare weights before any API handler renders a template."""
+        if self.model_policy != "keep_loaded":
+            await self._unload_others(model_id_to_load)
+        await self.models[model_id_to_load].ensure_loaded()
+
+    async def _unload_others(self, model_id_to_load):
         try:
             for model_id, model in self.models.items():
                 if model_id != model_id_to_load and model.loaded:
@@ -152,21 +172,15 @@ class Server(object):
     async def prepare_model(self, model_id, row):
         """Workspace loading; caller owns model_lock for single-model deployments."""
         if self.model_policy == "single":
-            await self.maybe_load_model(model_id)
+            await self._unload_others(model_id)
         model = self.models[model_id]
         if not model.loaded:
             row["status"] = "loading"
             self.model_activity = dict(model=model_id, message=f"Loading {model_id}…")
-            # Drain loading on disconnect before releasing the model lease.
-            task = asyncio.create_task(asyncio.to_thread(model.load))
             try:
-                await asyncio.shield(task)
+                await model.ensure_loaded()
             finally:
-                try:
-                    if not task.done():
-                        await asyncio.shield(task)
-                finally:
-                    self.model_activity = None
+                self.model_activity = None
         row["status"] = "preparing"
 
 
@@ -177,6 +191,7 @@ class QueuedRequest:
     is_chat: bool
     future: asyncio.Future
     timestamp: float
+    expiry: asyncio.TimerHandle | None = None
 
 
 class Model(object):
@@ -198,7 +213,11 @@ class Model(object):
         continuous_config=None,
         max_pending=32,
         revision=None,
+        traffic=None,
     ):
+        self.traffic = traffic or Traffic()
+        self.unloading = False
+        self.load_lock = asyncio.Lock()
         from eole.models.hf_resolver import is_hf_model_id, validate_revision
 
         self.revision = validate_revision(revision)
@@ -278,102 +297,90 @@ class Model(object):
         )
 
     async def _process_batch(self, batch):
-        """
-        Process a batch of requests together.
-        """
-        try:
-            # Helper function to make settings hashable via JSON
-            def settings_key(settings, is_chat):
-                """Create a hashable key from settings."""
-                return (json.dumps(settings, sort_keys=True), is_chat)
+        """Isolate failures and cancellations across incompatible groups."""
+        groups = {}
+        for req in batch:
+            if req.future.done():
+                continue
+            try:
+                key = (json.dumps(req.settings, sort_keys=True), req.is_chat)
+            except (TypeError, ValueError) as exc:
+                req.future.set_exception(exc)
+                continue
+            groups.setdefault(key, []).append(req)
 
-            # Group by settings and is_chat flag (only batch compatible requests)
-            groups = {}
-            for req in batch:
+        for (_, is_chat), group in groups.items():
+            inputs = []
+            boundaries = []
+            for req in group:
+                # Earlier groups may have run while this request expired.
                 if req.future.done():
                     continue
-                key = settings_key(req.settings, req.is_chat)
-                if key not in groups:
-                    groups[key] = []
-                groups[key].append(req)
-
-            # Process each group
-            for (settings_json, is_chat), reqs in groups.items():
-                settings = json.loads(settings_json)
-
-                # Collect all inputs
-                all_inputs = []
-                request_boundaries = []  # Track (start_idx, end_idx) for each request
-
-                for req in reqs:
-                    start_idx = len(all_inputs)
-
+                start = len(inputs)
+                try:
                     if is_chat:
-                        # Chat mode: single input per request
-                        all_inputs.append(self.apply_chat_template(req.inputs))
-                        end_idx = len(all_inputs)
-                    elif isinstance(req.inputs, str):
-                        # Single string input
-                        all_inputs.append(req.inputs)
-                        end_idx = len(all_inputs)
+                        inputs.append(self.apply_chat_template(req.inputs))
                     elif isinstance(req.inputs, list):
-                        # Multiple inputs in a single request
-                        all_inputs.extend(req.inputs)
-                        end_idx = len(all_inputs)
+                        inputs.extend(req.inputs)
                     else:
-                        # Fallback: treat as single input
-                        all_inputs.append(req.inputs)
-                        end_idx = len(all_inputs)
-
-                    request_boundaries.append((start_idx, end_idx))
-
-                # Run batched inference in thread pool to avoid blocking event loop
-                scores, _, preds = await asyncio.get_event_loop().run_in_executor(
-                    self.engine._thread_pool,  # ← warmed thread
-                    lambda s=settings: self.engine.infer_list(all_inputs, settings=s),
+                        inputs.append(req.inputs)
+                except Exception as exc:
+                    req.future.set_exception(exc)
+                    continue
+                if req.expiry:
+                    req.expiry.cancel()
+                self.traffic.queue_wait.observe(time.monotonic() - req.timestamp)
+                boundaries.append((req, start, len(inputs)))
+            if not boundaries:
+                continue
+            try:
+                engine = self.engine
+                scores, _, preds = await asyncio.get_running_loop().run_in_executor(
+                    engine._thread_pool, partial(engine.infer_list, inputs, settings=group[0].settings)
                 )
-
-                # Distribute results back to individual requests using boundaries
-                for req, (start_idx, end_idx) in zip(reqs, request_boundaries):
-                    req_scores = scores[start_idx:end_idx]
-                    req_preds = preds[start_idx:end_idx]
+                for req, start, end in boundaries:
                     if not req.future.done():
-                        req.future.set_result((req_scores, req_preds))
+                        req.future.set_result((scores[start:end], preds[start:end]))
+            except Exception as exc:
+                logger.error("Error processing batch: %s", exc)
+                for req, _, _ in boundaries:
+                    if not req.future.done():
+                        req.future.set_exception(exc)
 
-        except Exception as e:
-            logger.error(f"Error processing batch: {e}")
-            # Set exception for all requests in batch
-            for req in batch:
-                if not req.future.done():
-                    req.future.set_exception(e)
+    @staticmethod
+    def _reject(req):
+        if not req.future.done():
+            req.future.set_exception(HTTPException(503, "Model unloading"))
+
+    def reject_pending(self):
+        while not self.request_queue.empty():
+            self._reject(self.request_queue.get_nowait())
+            self.request_queue.task_done()
 
     async def batch_processor(self):
-        """
-        Continuously collect and process requests in batches.
-        """
         while True:
             batch = []
-            deadline = None
-
-            # Get first request (blocking)
             try:
-                req = await self.request_queue.get()
-                batch.append(req)
-                deadline = time.monotonic() + self.batch_timeout
-            except Exception:
-                continue
-
-            # Collect more requests until timeout or batch full
-            while len(batch) < self.batch_size and time.monotonic() < deadline:
-                try:
-                    timeout = max(0, deadline - time.monotonic())
-                    req = await asyncio.wait_for(self.request_queue.get(), timeout=timeout)
-                    batch.append(req)
-                except asyncio.TimeoutError:
-                    break
-
-            # Process batch
-            await self._process_batch(batch)
+                first = await self.request_queue.get()
+                self.request_queue.task_done()
+                if first.future.done():
+                    continue
+                batch.append(first)
+                deadline = asyncio.get_running_loop().time() + self.batch_timeout
+                while len(batch) < self.batch_size and asyncio.get_running_loop().time() < deadline:
+                    try:
+                        async with asyncio.timeout_at(deadline):
+                            req = await self.request_queue.get()
+                            self.request_queue.task_done()
+                        if not req.future.done():
+                            batch.append(req)
+                    except TimeoutError:
+                        break
+                await self._process_batch(batch)
+            except asyncio.CancelledError:
+                for req in batch:
+                    self._reject(req)
+                raise
 
     def maybe_retrieve_model(self):
         """
@@ -450,14 +457,7 @@ class Model(object):
             self.processing_task.cancel()
             self.processing_task = None
 
-        # Clear any pending requests
-        while not self.request_queue.empty():
-            try:
-                req = self.request_queue.get_nowait()
-                if not req.future.done():
-                    req.future.set_exception(Exception("Model unloaded"))
-            except Exception:
-                break
+        self.reject_pending()
         if self.engine is not None:
             self.engine.terminate()
         self.loaded = False
@@ -632,13 +632,24 @@ class Model(object):
 
         return rendered_output
 
+    async def ensure_loaded(self):
+        if self.unloading:
+            raise HTTPException(503, "Model unloading")
+        if not self.loaded:
+            async with self.load_lock:
+                if not self.loaded:
+                    task = asyncio.create_task(asyncio.to_thread(self.load))
+                    try:
+                        await asyncio.shield(task)
+                    finally:
+                        if not task.done():
+                            await asyncio.shield(task)
+
     async def infer_async(self, inputs, settings=None, is_chat=False):
         """
         Queue inference request and wait for result.
         """
-        # Ensure model is loaded (sync operation)
-        if not self.loaded:
-            self.load()
+        await self.ensure_loaded()
 
         if getattr(self.engine, "continuous", None) is not None:
             raise ValueError("Continuous mode reserves this engine for Responses streaming")
@@ -648,10 +659,30 @@ class Model(object):
 
         future = asyncio.Future()
         req = QueuedRequest(
-            inputs=inputs, settings=dict(settings or {}), is_chat=is_chat, future=future, timestamp=time.time()
+            inputs=inputs, settings=dict(settings or {}), is_chat=is_chat, future=future, timestamp=time.monotonic()
         )
+        # A cancelled waiter can remain behind a long-running batch. Reclaim
+        # its slot on saturation without changing the order of live requests.
+        if self.request_queue.full():
+            for _ in range(self.request_queue.qsize()):
+                pending = self.request_queue.get_nowait()
+                self.request_queue.task_done()
+                if not pending.future.done():
+                    self.request_queue.put_nowait(pending)
         try:
             self.request_queue.put_nowait(req)
         except asyncio.QueueFull:
             raise HTTPException(429, "Model request queue is full. Retry later.") from None
-        return await future
+
+        def expire():
+            if not future.done():
+                future.set_exception(HTTPException(504, "Batch queue deadline exceeded"))
+
+        timeout = self.traffic.options.queue_timeout
+        if timeout is not None:
+            req.expiry = asyncio.get_running_loop().call_later(timeout, expire)
+        try:
+            return await future
+        finally:
+            if req.expiry:
+                req.expiry.cancel()

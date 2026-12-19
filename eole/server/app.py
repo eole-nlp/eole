@@ -3,7 +3,7 @@
 from typing import List, Union
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Body, Response, status
+from fastapi import FastAPI, Body, HTTPException, Response, status
 from pydantic import BaseModel, Field, model_validator
 
 import eole
@@ -12,6 +12,7 @@ from eole.constants import DefaultTokens
 from eole.server.ui import register_ui
 from eole.server.model import Server, require_model
 from eole.server.lifecycle import ModelLifecycleMiddleware
+from eole.server.traffic import TrafficMiddleware
 from eole.server.openai_chat import register_openai_chat
 from eole.server.anthropic import register_anthropic
 from eole.server.responses import register_responses
@@ -107,10 +108,9 @@ def create_app(config_file):
         try:
             yield
         finally:
-            # A persistent scheduler task must stop before executor shutdown.
-            for model_id, model in server.models.items():
-                if getattr(getattr(model, "engine", None), "continuous", None) is not None:
-                    await server.unload_model(model_id)
+            server.traffic.stopping = True
+            for model_id in server.models:
+                await server.unload_model(model_id)
 
     app = FastAPI(
         lifespan=lifespan,
@@ -122,6 +122,9 @@ def create_app(config_file):
 
     server.start(config_file)
     app.add_middleware(ModelLifecycleMiddleware, server=server)
+    app.add_middleware(TrafficMiddleware, server=server)
+    if server.traffic.options.metrics:
+        app.get("/metrics", response_class=Response)(AppRoutes(server).metrics)
 
     register_ui(app, server)
 
@@ -152,6 +155,8 @@ class AppRoutes:
         Unload a specific model.
         """
         require_model(self.server, model_id)
+        if self.server.traffic.active:
+            raise HTTPException(409, "Drain active inference requests before unloading")
         await self.server.unload_model(model_id)
 
     def health(self):
@@ -161,6 +166,9 @@ class AppRoutes:
         out = {}
         out["status"] = STATUS_OK
         return out
+
+    async def metrics(self):
+        return self.server.traffic.metrics(self.server.models)
 
     async def ready(self, response: Response):
         """Report whether required models are available to serve requests."""

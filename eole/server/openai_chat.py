@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict
 
 from eole.utils.logging import logger
 from eole.server.streaming import inference_stream
+from eole.server.traffic import error_response
 from eole.server.tool_parsing import _coerce_tool_inputs_from_schema, _parse_anthropic_response_content
 from eole.server.utils import _log_json_payload, estimate_tokens
 from eole.server.output_parser import _THINK_CLOSE, _THINK_OPEN, IncrementalScanner
@@ -454,6 +455,8 @@ class OpenAIChatRoutes:
                 return self._stream_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
             return await self._completion_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
         except HTTPException as exc:
+            if exc.status_code in (503, 504):
+                return error_response("chat", exc.status_code, exc.detail)
             if exc.status_code != 429:
                 raise
             return _openai_error(429, exc.detail, error_type="rate_limit_error", code="queue_full")
@@ -474,8 +477,6 @@ class OpenAIChatRoutes:
 
     def _stream_response(self, model_obj, model_id, request, messages, settings, tools, tool_choice):
         """Answer the request with an SSE stream of chat chunks."""
-        if not model_obj.loaded:
-            model_obj.load()
         chat_input = self._chat_input(model_obj, request, messages, tools, tool_choice)
         return StreamingResponse(
             self._stream_events(model_obj, model_id, chat_input, settings, tools),
