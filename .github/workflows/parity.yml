@@ -1,0 +1,81 @@
+name: Inference comparisons
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    - cron: "15 5 * * 3"
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: eole-inference-comparisons
+  cancel-in-progress: false
+
+jobs:
+  compare:
+    if: github.ref == 'refs/heads/main' && vars.EOLE_PARITY_ASSETS != ''
+    runs-on: [self-hosted, linux, x64, gpu]
+    timeout-minutes: 75
+    env:
+      ASSETS: ${{ vars.EOLE_PARITY_ASSETS }}
+      MAX_JOBS: "2"
+      EOLE_SKIP_CUDA_BUILD: "0"
+      EOLE_TORCH_COMPILE: "0"
+      OMP_NUM_THREADS: "4"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Build this checkout with the runner's GPU dependencies
+        run: |
+          test -f "$ASSETS"
+          venv="$(mktemp -d "$RUNNER_TEMP/parity.XXXXXX")"
+          python3 -m venv --system-site-packages "$venv"
+          echo "$venv/bin" >> "$GITHUB_PATH"
+          export TORCH_CUDA_ARCH_LIST="$(python3 -c 'import torch; print("%d.%d" % torch.cuda.get_device_capability())')"
+          "$venv/bin/python" -m pip install --no-deps --no-build-isolation -e .
+      - name: Measure fixed translation, scoring and audio profiles
+        run: python -m benchmarks.parity.suite --assets "$ASSETS" --output results
+      - name: Locate history from a successful main run
+        id: previous
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const repo = context.repo
+            const runs = await github.rest.actions.listWorkflowRuns({
+              ...repo, workflow_id: "parity.yml", branch: "main", status: "success", per_page: 20
+            })
+            for (const run of runs.data.workflow_runs) {
+              if (run.id === context.runId || !["schedule", "workflow_dispatch"].includes(run.event)) continue
+              const result = await github.rest.actions.listWorkflowRunArtifacts({...repo, run_id: run.id})
+              const artifact = result.data.artifacts.find(a => a.name === "inference-history" && !a.expired)
+              if (artifact) {
+                core.setOutput("run", run.id)
+                break
+              }
+            }
+      - uses: actions/download-artifact@v8
+        if: steps.previous.outputs.run != ''
+        with:
+          name: inference-history
+          path: history
+          run-id: ${{ steps.previous.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Compare with previous observations
+        run: |
+          python -m benchmarks.parity.history results/summary.json history/observations.json > results/summary.md
+          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: inference-history
+          path: history/observations.json
+          retention-days: 90
+      - uses: actions/upload-artifact@v5
+        with:
+          name: inference-${{ github.sha }}
+          path: |
+            results/summary.json
+            results/summary.md
+          retention-days: 90

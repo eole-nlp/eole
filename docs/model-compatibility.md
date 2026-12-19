@@ -16,6 +16,9 @@ memory for activations, caches, and backend workspaces.
 | Transcribe English audio | Convert `openai/whisper-base.en` to Eole and point the prediction YAML at the converted directory. | One NVIDIA GPU and FFmpeg libraries for audio decoding with TorchCodec. | Prediction YAML is covered by the recipe configuration checks. [Whisper recipe](../recipes/whisper/README.md#quick-start) |
 | Transcribe multilingual audio | Convert `CohereLabs/cohere-transcribe-2.0` or `CohereLabs/cohere-transcribe-2.0-nano`. | TorchCodec and FFmpeg. Greedy FP32 decoding on CUDA. | Both models matched the published transcripts and refined word times for 28 clips across 14 languages in clean and verbatim modes. [Cohere recipe](../recipes/cohere_asr_v2/README.md) |
 
+For checkpoint digests, paired precision tests and task-level measurements,
+see the [inference comparison registry](../benchmarks/parity/README.md).
+
 For a browser setup, use the [local workspace](../recipes/ui/README.md) or
 the [RunPod deployment](../recipes/runpod/README.md). For other supported
 checkpoints and configurations, browse the [recipe index](../recipes/README.md).

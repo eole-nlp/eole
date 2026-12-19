@@ -293,6 +293,10 @@ Evaluate task quality separately, for example by running tests on generated
 code. Check for fallback in the logs because target prefixes, nonzero
 `min_length`, unknown-token banning and n-gram blocking disable MTP.
 
+A separate [study of the first divergent token](../../benchmarks/parity/RESULTS.md#qwen38-mtp)
+records target score margins and compares draft lengths one and three on a
+different set of prompts.
+
 For repeated warm measurements,
 the benchmark reads those **same inference YAML files**:
 
