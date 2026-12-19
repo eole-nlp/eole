@@ -34,6 +34,8 @@ weights.
 
 ## Limit pending requests
 
+For shared limits across streaming and batch requests, see the [operations guide](operations.md).
+
 Set `max_pending` next to each model's `preload` option. The default is 32
 waiting requests per model. The value must be a positive integer. When
 the standard queue fills, `/infer` and non-streaming Chat Completions and

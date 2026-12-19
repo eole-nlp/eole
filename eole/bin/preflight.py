@@ -175,6 +175,8 @@ def check_serve(config_path):
     server = Server()
     server.start(config_path, load_preloaded=False)
     _path_setting("models_root", os.path.expandvars(server.models_root))
+    if server.traffic.marker is not None:
+        _path_setting("serving.drain_file", str(server.traffic.marker))
     if not server.models:
         raise ValueError("Define at least one entry under models.")
     for model in server.models.values():

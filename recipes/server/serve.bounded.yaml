@@ -1,0 +1,24 @@
+# Single preloaded GPU model. Tune these limits with benchmarks/serving/load.py.
+serving:
+  max_in_flight: 4
+  max_request_bytes: 262144
+  queue_timeout: 15
+  request_timeout: 60
+  metrics: true
+  drain_file: "${EOLE_DRAIN_FILE}"
+models_root: "${EOLE_MODEL_DIR}"
+models:
+  - id: "qwen3.5-0.8B"
+    path: "${EOLE_MODEL_DIR}/qwen3.5-0.8B"
+    preload: true
+    max_pending: 4
+    config:
+      compute_dtype: bf16
+      self_attn_backend: pytorch
+      beam_size: 1
+      n_best: 1
+      top_k: 1
+      top_p: 0.0
+      max_length: 256
+      batch_size: 1
+      report_time: true

@@ -4,6 +4,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from eole.server.traffic import Traffic
 from eole.server.app import create_app
 
 
@@ -27,7 +28,11 @@ class _FakeModel:
 
 class _FakeServer:
     def __init__(self, model):
+        self.traffic = Traffic()
         self.models = {"qwen3.8-27B": model}
+
+    async def unload_model(self, model_id):
+        pass
 
     def start(self, config_file):
         return None

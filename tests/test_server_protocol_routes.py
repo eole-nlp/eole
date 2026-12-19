@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
+from eole.server.traffic import Traffic
 from eole.server.app import AppRoutes, create_app, register_app_routes
 from eole.server.ui import UIRoutes, register_ui
 from eole.server.ui_documents import import_document
@@ -39,7 +40,13 @@ def make_client(*, full=False):
     async def load(model_id):
         pass
 
-    server = SimpleNamespace(models={"qwen": FakeModel()}, start=lambda config: None, maybe_load_model=load)
+    server = SimpleNamespace(
+        traffic=Traffic(),
+        models={"qwen": FakeModel()},
+        start=lambda config: None,
+        maybe_load_model=load,
+        unload_model=load,
+    )
     with patch("eole.server.app.Server", return_value=server):
         app = create_app("unused.yaml")
     return TestClient(app)

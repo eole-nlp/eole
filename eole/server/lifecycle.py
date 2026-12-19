@@ -3,6 +3,12 @@
 from fastapi.responses import JSONResponse
 
 
+def needs_model_lock(server):
+    """The legacy API also evicts other loaded models on a model switch."""
+    policy = getattr(server, "model_policy", None)
+    return policy == "single" or (policy is None and len(getattr(server, "models", {})) > 1)
+
+
 class ModelLifecycleMiddleware:
     """Hold the model lease until the entire streaming response has drained.
 
@@ -45,7 +51,7 @@ class ModelLifecycleMiddleware:
                 )
                 await response(scope, receive, send)
                 return
-        if scope["type"] == "http" and getattr(self.server, "model_policy", "keep_loaded") == "single" and guarded:
+        if scope["type"] == "http" and needs_model_lock(self.server) and guarded:
             async with self.server.model_lock:
                 await self.app(scope, receive, send)
         else:

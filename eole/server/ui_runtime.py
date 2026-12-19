@@ -9,6 +9,7 @@ from time import perf_counter, time
 import uuid
 
 from eole.predict.generator import GeneratorLM
+from eole.server.lifecycle import needs_model_lock
 from eole.server.openai_chat import _OpenAIStreamParser, _chat_prompt_opens_thinking
 from eole.server.streaming import inference_stream
 from eole.server.ui_speculation import defaults, selection
@@ -23,7 +24,7 @@ class Workspace:
         self.recent = deque(maxlen=50)
         self.active = {}
         self.server = server
-        self.lock = server.model_lock if getattr(server, "model_policy", None) == "single" else asyncio.Lock()
+        self.lock = server.model_lock if needs_model_lock(server) else asyncio.Lock()
 
     async def prepare(
         self, model_id, model, row, vocabulary_quantization=None, speculation=None, dflash2_quantization=None
