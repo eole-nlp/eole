@@ -94,22 +94,33 @@ def _build_sparse_adam_optimizer(
     """Build sparse Adam optimizer for embeddings."""
     dense_params = []
     sparse_params = []
+    sparse_weights = set()
+    dense_weights = set()
+    for module in model.modules():
+        if isinstance(module, torch.nn.Embedding) and module.sparse:
+            sparse_weights.add(module.weight)
+        elif isinstance(module, (torch.nn.Linear, torch.nn.Embedding)):
+            # A tied output projection contributes a dense gradient to the shared weight.
+            dense_weights.add(module.weight)
 
-    for name, param in model.named_parameters():
-        if not param.requires_grad:
-            continue
-        # TODO: Find a better way to check for sparse gradients
-        if "embed" in name:
-            sparse_params.append(param)
-        else:
-            dense_params.append(param)
+    sparse_weights.difference_update(dense_weights)
+    for param in model.parameters():
+        if param.requires_grad:
+            if param in sparse_weights:
+                sparse_params.append(param)
+            else:
+                dense_params.append(param)
 
-    return MultipleOptimizer(
-        [
-            optim_module.Adam(dense_params, lr=config.learning_rate, betas=betas, eps=config.adam_eps),
-            torch.optim.SparseAdam(sparse_params, lr=config.learning_rate, betas=betas, eps=config.adam_eps),
-        ]
-    )
+    optimizers = []
+    if dense_params:
+        optimizers.append(optim_module.Adam(dense_params, lr=config.learning_rate, betas=betas, eps=config.adam_eps))
+    if sparse_params:
+        optimizers.append(
+            torch.optim.SparseAdam(sparse_params, lr=config.learning_rate, betas=betas, eps=config.adam_eps)
+        )
+    if not optimizers:
+        raise ValueError("SparseAdam requires at least one trainable parameter")
+    return MultipleOptimizer(optimizers)
 
 
 def _build_bnb_optimizer(params: list, config: Any, betas: tuple[float, float]) -> Any:
