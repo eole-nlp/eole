@@ -26,6 +26,15 @@ and Eole CUDA extension availability without loading the model or starting
 the server. For a Hugging Face model ID, the check skips remote metadata and
 weights.
 
+## Limit pending requests
+
+Set `max_pending` next to each model's `preload` option. The default is 32
+waiting requests per model. The value must be a positive integer. When
+the standard queue fills, `/infer` and non-streaming Chat Completions and
+Messages requests return HTTP 429. Retry with backoff. This counts requests,
+excluding the active batch, and does not limit input bytes or tokens.
+Continuous serving has its own `continuous.max_pending` setting.
+
 ## Browser workspace
 
 For text, terminology, subtitles and document translation, use the dedicated

@@ -83,6 +83,7 @@ class Server(object):
                 warmup=model.get("warmup", False),
                 dflash2_config=model.get("dflash2", {}),
                 continuous_config=model.get("continuous"),
+                max_pending=model.get("max_pending", 32),
             )
             if load_preloaded and self.models[model_id].preload:
                 self.models[model_id].load()
@@ -194,6 +195,7 @@ class Model(object):
         warmup=False,
         dflash2_config=None,
         continuous_config=None,
+        max_pending=32,
     ):
         self.continuous_config = continuous_config
         if continuous_config is not None:
@@ -247,7 +249,9 @@ class Model(object):
                 "self_speculative_decoding": True,
             }
             self.speculation_defaults["mode"] = "dflash2"
-        self.request_queue = asyncio.Queue()
+        if type(max_pending) is not int or max_pending < 1:
+            raise ValueError("max_pending must be a positive integer")
+        self.request_queue = asyncio.Queue(maxsize=max_pending)
         self.batch_size = pre_config.get("batch_size", 8)
         self.batch_timeout = pre_config.get("batch_timeout", 0.1)
         self.processing_task = None
@@ -636,5 +640,8 @@ class Model(object):
         req = QueuedRequest(
             inputs=inputs, settings=dict(settings or {}), is_chat=is_chat, future=future, timestamp=time.time()
         )
-        await self.request_queue.put(req)
+        try:
+            self.request_queue.put_nowait(req)
+        except asyncio.QueueFull:
+            raise HTTPException(429, "Model request queue is full. Retry later.") from None
         return await future
