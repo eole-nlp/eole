@@ -21,6 +21,12 @@ latter is downloaded beneath `models_root`. A raw HF checkpoint is a different
 case: consult the supported-HF inference path or convert it explicitly first.
 Change both `id` and `path` in the YAML to serve another checkpoint.
 
+For a remote Eole checkpoint, set `revision` alongside `path` to pin a
+full lowercase 40-character Hub commit SHA. Snapshots are kept under
+`models_root/<owner>/<model>/.eole-snapshots/`. With no pin, the server
+reuses the validated default snapshot on subsequent starts. Older download
+directories may require a new download. See [cache behavior](../hf/README.md#pin-a-checkpoint).
+
 The configuration check reports the local checkpoint path, GPU ranks, dtype, attention backend,
 and Eole CUDA extension availability without loading the model or starting
 the server. For a Hugging Face model ID, the check skips remote metadata and

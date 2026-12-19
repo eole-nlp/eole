@@ -34,3 +34,28 @@ options, use `eole convert HF` as shown in the server recipe.
 The YAML is schema-checked; actual model download and GPU generation remain
 hardware/network-dependent. For native Qwen3.8 MTP use the dedicated
 [MTP recipe](../qwen38/README.md), which checks saved MTP tensors explicitly.
+
+## Pin a checkpoint
+
+Pass a full, lowercase 40-character Hub commit SHA as `--revision` to
+`eole predict` or `eole convert HF`. For example, to use the snapshot from
+the [model validator](../model-validator/README.md):
+
+```bash
+eole predict -c recipes/hf/predict.yaml \
+  --revision 2fc06364715b967f1860aea9cf38778875588b17
+```
+
+Prediction accepts this option for one remote model with the Eole engine.
+Use a fresh output directory for each conversion. For a pre-converted
+Eole repository, Eole records the commit and expected weight shards under
+`~/.cache/eole/hf/<owner>--<model>/.eole-snapshots/`. It checks the
+configuration, vocabulary and every Safetensors header before reusing a
+snapshot offline. These checks detect missing or truncated shards, but do
+not verify the contents of every tensor.
+
+Older Eole caches have no shard inventory. The first lookup by Hub ID may
+need network access and enough space for another copy. You can still pass
+a known complete local checkpoint directory directly, without `--revision`.
+Unpinned requests reuse the cached default snapshot. Supply a new commit
+SHA to select another revision.
