@@ -135,6 +135,14 @@ for the comparison of six through ten draft tokens. The recipe includes
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
+## Highlights in 0.7.2
+
+- Transcribe audio with [Cohere Transcribe 2 and Nano](recipes/cohere_asr_v2/README.md) or [align an existing transcript](recipes/cohere_asr_v2/README.md#align-an-existing-transcript) to get word timestamps.
+- [Batch Whisper files](recipes/whisper/README.md#batching-audio-files) and compare [throughput, memory use and word error rate](benchmarks/audio/README.md#whisper-results-on-rtx-5090) with CTranslate2.
+- Try [oneDNN for FP32 CPU prediction](benchmarks/genai/README.md#use-onednn-in-eole) or keep the default PyTorch backend.
+- Set `adjust_corpus_weights: true` under `training` to account for filtered examples. You can also load checkpoints from compiled training without `torch.compile`.
+- [Pin a Hub checkpoint](recipes/hf/README.md#pin-a-checkpoint) by commit SHA and [limit pending requests](recipes/server/README.md#limit-pending-requests) per model. See the [0.7.2 release notes](CHANGELOG.md#072) for checkpoint recovery and cache changes.
+
 ## Highlights in 0.7.1
 
 - Install the lean core with `pip install eole` or use `pip install "eole[all]"` for the optional features previously included by default. See the [migration notes](CHANGELOG.md#071).
@@ -149,7 +157,7 @@ speed measurements are not a model-quality evaluation.
 - Reproduce the [DFlash2 code comparison](recipes/qwen38/dflash2/README.md#reproduce-the-pinned-code-comparison) from pinned JSON results and measure throughput spread across independent processes.
 
 Eole supports **PyTorch >= 2.14.1 and < 2.16**. The default [Docker image](docs/docker.md)
-uses PyTorch 2.15.0 with CUDA 13.2.1. See the [changelog](CHANGELOG.md#070) for release details.
+uses PyTorch 2.15.0 with CUDA 13.2.1. See the [changelog](CHANGELOG.md#072) for release details.
 
 ## Features
 
@@ -243,14 +251,15 @@ build. On Linux x86-64, download the index first because GitHub serves
 release assets as binary downloads and pip requires HTML for a remote index.
 
 ```bash
+version=0.7.2
 index=$(mktemp --suffix=.html) && \
-  curl -fsSL https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html -o "$index" && \
-  python -m pip install "eole[all]==0.7.1+cu132torch215" --find-links "$index"
+  curl -fsSL "https://github.com/eole-nlp/eole/releases/download/${version}/wheel-index.html" -o "$index" && \
+  python -m pip install "eole[all]==${version}+cu132torch215" --find-links "$index"
 ```
 
 Run `eole doctor` to check the installed variant and compiled kernels.
-In 0.7.1, use the command above in place of the remote `--find-links`
-URL printed by `eole doctor`.
+For 0.7.1, set `version=0.7.1` above to work around the remote index URL
+printed by that version of `eole doctor`.
 
 ### From source
 
