@@ -5,7 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 from eole.server.app import AppRoutes, create_app, register_app_routes
@@ -17,7 +17,7 @@ from eole.server.ui_translation import TranslationRoutes
 from eole.server.openai_chat import OpenAIChatRoutes, register_openai_chat
 
 
-def make_client():
+def make_client(*, full=False):
     class FakeModel:
         loaded = True
         engine = SimpleNamespace(infer_list_stream=lambda prompt, settings, cancel_event=None: iter(["Hello"]))
@@ -32,6 +32,8 @@ def make_client():
             return "rendered prompt"
 
         async def infer_async(self, inputs, settings, is_chat):
+            if full:
+                raise HTTPException(429, "queue full")
             return [[0.0]], [["Hello"]]
 
     async def load(model_id):
@@ -48,6 +50,18 @@ class TestProtocolRoutes(unittest.TestCase):
         self.client = make_client()
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
+
+    def test_overload_status_and_protocol_errors(self):
+        with make_client(full=True) as client:
+            response = client.post("/infer", json={"model": "qwen", "inputs": "Hi"})
+            self.assertEqual(response.status_code, 429)
+            self.assertEqual(response.json()["detail"], "queue full")
+            for path in ["/v1/messages", "/v1/chat/completions"]:
+                response = client.post(
+                    path, json={"model": "qwen", "messages": [{"role": "user", "content": "Hi"}], "max_tokens": 32}
+                )
+                self.assertEqual(response.status_code, 429)
+                self.assertEqual(response.json()["error"]["type"], "rate_limit_error")
 
     def test_anthropic_message_routes(self):
         for path in ["/v1/messages", "/anthropic/v1/messages"]:

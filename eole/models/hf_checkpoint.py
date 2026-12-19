@@ -50,6 +50,7 @@ class HuggingfaceFiles:
     dspark_path: Optional[str] = None
     processor_config_json: Optional[str] = None
     alignment_tokenizer_json: Optional[str] = None
+    revision: Optional[str] = None
 
     # Unified dictionary to cache loaded files
     _loaded_files: dict = field(default_factory=dict, init=False)
@@ -70,7 +71,12 @@ class HuggingfaceFiles:
             HuggingfaceFiles instance with all paths populated.
         """
 
+        from eole.models.hf_resolver import validate_revision
+
+        revision = validate_revision(getattr(args, "revision", None))
         if os.path.exists(args.model_dir):
+            if revision:
+                raise ValueError("revision requires a Hugging Face model ID")
             mode = "local"
         else:
             mode = "hub"
@@ -91,6 +97,7 @@ class HuggingfaceFiles:
                     repo_id=args.model_dir,
                     filename=file_name,
                     token=args.token,
+                    revision=revision,
                     # Keep source weights in the HF cache, not the converted output.
                     local_dir=None if file_name.endswith((".safetensors", ".bin")) else args.output,
                 )
@@ -136,7 +143,7 @@ class HuggingfaceFiles:
                         "tokenizer-compat/chat_template.jinja", required=False
                     )
 
-        hf = cls(**paths, model_dir=args.model_dir, token=args.token)
+        hf = cls(**paths, model_dir=args.model_dir, token=args.token, revision=revision)
         config = hf.config or {}
         if include_dspark and config.get("model_type") == "inkling2_loop" and config.get("mtp_config"):
             hf.dspark_path = get_file_fn("mtp.safetensors", required=False)
@@ -226,7 +233,10 @@ class HuggingfaceFiles:
         return [path for path in [self.model_path, *self.extra_model_paths] if path is not None]
 
     def _get_raw_ckpt(self, dir_path, file_path):
-        if os.path.exists(os.path.join(dir_path, file_path)):
+        # A converter output directory can contain shards left by a different
+        # revision. Fetch indexed source weights from the pinned Hub cache.
+        pinned_shard = self.revision and self.wmap_path and dir_path == self.base_dir
+        if not pinned_shard and os.path.exists(os.path.join(dir_path, file_path)):
             ckpt_path = os.path.join(dir_path, file_path)
         else:
             try:
@@ -234,10 +244,13 @@ class HuggingfaceFiles:
                     repo_id=self.model_dir,
                     filename=file_path,
                     token=self.token,
+                    revision=self.revision,
                 )
             except huggingface_hub.utils.EntryNotFoundError:
                 raise huggingface_hub.utils.EntryNotFoundError("Checkpoint not found on the hub")
             except PermissionError:
+                if self.revision:
+                    raise
                 ckpt_path = os.path.join(dir_path, file_path)
         if ckpt_path[-4:] == ".bin":
             checkpoint = torch.load(ckpt_path, map_location=torch.device("cpu"))

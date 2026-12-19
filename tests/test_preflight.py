@@ -153,7 +153,7 @@ def test_predict_reports_remote_model_as_unverified(monkeypatch, tmp_path, capsy
     src = tmp_path / "input.txt"
     src.write_text("Test\n")
     with (
-        patch("eole.models.hf_resolver.list_repo_files", side_effect=AssertionError("contacted the Hub")),
+        patch("eole.models.hf_resolver.model_info", side_effect=AssertionError("contacted the Hub")),
         patch("eole.bin.run.predict.predict", side_effect=AssertionError("ran prediction")),
     ):
         run_cli(monkeypatch, "predict", "--check-config", "--model_path", "org/model", "--src", src)

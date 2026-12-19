@@ -83,6 +83,8 @@ class Server(object):
                 warmup=model.get("warmup", False),
                 dflash2_config=model.get("dflash2", {}),
                 continuous_config=model.get("continuous"),
+                max_pending=model.get("max_pending", 32),
+                revision=model.get("revision"),
             )
             if load_preloaded and self.models[model_id].preload:
                 self.models[model_id].load()
@@ -194,7 +196,14 @@ class Model(object):
         warmup=False,
         dflash2_config=None,
         continuous_config=None,
+        max_pending=32,
+        revision=None,
     ):
+        from eole.models.hf_resolver import is_hf_model_id, validate_revision
+
+        self.revision = validate_revision(revision)
+        if revision and not is_hf_model_id(os.path.expandvars(model_path)):
+            raise ValueError("revision requires a Hugging Face model ID")
         self.continuous_config = continuous_config
         if continuous_config is not None:
             if not isinstance(continuous_config, dict) or set(continuous_config) - {
@@ -247,7 +256,9 @@ class Model(object):
                 "self_speculative_decoding": True,
             }
             self.speculation_defaults["mode"] = "dflash2"
-        self.request_queue = asyncio.Queue()
+        if type(max_pending) is not int or max_pending < 1:
+            raise ValueError("max_pending must be a positive integer")
+        self.request_queue = asyncio.Queue(maxsize=max_pending)
         self.batch_size = pre_config.get("batch_size", 8)
         self.batch_timeout = pre_config.get("batch_timeout", 0.1)
         self.processing_task = None
@@ -368,17 +379,20 @@ class Model(object):
         """
         Download the model if it's not available locally.
         """
-        from huggingface_hub import HfApi, snapshot_download
+        from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf_repo
 
-        hf_api = HfApi()
-        try:
-            hf_api.model_info(self.model_path)
-        except Exception:
-            self.local_path = os.path.expandvars(self.model_path)
-        else:
-            self.local_path = os.path.expandvars(os.path.join(self.models_root, self.model_path))
-            logger.info(f"Downloading {self.model_path} from huggingface, " f"to local directory {self.local_path}")
-            snapshot_download(repo_id=self.model_path, local_dir=self.local_path)
+        path = os.path.expandvars(self.model_path)
+        if not is_hf_model_id(path):
+            self.local_path = path
+            return
+        self.local_path = resolve_preconverted_eole_hf_repo(
+            path,
+            token=self.pre_config.get("hf_token"),
+            revision=self.revision,
+            cache_dir=os.path.join(os.path.expandvars(self.models_root), path),
+        )
+        if self.local_path is None:
+            raise ValueError(f"Could not resolve pre-converted Eole model {path}. Check the model ID and Hub access.")
 
     async def ensure_batch_processor(self):
         """
@@ -636,5 +650,8 @@ class Model(object):
         req = QueuedRequest(
             inputs=inputs, settings=dict(settings or {}), is_chat=is_chat, future=future, timestamp=time.time()
         )
-        await self.request_queue.put(req)
+        try:
+            self.request_queue.put_nowait(req)
+        except asyncio.QueueFull:
+            raise HTTPException(429, "Model request queue is full. Retry later.") from None
         return await future

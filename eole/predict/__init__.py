@@ -59,9 +59,12 @@ def build_predictor(config, device_id=0, report_score=True, logger=None):
         model, vocabs, model_config = EnsembleModel.for_inference(config, device_id)
     elif is_hf_model_id(config.model_path[0]) or is_hf_model_directory(config.model_path[0]):
         local_model_path = resolve_preconverted_eole_hf_repo(
-            config.model_path[0], token=getattr(config, "hf_token", None)
+            config.model_path[0], token=getattr(config, "hf_token", None), revision=getattr(config, "revision", None)
         )
         if local_model_path is not None:
+            # The resolved local directory already identifies this commit.
+            if getattr(config, "revision", None):
+                config.revision = None
             config.model_path = [local_model_path]
             config._update_with_model_config()
             model, vocabs, model_config = _load_local_eole_model(config, device_id)

@@ -623,6 +623,7 @@ class LlamaHFConverter(BaseBin):
             default=1,
             help="""Number of safetensors shards weights will be spread across.""",
         )
+        parser.add_argument("--revision", help="Full Hugging Face commit SHA for a remote checkpoint.")
         parser.add_argument(
             "--token",
             type=str,

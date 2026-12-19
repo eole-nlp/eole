@@ -242,18 +242,20 @@ class HFLoader:
     :meth:`~eole.models.checkpoint_io.CheckpointLoader.load_shards`.
     """
 
-    def __init__(self, model_id: str, token: str | None = None):
+    def __init__(self, model_id: str, token: str | None = None, revision=None):
         self.model_id = model_id
         self.token = token
+        self.revision = revision
 
     @classmethod
-    def load(cls, model_id: str, token: str | None = None):
+    def load(cls, model_id: str, token: str | None = None, revision=None):
         """Load a HF model into EOLE in-memory structures.
 
         Args:
             model_id: HuggingFace model ID (e.g. ``"meta-llama/Llama-3.1-8B"``
                 or a local directory containing HF-format files.
             token: Optional HuggingFace access token for gated models.
+            revision: Optional full commit SHA for a remote model.
 
         Returns:
             tuple: ``(train_config, vocabs_dict, f, keys_shard)`` where
@@ -266,7 +268,7 @@ class HFLoader:
             * *keys_shard* – ``{tensor_key: 0}`` mapping every key to shard
               index 0 (the single in-memory store).
         """
-        return cls(model_id, token=token)._load()
+        return cls(model_id, token=token, revision=revision)._load()
 
     # ------------------------------------------------------------------
     # Internal helpers
@@ -277,11 +279,16 @@ class HFLoader:
         return SimpleNamespace(
             model_dir=self.model_id,
             token=self.token,
+            revision=self.revision,
             output=cache_dir,
         )
 
     def _load(self):
         cache_dir = _hf_cache_dir(self.model_id)
+        if self.revision:
+            from eole.models.hf_resolver import validate_revision
+
+            cache_dir = os.path.join(cache_dir, "revisions", validate_revision(self.revision))
         os.makedirs(cache_dir, exist_ok=True)
         args = self._make_fetch_args(cache_dir)
         hf = HuggingfaceFiles.fetch(args)
@@ -476,7 +483,9 @@ def load_hf_model(running_config, device_id: int = 0):
 
     logger.info(f"Loading HuggingFace model directly: {model_id}")
 
-    train_config, vocabs_dict, f, keys_shard = HFLoader.load(model_id, token=token)
+    train_config, vocabs_dict, f, keys_shard = HFLoader.load(
+        model_id, token=token, revision=getattr(running_config, "revision", None)
+    )
     model_config = train_config.model
 
     # ---- Propagate model and quantisation settings into running_config --------

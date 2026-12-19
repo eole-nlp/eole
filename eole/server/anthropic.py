@@ -4,6 +4,7 @@ import json
 import uuid
 from typing import Any, List, Union, Optional, Literal
 
+from fastapi import HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -650,6 +651,13 @@ class AnthropicRoutes:
             # _log_json_payload("SERVER RESPONSE [anthropic]", response.model_dump())
             return response
 
+        except HTTPException as exc:
+            if exc.status_code != 429:
+                raise
+            return JSONResponse(
+                status_code=429,
+                content={"type": "error", "error": {"type": "rate_limit_error", "message": exc.detail}},
+            )
         except Exception as e:
             logger.error(f"Error in Anthropic messages endpoint: {e}")
 

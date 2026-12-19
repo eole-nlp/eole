@@ -5,7 +5,13 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+import torch
+from safetensors.torch import save_file
+
 from eole.config.run import PredictConfig
+from eole.models import hf_resolver
+from eole.models.hf_checkpoint import HuggingfaceFiles
 from eole.models.hf_resolver import is_hf_model_directory, resolve_preconverted_eole_hf_repo
 from eole.models.registry import get_model_class
 from eole.predict import build_predictor, get_infer_class
@@ -27,136 +33,6 @@ class TestHfEoleResolver(unittest.TestCase):
 
             config_path.write_text(json.dumps({"model": {"architecture": "transformer_lm"}}), encoding="utf-8")
             self.assertFalse(is_hf_model_directory(model_dir))
-
-    def test_resolves_preconverted_eole_hf_repo(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            cache_dir = tmp_path / "owner--model"
-            config_path = tmp_path / "config.json"
-            config_path.write_text(json.dumps({"model": {}, "training": {}}), encoding="utf-8")
-            cache_checks = iter([False, True])
-
-            with (
-                patch(
-                    "eole.models.hf_resolver.list_repo_files",
-                    return_value=["config.json", "vocab.json", "model.00.safetensors"],
-                ) as list_repo_files,
-                patch("eole.models.hf_resolver.hf_hub_download", return_value=str(config_path)) as hf_hub_download,
-                patch("eole.models.hf_resolver.snapshot_download") as snapshot_download,
-                patch("eole.models.hf_resolver.hf_cache_dir", return_value=str(cache_dir)),
-                patch("eole.models.hf_resolver._config_file_is_loadable_eole_model", return_value=True),
-                patch(
-                    "eole.models.hf_resolver._local_dir_is_loadable_eole_model",
-                    side_effect=lambda _: next(cache_checks),
-                ),
-            ):
-                resolved = resolve_preconverted_eole_hf_repo("owner/model", token="token")
-
-            self.assertEqual(resolved, str(cache_dir))
-            list_repo_files.assert_called_once_with(repo_id="owner/model", token="token")
-            hf_hub_download.assert_called_once_with(
-                repo_id="owner/model", filename="config.json", token="token", local_dir=str(cache_dir)
-            )
-            snapshot_download.assert_called_once_with(repo_id="owner/model", token="token", local_dir=str(cache_dir))
-
-    def test_valid_cache_is_used_without_network(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = Path(tmp) / "owner--model"
-            cache_dir.mkdir()
-            (cache_dir / "config.json").write_text(json.dumps({"model": {}, "training": {}}), encoding="utf-8")
-            (cache_dir / "vocab.json").write_text("{}", encoding="utf-8")
-            (cache_dir / "model.00.safetensors").write_text("", encoding="utf-8")
-
-            with (
-                patch("eole.models.hf_resolver.hf_cache_dir", return_value=str(cache_dir)),
-                patch("eole.models.hf_resolver._config_file_is_loadable_eole_model", return_value=True),
-                patch("eole.models.hf_resolver.list_repo_files") as list_repo_files,
-            ):
-                resolved = resolve_preconverted_eole_hf_repo("owner/model")
-
-            self.assertEqual(resolved, str(cache_dir))
-            list_repo_files.assert_not_called()
-
-    def test_list_repo_files_failure_without_cache_returns_none(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = Path(tmp) / "owner--model"
-
-            with (
-                patch("eole.models.hf_resolver.hf_cache_dir", return_value=str(cache_dir)),
-                patch("eole.models.hf_resolver.list_repo_files", side_effect=RuntimeError("offline")),
-            ):
-                self.assertIsNone(resolve_preconverted_eole_hf_repo("owner/model"))
-
-    def test_remote_eole_config_download_failure_raises_clear_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = Path(tmp) / "owner--model"
-
-            with (
-                patch("eole.models.hf_resolver.hf_cache_dir", return_value=str(cache_dir)),
-                patch(
-                    "eole.models.hf_resolver.list_repo_files",
-                    return_value=["config.json", "vocab.json", "model.00.safetensors"],
-                ),
-                patch("eole.models.hf_resolver.hf_hub_download", side_effect=RuntimeError("rate limited")),
-            ):
-                with self.assertRaisesRegex(RuntimeError, "config validation failed"):
-                    resolve_preconverted_eole_hf_repo("owner/model")
-
-    def test_remote_eole_download_failure_uses_valid_cache(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = Path(tmp) / "owner--model"
-            cache_dir.mkdir()
-            (cache_dir / "config.json").write_text(json.dumps({"model": {}, "training": {}}), encoding="utf-8")
-            (cache_dir / "vocab.json").write_text("{}", encoding="utf-8")
-            (cache_dir / "model.00.safetensors").write_text("", encoding="utf-8")
-
-            cache_checks = iter([False, True])
-
-            with (
-                patch("eole.models.hf_resolver.hf_cache_dir", return_value=str(cache_dir)),
-                patch(
-                    "eole.models.hf_resolver._local_dir_is_loadable_eole_model",
-                    side_effect=lambda _: next(cache_checks),
-                ),
-                patch(
-                    "eole.models.hf_resolver.list_repo_files",
-                    return_value=["config.json", "vocab.json", "model.00.safetensors"],
-                ),
-                patch("eole.models.hf_resolver._remote_config_is_eole_model", return_value=True),
-                patch("eole.models.hf_resolver.snapshot_download", side_effect=RuntimeError("offline")),
-            ):
-                resolved = resolve_preconverted_eole_hf_repo("owner/model")
-
-            self.assertEqual(resolved, str(cache_dir))
-
-    def test_remote_eole_download_failure_without_cache_raises_clear_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            cache_dir = Path(tmp) / "owner--model"
-
-            with (
-                patch("eole.models.hf_resolver.hf_cache_dir", return_value=str(cache_dir)),
-                patch(
-                    "eole.models.hf_resolver.list_repo_files",
-                    return_value=["config.json", "vocab.json", "model.00.safetensors"],
-                ),
-                patch("eole.models.hf_resolver._remote_config_is_eole_model", return_value=True),
-                patch("eole.models.hf_resolver.snapshot_download", side_effect=RuntimeError("offline")),
-            ):
-                with self.assertRaisesRegex(RuntimeError, "download failed"):
-                    resolve_preconverted_eole_hf_repo("owner/model")
-
-    def test_non_eole_hf_repo_is_not_resolved(self):
-        with (
-            patch(
-                "eole.models.hf_resolver.list_repo_files",
-                return_value=["config.json", "tokenizer.json", "model.safetensors.index.json"],
-            ),
-            patch("eole.models.hf_resolver.snapshot_download") as snapshot_download,
-        ):
-            resolved = resolve_preconverted_eole_hf_repo("owner/model")
-
-        self.assertIsNone(resolved)
-        snapshot_download.assert_not_called()
 
     def test_build_predictor_loads_preconverted_hf_repo_as_local_eole_model(self):
         class FakeModelClass:
@@ -189,7 +65,7 @@ class TestHfEoleResolver(unittest.TestCase):
         self.assertIsInstance(predictor, FakePredictor)
         self.assertEqual(config.model_path, ["/tmp/eole-model"])
         config._update_with_model_config.assert_called_once()
-        resolve.assert_called_once_with("owner/model", token="token")
+        resolve.assert_called_once_with("owner/model", token="token", revision=None)
         get_model.assert_called_once_with(config.model)
         load_hf_model.assert_not_called()
 
@@ -241,6 +117,136 @@ class TestHfEoleResolver(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "Model config is missing"):
             get_infer_class(None)
+
+
+SHA = "a" * 40
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    names = ["config.json", "vocab.json", "model.00.safetensors", "model.01.safetensors"]
+    info = SimpleNamespace(sha=SHA, siblings=[SimpleNamespace(rfilename=name) for name in names])
+
+    def config(local_dir, **kwargs):
+        path = Path(local_dir) / "config.json"
+        path.write_bytes((Path(__file__).parent / "test_model" / "config.json").read_bytes())
+        return str(path)
+
+    def download(local_dir, **kwargs):
+        directory = Path(local_dir)
+        (directory / "vocab.json").write_text("{}")
+        for name in names[2:]:
+            save_file({"weight": torch.ones(1)}, directory / name)
+
+    mocks = SimpleNamespace(
+        model_info=MagicMock(return_value=info),
+        hf_hub_download=MagicMock(side_effect=config),
+        snapshot_download=MagicMock(side_effect=download),
+    )
+    for key, mock in vars(mocks).items():
+        monkeypatch.setattr(hf_resolver, key, mock)
+    monkeypatch.setattr(hf_resolver, "hf_cache_dir", lambda _: tmp_path)
+    return mocks
+
+
+def test_pinned_inventory_and_offline_reuse(hub):
+    result = resolve_preconverted_eole_hf_repo("owner/model", token="token")
+    for call in [hub.hf_hub_download, hub.snapshot_download]:
+        assert call.call_args.kwargs["revision"] == SHA
+        assert call.call_args.kwargs["token"] == "token"
+    hub.model_info.side_effect = RuntimeError("offline")
+    assert resolve_preconverted_eole_hf_repo("owner/model") == result
+    assert resolve_preconverted_eole_hf_repo("owner/model", revision=SHA) == result
+    assert hub.model_info.call_count == 1
+    assert resolve_preconverted_eole_hf_repo("owner/model", revision="b" * 40) is None
+    assert hub.model_info.call_args.kwargs["revision"] == "b" * 40
+
+
+@pytest.mark.parametrize("damage", ["missing", "empty", "truncated"])
+def test_cached_shard_damage_rejected_and_repaired(hub, damage):
+    directory = Path(resolve_preconverted_eole_hf_repo("owner/model"))
+    shard = directory / "model.01.safetensors"
+    if damage == "missing":
+        shard.unlink()
+    elif damage == "empty":
+        shard.write_bytes(b"")
+    else:
+        shard.write_bytes(shard.read_bytes()[:-1])
+    download = hub.snapshot_download.side_effect
+    hub.snapshot_download.side_effect = RuntimeError("interrupted")
+    with pytest.raises(RuntimeError, match="download failed"):
+        resolve_preconverted_eole_hf_repo("owner/model")
+    hub.snapshot_download.side_effect = download
+    assert resolve_preconverted_eole_hf_repo("owner/model") == str(directory)
+
+
+def test_partial_download_never_becomes_a_cache_hit(hub):
+    def interrupted(local_dir, **kwargs):
+        directory = Path(local_dir)
+        (directory / "vocab.json").write_text("{}")
+        save_file({"weight": torch.ones(1)}, directory / "model.00.safetensors")
+        raise OSError("missing second shard")
+
+    hub.snapshot_download.side_effect = interrupted
+    with pytest.raises(RuntimeError, match="download failed"):
+        resolve_preconverted_eole_hf_repo("owner/model")
+    hub.snapshot_download.side_effect = None
+    with pytest.raises(RuntimeError, match="Incomplete"):
+        resolve_preconverted_eole_hf_repo("owner/model")
+    assert hub.snapshot_download.call_count == 2
+
+
+def test_offline_or_transformers_repo_defers_to_generic_loader(hub):
+    hub.model_info.side_effect = RuntimeError("offline")
+    assert resolve_preconverted_eole_hf_repo("owner/model") is None
+    hub.model_info.side_effect = None
+    hub.model_info.return_value.siblings = [SimpleNamespace(rfilename="model.safetensors")]
+    assert resolve_preconverted_eole_hf_repo("owner/model") is None
+    hub.snapshot_download.assert_not_called()
+
+
+def test_remote_config_download_failure(hub):
+    hub.hf_hub_download.side_effect = RuntimeError("rate limited")
+    with pytest.raises(RuntimeError, match="config validation failed"):
+        resolve_preconverted_eole_hf_repo("owner/model")
+
+
+def test_revision_reaches_transformers_assets_and_lazy_shards(tmp_path):
+    args = SimpleNamespace(model_dir="owner/model", output=str(tmp_path), token=None, revision=SHA)
+    with patch("eole.models.hf_checkpoint.hf_hub_download", return_value="/cached/file") as download:
+        hf = HuggingfaceFiles.fetch(args)
+    assert all(call.kwargs["revision"] == SHA for call in download.call_args_list)
+    hf.wmap_path = str(tmp_path / "model.safetensors.index.json")
+    (tmp_path / "weights.safetensors").write_bytes(b"stale shard from a different revision")
+    with patch("huggingface_hub.hf_hub_download", return_value="/cached/weights.safetensors") as shard:
+        hf._get_raw_ckpt(str(tmp_path), "weights.safetensors")
+    assert shard.call_args.kwargs["revision"] == SHA
+
+
+def test_server_resolves_pinned_snapshot(hub, tmp_path):
+    from eole.server.model import Model
+
+    model = Model(model_path="owner/model", models_root=str(tmp_path), revision=SHA)
+    model.maybe_retrieve_model()
+    assert Path(model.local_path).name == SHA
+    assert hub.model_info.call_args.kwargs["revision"] == SHA
+
+
+def test_revision_requires_a_single_hub_id():
+    assert PredictConfig(model_path="owner/model", revision=SHA, src="dummy").revision == SHA
+    with pytest.raises(ValueError, match="commit SHA"):
+        PredictConfig(model_path="owner/model", revision="main", src="dummy")
+    with pytest.raises(ValueError, match="one Hugging Face"):
+        PredictConfig(model_path=["owner/model", "owner/other"], revision=SHA, src="dummy")
+
+
+def test_pinned_predictor_switches_to_validated_local_config(hub):
+    config = PredictConfig(model_path="owner/model", revision=SHA, src="dummy")
+    with patch("eole.predict._load_local_eole_model", side_effect=RuntimeError("ready to load")):
+        with pytest.raises(RuntimeError, match="ready to load"):
+            build_predictor(config)
+    assert Path(config.model_path[0]).name == SHA
+    assert config.model is not None
 
 
 if __name__ == "__main__":

@@ -2,6 +2,19 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
+## 0.7.2 (unreleased)
+
+- Training stages checkpoint files together and publishes them through a
+  single `latest` link where symlinks are available. Root filenames and
+  `step_N` paths remain available. Existing step directories are protected
+  from overwrite. Failed saves restore live parameters after EMA swaps.
+- Pre-converted Hub snapshots require a complete, readable shard inventory.
+  Older caches may need a fresh download. Prediction, HF conversion and
+  serving accept a full commit SHA. See the [pinning guide](recipes/hf/README.md#pin-a-checkpoint).
+- Standard batched serving now queues at most 32 waiting requests per model
+  by default. Set [max_pending](recipes/server/README.md#limit-pending-requests)
+  to tune the limit. Clients should back off after HTTP 429.
+
 ## 0.7.1
 
 ### Breaking: the default pip install is lean

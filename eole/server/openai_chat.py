@@ -5,6 +5,7 @@ import time
 import uuid
 from typing import Any, List, Union, Optional, Literal
 
+from fastapi import HTTPException
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict
 
@@ -452,6 +453,10 @@ class OpenAIChatRoutes:
             if request.stream:
                 return self._stream_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
             return await self._completion_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
+        except HTTPException as exc:
+            if exc.status_code != 429:
+                raise
+            return _openai_error(429, exc.detail, error_type="rate_limit_error", code="queue_full")
         except Exception as e:
             logger.error(f"Error in OpenAI chat endpoint: {e}")
             return _openai_error(500, str(e), error_type="internal_error", code="internal_error")

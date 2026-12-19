@@ -4,6 +4,7 @@ models:
   - id: "qwen3.5-0.8B"
     path: "${EOLE_MODEL_DIR}/qwen3.5-0.8B"
     preload: true
+    max_pending: 32
     config:
       compute_dtype: bf16
       self_attn_backend: pytorch

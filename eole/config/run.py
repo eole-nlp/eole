@@ -152,6 +152,10 @@ class PredictConfig(
         "Also accepts a HuggingFace model ID (e.g. ``org/model-name``) to run "
         "inference directly without a prior conversion step."
     )  # some specific (mapping to "models") in legacy code, need to investigate
+    revision: str | None = Field(
+        default=None,
+        description="Full Hugging Face commit SHA for a single remote Eole or Transformers model.",
+    )
     hf_token: str | None = Field(
         default=None,
         description="HuggingFace access token for gated or private models. "
@@ -195,6 +199,12 @@ class PredictConfig(
 
     @model_validator(mode="after")
     def _validate_predict_config(self):
+        if self.revision is not None:
+            from eole.models.hf_resolver import is_hf_model_id, validate_revision
+
+            validate_revision(self.revision)
+            if self.engine != "eole" or len(self.model_path) != 1 or not is_hf_model_id(self.model_path[0]):
+                raise ValueError("revision requires one Hugging Face model ID with engine=eole")
         # Not sure we want to call this at every validation
         self._update_with_model_config()
         self.check_self_attn_backend()

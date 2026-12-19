@@ -1,7 +1,11 @@
 import fnmatch
 import json
 import os
-from glob import glob
+import re
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from safetensors import SafetensorError, safe_open
 
 from eole.config.run import TrainConfig
 from eole.utils.logging import logger
@@ -18,11 +22,11 @@ def hf_hub_download(*args, **kwargs):
     return download(*args, **kwargs)
 
 
-def list_repo_files(*args, **kwargs):
-    """List a Hub repo, importing huggingface_hub on first use."""
-    from huggingface_hub import list_repo_files as list_files
+def model_info(*args, **kwargs):
+    """Get the file inventory and immutable revision in a single request."""
+    from huggingface_hub import model_info as info
 
-    return list_files(*args, **kwargs)
+    return info(*args, **kwargs)
 
 
 def snapshot_download(*args, **kwargs):
@@ -95,54 +99,92 @@ def _config_file_is_loadable_eole_model(config_path):
         return False
 
 
-def _local_dir_is_loadable_eole_model(model_dir):
-    return (
-        os.path.exists(os.path.join(model_dir, "vocab.json"))
-        and bool(glob(os.path.join(model_dir, "model.*.safetensors")))
-        and _config_file_is_loadable_eole_model(os.path.join(model_dir, "config.json"))
-    )
+def validate_revision(revision):
+    if revision is not None and (not isinstance(revision, str) or not re.fullmatch("[0-9a-f]{40}", revision)):
+        raise ValueError("revision must be a full lowercase 40-character Hugging Face commit SHA")
+    return revision
 
 
-def _remote_config_is_eole_model(repo_id, token, cache_dir):
-    config_path = hf_hub_download(repo_id=repo_id, filename="config.json", token=token, local_dir=cache_dir)
-    return _config_file_is_loadable_eole_model(config_path)
+def _complete_snapshot(directory, shards):
+    """Check the entire remote shard inventory, including header/data lengths."""
+    try:
+        if not shards or sorted(p.name for p in directory.glob("model.*.safetensors")) != shards:
+            return False
+        if not _config_file_is_loadable_eole_model(directory / "config.json"):
+            return False
+        with (directory / "vocab.json").open(encoding="utf-8") as file:
+            if not isinstance(json.load(file), dict):
+                return False
+        for name in shards:
+            with safe_open(str(directory / name), framework="pt", device="cpu") as weights:
+                if not weights.keys():
+                    return False
+    except (OSError, ValueError, SafetensorError):
+        return False
+    return True
 
 
-def resolve_preconverted_eole_hf_repo(model_name, token=None):
+def _cached_snapshot(root, revision):
+    # A legacy cache with only some shards cannot prove which ones are missing.
+    try:
+        manifest = json.loads((root / f"{revision or 'main'}.json").read_text(encoding="utf-8"))
+        sha = validate_revision(manifest["sha"])
+        if not sha or (revision and sha != revision):
+            return None
+        directory = root / sha
+        if _complete_snapshot(directory, manifest["shards"]):
+            return str(directory)
+    except (OSError, TypeError, KeyError, ValueError):
+        pass
+    return None
+
+
+def _publish_manifest(root, name, sha, shards):
+    with NamedTemporaryFile(mode="w", dir=root, delete=False, encoding="utf-8") as file:
+        json.dump({"sha": sha, "shards": shards}, file)
+    os.replace(file.name, root / f"{name}.json")
+
+
+def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, cache_dir=None):
     if not model_name or not is_hf_model_id(model_name):
         return None
 
-    cache_dir = hf_cache_dir(model_name)
-    if _local_dir_is_loadable_eole_model(cache_dir):
-        return cache_dir
-
+    validate_revision(revision)
+    root = Path(cache_dir or hf_cache_dir(model_name)) / ".eole-snapshots"
+    cached = _cached_snapshot(root, revision)
+    if cached:
+        return cached
     try:
-        repo_files = list_repo_files(repo_id=model_name, token=token)
+        info = model_info(repo_id=model_name, token=token, revision=revision)
     except Exception as exc:
         logger.debug("Could not inspect Hugging Face repo %s: %s", model_name, exc)
         return None
 
-    if not _repo_files_look_like_eole_model(repo_files):
+    files = [item.rfilename for item in info.siblings]
+    if not _repo_files_look_like_eole_model(files):
+        return None
+    sha = validate_revision(info.sha)
+    if not sha or (revision and sha != revision):
+        raise RuntimeError(f"Unexpected Hugging Face revision for {model_name}: {sha}")
+    shards = sorted(name for name in files if fnmatch.fnmatch(name, "model.*.safetensors") and "/" not in name)
+    directory = root / sha
+    directory.mkdir(parents=True, exist_ok=True)
+    options = dict(repo_id=model_name, token=token, revision=sha, local_dir=str(directory))
+    try:
+        config_path = hf_hub_download(filename="config.json", **options)
+    except Exception as exc:
+        raise RuntimeError(f"Hugging Face repo {model_name} config validation failed.") from exc
+    if not _config_file_is_loadable_eole_model(config_path):
         return None
 
+    logger.info("Downloading pre-converted EOLE model %s at %s", model_name, sha)
     try:
-        if not _remote_config_is_eole_model(model_name, token, cache_dir):
-            return None
+        snapshot_download(**options)
     except Exception as exc:
-        if _local_dir_is_loadable_eole_model(cache_dir):
-            return cache_dir
-        raise RuntimeError(
-            f"Hugging Face repo {model_name} looks like an EOLE model but config validation failed."
-        ) from exc
-
-    logger.info("Downloading pre-converted EOLE model %s to %s", model_name, cache_dir)
-    try:
-        snapshot_download(repo_id=model_name, token=token, local_dir=cache_dir)
-    except Exception as exc:
-        if _local_dir_is_loadable_eole_model(cache_dir):
-            return cache_dir
-        raise RuntimeError(f"Hugging Face repo {model_name} looks like an EOLE model but download failed.") from exc
-
-    if not _local_dir_is_loadable_eole_model(cache_dir):
-        raise RuntimeError(f"Downloaded Hugging Face repo {model_name} is not a loadable EOLE model directory.")
-    return cache_dir
+        raise RuntimeError(f"Hugging Face repo {model_name} download failed.") from exc
+    if not _complete_snapshot(directory, shards):
+        raise RuntimeError(f"Incomplete or invalid EOLE snapshot for {model_name} at {sha} in {directory}")
+    _publish_manifest(root, sha, sha, shards)
+    if revision is None:
+        _publish_manifest(root, "main", sha, shards)
+    return str(directory)

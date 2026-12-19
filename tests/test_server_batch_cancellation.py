@@ -7,12 +7,35 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from fastapi import HTTPException
+
 from eole.server.model import Model, QueuedRequest
 
 
 class BatchCancellationTests(unittest.IsolatedAsyncioTestCase):
     def request(self, text):
         return QueuedRequest(text, {}, False, asyncio.get_running_loop().create_future(), 0)
+
+    def test_limit_must_be_positive(self):
+        for invalid in [0, -1, True, 1.5, None]:
+            with self.assertRaisesRegex(ValueError, "max_pending"):
+                Model(max_pending=invalid)
+
+    async def test_full_queue_rejects_without_disturbing_accepted_request(self):
+        model = Model(max_pending=1)
+        model.loaded = True
+        model.ensure_batch_processor = AsyncMock()
+        waiting = self.request("waiting")
+        model.request_queue.put_nowait(waiting)
+        with self.assertRaises(HTTPException) as error:
+            await asyncio.wait_for(model.infer_async("excess"), 1)
+        self.assertEqual(error.exception.status_code, 429)
+        self.assertIs(model.request_queue.get_nowait(), waiting)
+        self.assertFalse(waiting.future.done())
+        task = asyncio.create_task(model.infer_async("retry"))
+        retry = await asyncio.wait_for(model.request_queue.get(), 1)
+        retry.future.set_result("ok")
+        self.assertEqual(await task, "ok")
 
     async def test_cancelled_queued_request_is_not_dispatched(self):
         model = Model(model_id="test")
