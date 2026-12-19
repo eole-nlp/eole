@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Architecture map | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Architecture map | Eole"><meta data-rh="true" name="description" content="Read this before the code. It answers three questions:"><meta data-rh="true" property="og:description" content="Read this before the code. It answers three questions:"><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Architecture map","item":"https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.aa073887.css">
-<script src="/eole/assets/js/runtime~main.d046604e.js" defer="defer"></script>
-<script src="/eole/assets/js/main.2b33d4ad.js" defer="defer"></script>
+<script src="/eole/assets/js/runtime~main.5a1bc339.js" defer="defer"></script>
+<script src="/eole/assets/js/main.a7c13904.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -147,8 +147,11 @@ the CLI; <code>docs/source/Config/config.md</code> covers which ones can.</p>
 : The assembly layer. <code>models/model.py</code> holds <code>BaseModel</code> plus one class per
 topology (<code>EncoderDecoderModel</code>, <code>DecoderModel</code>, <code>EncoderModel</code>,
 <code>EncoderDecoderScoringModel</code>, <code>EncoderScoringModel</code>, and the vision/audio
-variants), the <code>build_*</code> factories, and <code>get_model_class()</code>, which maps a
-config to a class. <code>models/checkpoint_io.py</code> owns the native checkpoint
+variants) and the <code>build_*</code> factories. <code>models/registry.py::get_model_class</code>
+maps a config to a topology. Whisper and Cohere Transcribe share
+<code>AudioEncoderDecoderModel</code>, which projects encoder states to the decoder
+width when needed and attaches optional CTC and boundary heads from
+<code>modules/alignment/heads.py</code>. <code>models/checkpoint_io.py</code> owns the native checkpoint
 loader. <code>models/hf_loader.py</code>
 remaps Hugging Face tensors in memory. It shares the architecture, tensor,
 and tokenizer tables in <code>models/hf_mappings.py</code> with the HF converter.
@@ -169,9 +172,11 @@ the causal, image-aware and chunked-prefill masks, <code>kv_cache.py</code> allo
 grows and releases the per-layer caches, and <code>chunked_prefill.py</code> runs a long
 prefill in windows with the optional prefill cache. Those three are mixins, so
 their methods still read <code>self</code> exactly as they did inline.
-<code>encoders/vision.py</code>, <code>encoders/audio.py</code> and <code>encoders/deepseek_sam.py</code> are
-the multimodal encoders. <code>str2enc</code> and <code>str2dec</code> in the package <code>__init__.py</code>
-are the type → class tables used by the model builders.</p>
+<code>encoders/vision.py</code> and <code>encoders/deepseek_sam.py</code> implement vision encoders.
+<code>encoders/audio.py</code> (Whisper) and <code>encoders/conformer.py</code> (FastConformer)
+implement <code>AudioEncoderBase</code>, which reports valid lengths after subsampling.
+<code>str2enc</code> and <code>str2dec</code> in the package <code>__init__.py</code> are the type → class
+tables used by the model builders.</p>
 <p><code>eole/adapters/</code>
 : Vision→text projectors feeding a text decoder, registered in <code>str2adapter</code>.</p>
 <p><code>eole/modules/</code>
@@ -191,8 +196,10 @@ Layer 2 code imports from <code>eole.ops</code>, never from <code>csrc/</code> d
 : Everything between a file on disk and a batch tensor: corpus readers
 (<code>text_corpus.py</code>, <code>audio_corpus.py</code>, <code>image_utils.py</code>), tokenization helpers
 (<code>text_utils.py</code>), vocabulary construction (<code>inputter.py</code>), vocabulary I/O
-(<code>vocab_io.py</code>), and the dynamic batch iterator (<code>dynamic_iterator.py</code>). The
-package name is inherited from OpenNMT-py
+(<code>vocab_io.py</code>), and the dynamic batch iterator (<code>dynamic_iterator.py</code>).
+<code>audio_chunking.py</code> splits waveforms into absolute sample spans;
+<code>audio_utils.py</code> extracts mel features and pads them into batches.
+The package name is inherited from OpenNMT-py
 and no longer describes it well: nothing here &quot;inputs&quot;.</p>
 <p><code>eole/transforms/</code>
 : Corpus-level text pre/post-processing. Each transform registers itself with
@@ -214,8 +221,21 @@ new module in <code>utils/</code> is usually a module that should live in a laye
 <p><code>eole/predict/</code>
 : Decoding. <code>decode_strategy.py</code> + <code>greedy_search.py</code> + <code>beam_search.py</code> implement
 search; <code>prediction.py</code> holds the batched result type; <code>generator.py</code>,
-<code>translator.py</code>, <code>encoder.py</code>, <code>audio_predictor.py</code> and the two scorer
-predictors are the per-task drivers; <code>continuous*.py</code> are the continuous-batching
+<code>translator.py</code>, <code>encoder.py</code> and the two scorer predictors are per-task
+drivers. Audio drivers reuse <code>Translator</code> search: <code>audio_predictor.py</code> handles
+Whisper&#x27;s timestamp seeking and <code>transcription.py</code> decodes prompted chunks
+and rejoins them per recording. <code>audio_settings.py</code> resolves each request
+from the configured defaults and passes only supported search options to
+the generic predictor. <code>audio_timestamps.py</code> validates timestamp requests
+and serializes captions in absolute recording seconds. Segment
+selection and word alignment are separate: Whisper uses timestamp tokens
+and cross-attention DTW. <code>alignment/cohere.py</code> maps generated or supplied
+text to labels and uses <code>alignment/ctc.py</code> to find CTC paths and optionally
+refine word boundaries. <code>InferenceEnginePY.align_audio()</code> delegates reference
+alignment to the predictor: it stops the encoder at the last requested
+alignment layer and aligns one transcript across chunks without decoding.
+Aligners convert frames to absolute time; the formatter never shifts timestamps.
+<code>continuous*.py</code> are the continuous-batching
 runners; <code>streamer.py</code> pushes tokens out while decoding.</p>
 <p><code>eole/inference_engine.py</code>
 : The façade the hosts actually call. <code>InferenceEnginePY</code> drives <code>eole/predict/</code>;
@@ -324,14 +344,32 @@ pattern for anything new.</p>
 
 
 
-<table><thead><tr><th>To extend</th><th>Register in</th><th>Symbol</th></tr></thead><tbody><tr><td>Encoder type</td><td><code>eole/encoders/__init__.py</code></td><td><code>str2enc</code></td></tr><tr><td>Decoder type</td><td><code>eole/decoders/__init__.py</code></td><td><code>str2dec</code></td></tr><tr><td>Vision→text projector</td><td><code>eole/adapters/__init__.py</code></td><td><code>str2adapter</code></td></tr><tr><td>Model architecture</td><td><code>eole/config/models.py</code></td><td><code>ModelConfig</code> union + <code>build_model_config</code></td></tr><tr><td>CLI command</td><td><code>eole/bin/&lt;group&gt;/__init__.py</code></td><td><code>COMMANDS</code></td></tr><tr><td>Text transform</td><td><code>eole/transforms/&lt;file&gt;.py</code></td><td><code>@register_transform(&quot;name&quot;)</code></td></tr><tr><td>Metric</td><td><code>eole/scorers/&lt;file&gt;.py</code></td><td><code>@register_scorer(&quot;name&quot;)</code></td></tr><tr><td>Quantized weight format</td><td><code>eole/modules/quant/__init__.py</code></td><td><code>QUANT_BACKENDS</code> / <code>register_quant_backend</code></td></tr><tr><td>MoE expert execution backend</td><td><code>eole/modules/moe/expert_execution.py</code></td><td><code>EXPERT_EXECUTORS</code></td></tr><tr><td>Fused activation</td><td><code>eole/constants.py</code></td><td><code>ACTIVATION_FUNCTIONS</code></td></tr></tbody></table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+<table><thead><tr><th>To extend</th><th>Register in</th><th>Symbol</th></tr></thead><tbody><tr><td>Encoder type</td><td><code>eole/encoders/__init__.py</code></td><td><code>str2enc</code></td></tr><tr><td>Audio predictor</td><td><code>eole/predict/__init__.py</code></td><td><code>AUDIO_PREDICTORS</code> (by architecture)</td></tr><tr><td>Audio chunking strategy</td><td><code>eole/inputters/audio_chunking.py</code></td><td><code>AUDIO_CHUNKERS</code> + <code>AudioChunkingConfig.strategy</code></td></tr><tr><td>Hugging Face architecture</td><td><code>eole/models/hf_mappings.py</code></td><td><code>ARCH_TABLE</code> + <code>MODEL_OVERRIDES</code> (tensors and config callbacks)</td></tr><tr><td>Decoder type</td><td><code>eole/decoders/__init__.py</code></td><td><code>str2dec</code></td></tr><tr><td>Vision→text projector</td><td><code>eole/adapters/__init__.py</code></td><td><code>str2adapter</code></td></tr><tr><td>Model architecture</td><td><code>eole/config/models.py</code></td><td><code>ModelConfig</code> union + <code>build_model_config</code></td></tr><tr><td>CLI command</td><td><code>eole/bin/&lt;group&gt;/__init__.py</code></td><td><code>COMMANDS</code></td></tr><tr><td>Text transform</td><td><code>eole/transforms/&lt;file&gt;.py</code></td><td><code>@register_transform(&quot;name&quot;)</code></td></tr><tr><td>Metric</td><td><code>eole/scorers/&lt;file&gt;.py</code></td><td><code>@register_scorer(&quot;name&quot;)</code></td></tr><tr><td>Quantized weight format</td><td><code>eole/modules/quant/__init__.py</code></td><td><code>QUANT_BACKENDS</code> / <code>register_quant_backend</code></td></tr><tr><td>MoE expert execution backend</td><td><code>eole/modules/moe/expert_execution.py</code></td><td><code>EXPERT_EXECUTORS</code></td></tr><tr><td>Fused activation</td><td><code>eole/constants.py</code></td><td><code>ACTIVATION_FUNCTIONS</code></td></tr></tbody></table>
 <p><code>EXPERT_EXECUTORS</code> is the reference implementation of the pattern: a factory dict,
 a lookup in <code>build_expert_executor</code>, and an error message that lists the valid
 keys. Copy that shape.</p>
-<p>Adding an architecture is the one case that still needs several edits, because
-per-architecture knowledge is spread over <code>config/models.py</code>,
-<code>models/hf_mappings.py</code> and <code>bin/convert/convert_gguf.py</code>. Expect to touch
-all three.</p>
+<p>An architecture needs a schema in <code>config/models.py</code> and mappings for each
+supported checkpoint format. For Hugging Face, <code>config_from_hf</code> supplies the
+model settings. Register <code>processor_from_hf</code> to require <code>processor_config.json</code>
+and <code>generation_from_hf</code> to adapt decoding options. Both direct loading and
+conversion use these callbacks. <code>HF_TOKENIZER_REQUIRED</code> lists architectures
+whose predictors require the HF tokenizer even for non-text inputs. GGUF
+mappings live in <code>bin/convert/convert_gguf.py</code>.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="two-traces">Two traces<a href="#two-traces" class="hash-link" aria-label="Direct link to Two traces" title="Direct link to Two traces" translate="no">​</a></h2>
 <p><strong>Training, <code>eole train -config recipe.yaml</code></strong></p>
 <ol>
@@ -405,7 +443,7 @@ which re-serialises them in OpenAI (or Anthropic, or Responses) shape.</li>
 
 
 
-<table><thead><tr><th>Task</th><th>Start here</th></tr></thead><tbody><tr><td>A new model architecture</td><td><code>config/models.py</code> (new config + add to <code>ModelConfig</code>), <code>models/model.py</code> (<code>get_model_class</code> + a model class if the topology is new), <code>models/hf_mappings.py</code></td></tr><tr><td>A new attention variant</td><td><code>modules/attention/</code>, then the dispatch in <code>decoders/transformer.py</code></td></tr><tr><td>A new quantization format</td><td><code>modules/quant/</code> (<code>QUANT_BACKENDS</code>) plus a kernel in <code>csrc/quantization/</code> or <code>eole/triton/</code></td></tr><tr><td>A new MoE execution backend</td><td><code>modules/moe/expert_execution.py</code> (<code>EXPERT_EXECUTORS</code>)</td></tr><tr><td>A new search strategy</td><td><code>predict/decode_strategy.py</code> subclass, then the branch that builds it in <code>build_decode_strategy()</code></td></tr><tr><td>A new protocol endpoint</td><td><code>server/&lt;protocol&gt;.py</code> with a <code>register_&lt;protocol&gt;(app, server)</code> function, wired in <code>server/app.py::create_app</code></td></tr><tr><td>A new CLI command</td><td>a module under <code>eole/bin/&lt;group&gt;/</code> with <code>add_args</code> and <code>run</code>, plus an entry in that family&#x27;s <code>COMMANDS</code> manifest</td></tr><tr><td>A new text transform</td><td><code>transforms/&lt;name&gt;.py</code> with <code>@register_transform</code>, then document it in <code>docs/source/Config/transforms.rst</code></td></tr><tr><td>A new metric</td><td><code>scorers/&lt;name&gt;.py</code> with <code>@register_scorer</code></td></tr></tbody></table>
+<table><thead><tr><th>Task</th><th>Start here</th></tr></thead><tbody><tr><td>A new model architecture</td><td><code>config/models.py</code> (new config + add to <code>ModelConfig</code>), <code>models/hf_mappings.py</code> for HF; <code>models/model.py</code> and <code>models/registry.py</code> only for a new topology</td></tr><tr><td>A new attention variant</td><td><code>modules/attention/</code>, then the dispatch in <code>decoders/transformer.py</code></td></tr><tr><td>A new quantization format</td><td><code>modules/quant/</code> (<code>QUANT_BACKENDS</code>) plus a kernel in <code>csrc/quantization/</code> or <code>eole/triton/</code></td></tr><tr><td>A new MoE execution backend</td><td><code>modules/moe/expert_execution.py</code> (<code>EXPERT_EXECUTORS</code>)</td></tr><tr><td>A new search strategy</td><td><code>predict/decode_strategy.py</code> subclass, then the branch that builds it in <code>build_decode_strategy()</code></td></tr><tr><td>A new protocol endpoint</td><td><code>server/&lt;protocol&gt;.py</code> with a <code>register_&lt;protocol&gt;(app, server)</code> function, wired in <code>server/app.py::create_app</code></td></tr><tr><td>A new CLI command</td><td>a module under <code>eole/bin/&lt;group&gt;/</code> with <code>add_args</code> and <code>run</code>, plus an entry in that family&#x27;s <code>COMMANDS</code> manifest</td></tr><tr><td>A new text transform</td><td><code>transforms/&lt;name&gt;.py</code> with <code>@register_transform</code>, then document it in <code>docs/source/Config/transforms.rst</code></td></tr><tr><td>A new metric</td><td><code>scorers/&lt;name&gt;.py</code> with <code>@register_scorer</code></td></tr></tbody></table>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="known-deviations-from-the-layering">Known deviations from the layering<a href="#known-deviations-from-the-layering" class="hash-link" aria-label="Direct link to Known deviations from the layering" title="Direct link to Known deviations from the layering" translate="no">​</a></h2>
 <p>These are real today. Listing them keeps the rest of this page trustworthy.</p>
 <ul>
@@ -416,8 +454,6 @@ if you add to it.</li>
 decoder, and is not reachable from <code>str2dec</code>.</li>
 <li class=""><code>inference_engine.py</code> imports <code>server/continuous.py</code> lazily, so the layer-5
 façade depends on a layer-6 host.</li>
-<li class=""><code>eole/models/__init__.py</code> is empty, so <code>get_model_class</code> and the model classes
-must be imported from <code>eole.models.model</code>.</li>
 <li class=""><code>modules/legacy/</code> is not uniformly legacy: <code>stacked_rnn.py</code> backs the default
 RNN path and <code>sparse_activations.py</code> is used by live attention code.</li>
 <li class=""><code>ops/__init__.py</code> resolves one name across several implementations at import
