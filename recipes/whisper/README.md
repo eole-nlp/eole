@@ -61,6 +61,22 @@ eole predict -config whisper_predict.yaml -model_path ${EOLE_MODEL_DIR}/whisper-
 
 Each line in the output corresponds to the audio file on the same line in the input.
 
+## Batching audio files
+
+Set `batch_size` above one to decode multiple files together. For example,
+add these settings to your prediction YAML for plain text output:
+
+```yaml
+batch_size: 8
+condition_on_previous_text: false
+fallback_temperatures: [0.0]
+timestamps: none
+```
+
+Use `timestamps: segment` for segment times. Word timestamps, conditioning
+on previous text or multiple fallback temperatures switch decoding back
+to one file at a time.
+
 ## Output modes
 
 ### Plain text (default)
@@ -205,7 +221,7 @@ The script normalises text using `EnglishTextNormalizer` from the `whisper-norma
 | `beam_size` | int  | 5        | Beam search width                                               |
 | `length_penalty` | str  | "avg"    | Length penalty strategy. Use `none` for Whisper models           |
 | `max_length` | int  | 250      | Maximum output tokens                                           |
-| `batch_size` | int  | 1        | Batch size (use 1 for audio)                                    |
+| `batch_size` | int  | 1        | Files per batch. See [batching](#batching-audio-files). |
 | `gpu_ranks` | list | []       | GPU device IDs                                                  |
 | `seed` | int  | -1       | Random seed. Set to 0+ for deterministic fallback sampling      |
 | `timestamps` | str  | "none"   | Output mode: "none", "segment", "word", "both"                  |

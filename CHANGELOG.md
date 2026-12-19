@@ -2,18 +2,61 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
-## 0.7.2 (unreleased)
+## 0.7.2
 
+### Speech recognition
+
+- [Cohere Transcribe 2 and Nano](recipes/cohere_asr_v2/README.md) now support
+  batched transcription and native word timestamps. You can also
+  [align an existing transcript](recipes/cohere_asr_v2/README.md#align-an-existing-transcript)
+  and choose CTC-only timing with `refine_word_timestamps=False`. Reconvert
+  older text-only checkpoints to include the alignment heads and tokenizer.
+- [Whisper](recipes/whisper/README.md#batching-audio-files) can decode several
+  files together for plain text or segment timestamps. Each clip now gets
+  independent mel normalization. Conversion preserves tied embeddings.
+- Whisper skips redundant warmup, avoids unnecessary attention masks and
+  limits the decoder KV cache to the learned position range. The
+  [audio benchmark](benchmarks/audio/README.md) compares four engines and
+  reports throughput, memory use and word error rate for Whisper small,
+  medium and large-v3 against CTranslate2.
+
+### CPU inference
+
+- For eager FP32 prediction, try `--cpu_backend onednn --compute_dtype fp32`
+  with no GPU ranks. This optional backend uses the system oneDNN shared
+  library for dense linear projections. PyTorch remains the default. See
+  [setup and Gemma 3 1B measurements](benchmarks/genai/README.md#use-onednn-in-eole).
+
+### Training and checkpoints
+
+- Set `adjust_corpus_weights: true` under `training` to target the configured corpus
+  mix after transforms and score filtering. By default, weights still apply
+  before filtering.
+- A blank guided alignment line now keeps the translation pair in training
+  without contributing to the alignment loss.
+- Compiled training preserves original parameter names so checkpoints can
+  be loaded without `torch.compile`.
 - Training stages checkpoint files together and publishes them through a
   single `latest` link where symlinks are available. Root filenames and
   `step_N` paths remain available. Existing step directories are protected
   from overwrite. Failed saves restore live parameters after EMA swaps.
+
+### Model downloads and serving
+
 - Pre-converted Hub snapshots require a complete, readable shard inventory.
   Older caches may need a fresh download. Prediction, HF conversion and
   serving accept a full commit SHA. See the [pinning guide](recipes/hf/README.md#pin-a-checkpoint).
 - Standard batched serving now queues at most 32 waiting requests per model
   by default. Set [max_pending](recipes/server/README.md#limit-pending-requests)
   to tune the limit. Clients should back off after HTTP 429.
+
+### Installation
+
+- The CUDA installation command from `eole doctor` now downloads the GitHub
+  wheel index to a local HTML file before passing it to pip.
+- Eole now accepts SentencePiece 0.2.3 and Trackio 0.47.x.
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.7.1...0.7.2)
 
 ## 0.7.1
 
