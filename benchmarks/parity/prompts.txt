@@ -1,0 +1,8 @@
+Write a Python function that merges two sorted lists, then explain it.
+Explain why leap years are necessary in three short sentences.
+List five uses for a cardboard box, numbered from one to five.
+Write a short story about a lighthouse keeper during a power cut.
+How would you test a command line CSV parser? Give concrete examples.
+Describe a simple experiment to measure the density of an apple.
+Write a SQL query for the top three products by revenue in each region and explain the schema.
+Explain to a child how a bicycle stays upright.

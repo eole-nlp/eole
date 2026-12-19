@@ -1,0 +1,30 @@
+{
+  "translation": {
+    "source": "Qwen/Qwen3.5-0.8B",
+    "revision": "2fc06364715b967f1860aea9cf38778875588b17",
+    "weights_sha256": "6e0b51f993081940825f4c6bf17c3d3c946cc93763a521f804726137b2d38257",
+    "profiles": ["bf16", "dense-int8"],
+    "recipe": "recipes/hf/README.md"
+  },
+  "scoring": {
+    "source": "Unbabel/wmt22-cometkiwi-da",
+    "revision": null,
+    "weights_sha256": "3c0cf5416ad391add88c2f2793b36259e2202c1f7fd778f0fca93550f9f04701",
+    "profiles": ["fp32", "fp16"],
+    "recipe": "benchmarks/scoring/README.md"
+  },
+  "audio": {
+    "source": "openai/whisper-tiny",
+    "revision": "169d4a4341b33bc18d8881c4b69c2e104e1cc0af",
+    "weights_sha256": "7004e0d47240b248c91079cb9f0f3da3425c4d32aa5a6d17ef62a905b4ddc591",
+    "profiles": ["transformers", "eole-batch-1", "eole-batch-4"],
+    "recipe": "benchmarks/audio/README.md"
+  },
+  "mtp": {
+    "source": "RedHatAI/Qwen3.8-27B-INT4",
+    "revision": "91bd022d5b49442a868bc35008f6c21e1860edfa",
+    "weights_sha256": "59da81f0c03e3f277dff3ef765d5245b90e6d03c2fd5159f1c9e31d6b41c6509",
+    "profiles": ["greedy", "mtp"],
+    "recipe": "recipes/qwen38/README.md"
+  }
+}
