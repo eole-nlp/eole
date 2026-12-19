@@ -160,3 +160,39 @@ def test_registry_profiles_match_invocations_and_pins():
         assert re.fullmatch("[a-f0-9]{64}", spec["weights_sha256"])
         assert spec["revision"] is None or re.fullmatch("[a-f0-9]{40}", spec["revision"])
         assert len(spec["profiles"]) == len(commands(task, spec, "model", dict(snapshot="hf", data="data")))
+
+
+def test_ties_separate_matched_prefix_from_first_decision():
+    left, right = trace([1, 2, 3]), trace([1, 3, 2])
+    for step in left["results"][0]["steps"]:
+        step["margin"] = 0
+    pair = compare_trace(left, right)
+    assert pair["matched_prefix_ties"] == pair["tied_first_differences"] == 1
+    right["results"][0]["steps"][-1]["score"] = float("nan")
+    with pytest.raises(ValueError, match="finite"):
+        compare_trace(left, right)
+
+
+def test_strict_history_keeps_prior_observations(tmp_path, monkeypatch):
+    import json
+    from benchmarks.parity.history import main
+
+    current = tmp_path / "summary.json"
+    previous = tmp_path / "history.json"
+    current.write_text(json.dumps(report(90)))
+    previous.write_text(json.dumps([report(100)]))
+    monkeypatch.setattr("sys.argv", ["history", str(current), str(previous), "--strict"])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    assert json.loads(previous.read_text()) == [report(100)]
+
+
+def test_wrong_weights_fail_before_launch(tmp_path, monkeypatch):
+    from benchmarks.parity.suite import run_task
+
+    for name in ("config.json", "vocab.json", "model.00.safetensors"):
+        (tmp_path / name).write_bytes(b"wrong")
+    monkeypatch.setattr("subprocess.run", lambda *a, **k: pytest.fail("launched with wrong weights"))
+    with pytest.raises(ValueError, match="differ from registry"):
+        run_task("translation", REGISTRY["translation"], dict(model=tmp_path), tmp_path)

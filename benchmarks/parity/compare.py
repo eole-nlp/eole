@@ -23,16 +23,16 @@ def compare_trace(reference, candidate):
     require_same(reference, candidate, ["inputs", "model", "limit", "torch", "gpu"])
     if reference["mode"] != "greedy" or candidate["mode"] not in ("greedy", "mtp", "int8"):
         raise ValueError("Expected a greedy reference and a supported candidate")
-    if candidate["mode"] == "int8" and not candidate["dense_int8"]:
+    if candidate["mode"] == "int8" and candidate["dense_int8"] < 1:
         raise ValueError("No INT8 projections")
     if not reference["results"]:
         raise ValueError("Empty trace")
     differences = []
     errors = []
-    matches = drafted = accepted = 0
+    matches = drafted = accepted = prefix_ties = 0
     for i, (left, right) in enumerate(zip(reference["results"], candidate["results"], strict=True)):
         if candidate["mode"] == "mtp":
-            if not right["drafted"] or not 0 <= right["accepted"] <= right["drafted"]:
+            if right["drafted"] < 1 or not 0 <= right["accepted"] <= right["drafted"]:
                 raise ValueError("Missing or invalid MTP counters")
             drafted += right["drafted"]
             accepted += right["accepted"]
@@ -49,6 +49,7 @@ def compare_trace(reference, candidate):
             if x["token"] != y["token"]:
                 differences.append(dict(prompt=i, index=index, reference=x, candidate=y))
                 break
+            prefix_ties += min(x["margin"], y["margin"]) == 0
             errors.append(abs(x["score"] - y["score"]))
         else:
             if len(a) != len(b):
@@ -64,6 +65,7 @@ def compare_trace(reference, candidate):
         reference_at_limit=sum(len(r["steps"]) == reference["limit"] for r in reference["results"]),
         candidate_at_limit=sum(len(r["steps"]) == candidate["limit"] for r in candidate["results"]),
         matched_prefix_tokens=len(errors),
+        matched_prefix_ties=prefix_ties,
         max_selected_score_delta=max(errors, default=None),
         mean_selected_score_delta=mean(errors) if errors else None,
     )
@@ -86,7 +88,12 @@ def compare_scoring(reference, candidate):
     a, b = finite(reference["scores"]), finite(candidate["scores"])
     errors = [abs(x - y) for x, y in zip(a, b, strict=True)]
     return dict(
-        segments=len(a), mean_absolute_error=mean(errors), max_absolute_error=max(errors), mean_shift=mean(b) - mean(a)
+        segments=len(a),
+        reference_mean=mean(a),
+        candidate_mean=mean(b),
+        mean_absolute_error=mean(errors),
+        max_absolute_error=max(errors),
+        mean_shift=mean(b) - mean(a),
     )
 
 
