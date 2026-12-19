@@ -3,6 +3,8 @@ import torch
 import json
 import shutil
 from collections import deque
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from eole.utils.logging import logger
 from eole.inputters.inputter import vocabs_to_dict
 from eole.modules.mlp.lora import lora_state_dict
@@ -208,31 +210,62 @@ class TrainingModelSaver(ModelSaverBase):
     def _save_tokenizer(self):
         pass
 
-    def update_step_dir(self, step):
-        self.step_dir = f"step_{step}"
-        step_dir = os.path.join(self.model_path, self.step_dir)
-        if not os.path.exists(step_dir):
-            os.mkdir(step_dir)
-
-    def _make_symlink(self, item):
-        # symlink item from step_X dir to parent model_path
-        symlink_src_path = os.path.join(self.step_dir, item)
-        symlink_dst_path = os.path.join(self.model_path, item)
-        if os.path.islink(symlink_dst_path):
-            os.remove(symlink_dst_path)
-        elif os.path.exists(symlink_dst_path):
-            os.remove(symlink_dst_path)
+    def _publish(self, staging, destination):
+        """Install stable root aliases, then commit all files with one pointer swap."""
+        root = destination.parent
+        pending = staging / "latest"
+        files = list(destination.iterdir())
         try:
-            os.symlink(symlink_src_path, symlink_dst_path)
+            pending.symlink_to(destination.name, target_is_directory=True)
         except PermissionError:
-            # If a symlink cannot be created, copy the file instead
-            shutil.copy2(os.path.join(self.model_path, symlink_src_path), symlink_dst_path)
+            # Windows without symlink privileges: stage all copies before
+            # touching root files, and roll them back on publication errors.
+            for path in files:
+                shutil.copy2(path, staging / path.name)
+        else:
+            latest = root / "latest"
+            # Upgrade legacy step_N/file links without changing their targets
+            # while preparing the new aliases.
+            previous = root / "optimizer.pt"
+            if not latest.is_symlink() and previous.is_symlink():
+                old_step = previous.resolve().parent
+                if old_step.parent == root.resolve() and old_step.name.startswith("step_"):
+                    latest.symlink_to(old_step.name, target_is_directory=True)
+            for path in files:
+                alias = root / path.name
+                target = Path("latest") / path.name
+                if not alias.is_symlink() or alias.readlink() != target:
+                    (staging / path.name).symlink_to(target)
+            files.append(pending)
+
+        backup = staging / ".backup"
+        backup.mkdir()
+        changed = []
+        try:
+            for path in files:
+                source = staging / path.name
+                if not source.is_symlink() and not source.exists():
+                    continue
+                alias = root / path.name
+                saved = backup / path.name
+                if alias.is_symlink():
+                    saved.symlink_to(alias.readlink())
+                elif alias.exists():
+                    os.link(alias, saved)
+                os.replace(source, alias)
+                changed.append((alias, saved))
+        except BaseException:
+            for alias, saved in reversed(changed):
+                if saved.is_symlink() or saved.exists():
+                    os.replace(saved, alias)
+                else:
+                    alias.unlink()
+            raise
 
     def _save_optimizer(self):
         optim_data = self.optim.state_dict()
         optim_path = os.path.join(self.model_path, self.step_dir, "optimizer.pt")
         torch.save(optim_data, optim_path)
-        self._make_symlink("optimizer.pt")
 
     def _save_weights(self, model_state_dict):
         # we might implement sharding later
@@ -252,36 +285,29 @@ class TrainingModelSaver(ModelSaverBase):
                 if not (k.startswith("decoder") or k.startswith("generator") or k.startswith("tgt"))
             }
         save_file(model_state_dict, model_path)
-        self._make_symlink("model.00.safetensors")
 
     def _save_vocab(self):
         vocab_data = vocabs_to_dict(self.vocabs)
         vocab_path = os.path.join(self.model_path, self.step_dir, "vocab.json")
         with open(vocab_path, "w", encoding="utf-8") as f:
             json.dump(vocab_data, f, indent=2, ensure_ascii=False)
-        self._make_symlink("vocab.json")
 
     def _save_config(self):
         config_data = recursive_model_fields_set(self.config)
         config_path = os.path.join(self.model_path, self.step_dir, "config.json")
         with open(config_path, "w", encoding="utf-8") as f:
             json.dump(config_data, f, indent=2, ensure_ascii=False)
-        self._make_symlink("config.json")
 
     def _save_transforms_artifacts(self):
         if self.transforms is not None:
             checkpoint_path = os.path.join(self.model_path, self.step_dir)
             for transform_name, transform in self.transforms.items():
-                transform_save_config, artifacts = transform._save_artifacts(checkpoint_path)
+                transform_save_config, _ = transform._save_artifacts(checkpoint_path)
                 setattr(
                     self.config.transforms_configs,
                     transform_name,
                     transform_save_config,
                 )
-                for artifact in artifacts:
-                    self._make_symlink(artifact)
-                # we probably do not need to save transforms artifacts for each checkpoint
-                # transform._save_artifacts(os.path.join(self.model_path, self.step_dir))
 
     # previously _st_save
     def _save(self, step):
@@ -298,15 +324,28 @@ class TrainingModelSaver(ModelSaverBase):
             model_state_dict = self._tensor_parallel_state_dict(model_state_dict, world_size)
 
         if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
-            self.update_step_dir(step)
-            logger.info(f"Saving optimizer and weights to {self.step_dir}, and symlink to {self.model_path}")
-            self._save_optimizer()
-            self._save_weights(model_state_dict)
-            logger.info("Saving transforms artifacts, if any, " f"to {os.path.join(self.model_path, self.step_dir)}")
-            self._save_transforms_artifacts()
-            logger.info(f"Saving config and vocab to {self.model_path}")
-            self._save_vocab()
-            self._save_config()
+            root = Path(self.model_path)
+            destination = root / f"step_{step}"
+            if destination.exists():
+                raise FileExistsError(f"Refusing to overwrite checkpoint {destination}")
+            with TemporaryDirectory(dir=root, prefix=".checkpoint-") as tmp:
+                staging = Path(tmp)
+                checkpoint = staging / destination.name
+                checkpoint.mkdir()
+                self.step_dir = str(checkpoint.absolute())
+                logger.info("Saving checkpoint to %s", destination)
+                self._save_optimizer()
+                self._save_weights(model_state_dict)
+                self._save_transforms_artifacts()
+                self._save_vocab()
+                self._save_config()
+                checkpoint.rename(destination)
+                try:
+                    self._publish(staging, destination)
+                except BaseException:
+                    destination.rename(checkpoint)
+                    raise
+            self.step_dir = destination.name
             self.cleanup()
             # we shall trigger optional saves from transforms here + some default inference config ?
         if torch.distributed.is_initialized():
@@ -322,16 +361,14 @@ class TrainingModelSaver(ModelSaverBase):
         if self.keep_checkpoint == 0 or step == self.last_saved_step:
             return
 
-        if moving_average:
-            model_params_data = []
-            for avg, param in zip(moving_average, self.model.parameters()):
-                model_params_data.append(param.data)
-                param.data = avg.data
-
-        self._save(step)
-
-        self.last_saved_step = step
-
-        if moving_average:
-            for param_data, param in zip(model_params_data, self.model.parameters()):
-                param.data = param_data
+        originals = []
+        try:
+            if moving_average:
+                for avg, param in zip(moving_average, self.model.parameters()):
+                    originals.append((param, param.data))
+                    param.data = avg.data
+            self._save(step)
+            self.last_saved_step = step
+        finally:
+            for param, data in originals:
+                param.data = data

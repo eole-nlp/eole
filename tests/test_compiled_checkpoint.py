@@ -41,8 +41,8 @@ def test_compiled_checkpoint_loads_without_compile(tmp_path):
     saver._save_optimizer()
 
     restored = torch.nn.Linear(2, 1)
-    restored.load_state_dict(load_file(str(tmp_path / "model.00.safetensors")))
+    restored.load_state_dict(load_file(str(tmp_path / saver.step_dir / "model.00.safetensors")))
     torch.testing.assert_close(restored.state_dict(), model.state_dict())
     resumed = torch.optim.Adam(restored.parameters())
-    resumed.load_state_dict(torch.load(tmp_path / "optimizer.pt", weights_only=True))
+    resumed.load_state_dict(torch.load(tmp_path / saver.step_dir / "optimizer.pt", weights_only=True))
     torch.testing.assert_close(resumed.state_dict(), optim.state_dict())
