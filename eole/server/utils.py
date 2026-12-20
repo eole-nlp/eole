@@ -3,6 +3,7 @@
 import json
 import re
 
+from eole.utils.chat_template import _normalize_developer_role  # noqa: F401
 from eole.constants import DefaultTokens
 from eole.utils.logging import logger
 from eole.server.tool_parsing import _TOOL_CALL_SPLIT_RE, _TOOL_USE_SPLIT_RE
@@ -60,18 +61,6 @@ def _post_process_model_output(text: str) -> str:
         extra = "\n".join(rescued)
         text = f"{text}\n{extra}".strip() if text else extra
     return text
-
-
-def _normalize_developer_role(messages: list, chat_template: str) -> list:
-    """Map developer instructions for templates without GPT-OSS role semantics."""
-    if "<|channel|>" in chat_template:
-        return messages
-    normalized = []
-    for message in messages:
-        if message.get("role") == "developer":
-            message = {**message, "role": "system"}
-        normalized.append(message)
-    return normalized
 
 
 def estimate_tokens(text: str) -> int:
