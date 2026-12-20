@@ -132,8 +132,12 @@ Create a new engine after a worker failure. Call `terminate()` in a
   during the last text prediction. It is a request-level flag. Scoring
   leaves it unchanged.
 
-`TranslationPipeline`, native streaming, CT2 and reranking still require
-one process. Distributed training has its own launcher and lifecycle.
+`TranslationPipeline` uses the native engine for single-host data and tensor
+parallelism. Both public pipelines validate consecutive visible devices in
+`eole/api/execution.py`. The translation pipeline prepares prompts before
+dispatch. It checks completion and validates the ordered translations before
+scoring them once in the parent and reconstructing the document. Native
+streaming, CT2 and generation-time reranking still require one process.
 
 ## Package by package
 

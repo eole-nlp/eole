@@ -1,10 +1,15 @@
-"""In-process translation using converted Eole text checkpoints."""
+"""Local translation using converted Eole text checkpoints."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 import math
 import os
 from pathlib import Path
+from typing import Literal
 
+import torch
+
+from eole.api.execution import local_gpu_ranks
 from eole.config.run import PredictConfig, RerankingConfig
 from eole.constants import DefaultTokens
 from eole.inference_engine import InferenceEnginePY
@@ -56,41 +61,70 @@ class TranslationPipeline:
 
     Decoder-only checkpoints use their chat template and require a target language.
     Encoder-decoder checkpoints receive raw text in their trained direction.
-    The optional quality model is loaded once per scored batch by the native scorer.
+    Use devices=[] for CPU or consecutive visible GPU indices starting at zero.
+    Multiple GPUs use one worker per device on this host. Quality estimation
+    runs once on the ordered translations in the calling process.
     """
 
     def __init__(
         self,
         model: str | Path,
         *,
-        device: str = "cpu",
+        device: Literal["cpu", "cuda"] | None = None,
+        devices: Sequence[int] | None = None,
+        parallel_mode: Literal["data_parallel", "tensor_parallel"] = "data_parallel",
+        master_port: int = 10000,
         revision: str | None = None,
         compute_dtype: str | None = None,
         batch_size: int = 1,
         beam_size: int = 1,
         max_tokens: int = 512,
         quality_model: str | Path | None = None,
+        quality_device: Literal["cpu", "cuda"] | None = None,
         metric: str = "EOLE-COMET-KIWI",
     ):
-        if device not in ("cpu", "cuda"):
+        if device is not None and devices is not None:
+            raise ValueError("Specify either device or devices")
+        if device not in (None, "cpu", "cuda"):
             raise ValueError("device must be 'cpu' or 'cuda'")
         if any(type(n) is not int or n < 1 for n in (batch_size, beam_size, max_tokens)):
             raise ValueError("batch_size, beam_size and max_tokens must be positive integers")
+        if parallel_mode not in ("data_parallel", "tensor_parallel"):
+            raise ValueError("parallel_mode must be data_parallel or tensor_parallel")
+        if type(master_port) is not int or not 1 <= master_port <= 65535:
+            raise ValueError("master_port must be between 1 and 65535")
+        ranks = local_gpu_ranks(devices) if devices is not None else ([0] if device == "cuda" else [])
+        if parallel_mode == "tensor_parallel" and len(ranks) < 2:
+            raise ValueError("tensor_parallel requires at least two visible GPUs")
+        if quality_device not in (None, "cpu", "cuda"):
+            raise ValueError("quality_device must be 'cpu' or 'cuda'")
+        if quality_device is not None and quality_model is None:
+            raise ValueError("quality_device requires quality_model")
+        required = max(len(ranks), int(quality_device == "cuda"))
+        if required and torch.cuda.device_count() < required:
+            raise ValueError(f"Translation requires {required} visible CUDA device(s)")
+        if len(ranks) > 1 and (not torch.distributed.is_available() or not torch.distributed.is_nccl_available()):
+            raise ValueError("Multi-GPU translation requires PyTorch with NCCL")
+        device = "cuda" if ranks else "cpu"
         self._quality = None
         if quality_model is not None:
+            quality_device = quality_device or device
             self._quality = RerankingConfig(
                 scorer=metric,
                 model_path=os.fspath(quality_model),
-                device=device,
-                compute_dtype="fp32" if device == "cpu" else "fp16",
+                device=quality_device,
+                compute_dtype="fp32" if quality_device == "cpu" else "fp16",
                 batch_size=batch_size,
             )
         path = _checkpoint(model, revision)
         self._config = PredictConfig(
             model_path=path,
             src="in-memory",
-            gpu_ranks=[] if device == "cpu" else [0],
-            world_size=1,
+            gpu_ranks=ranks,
+            world_size=max(1, len(ranks)),
+            parallel_mode=parallel_mode,
+            master_ip="127.0.0.1",
+            master_port=master_port,
             compute_dtype=compute_dtype or ("fp32" if device == "cpu" else "bf16"),
             self_attn_backend="pytorch",
             batch_size=batch_size,

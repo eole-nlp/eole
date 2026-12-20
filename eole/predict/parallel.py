@@ -31,6 +31,18 @@ def merge_rows(shards, expected=None):
     return rows
 
 
+def _validate_tensor_split(model, size):
+    """Reject unsupported text projections before allocating worker models."""
+    decoder = getattr(model, "decoder", None)
+    if getattr(decoder, "decoder_type", None) in ("rnn", "cnn"):
+        raise ValueError("tensor_parallel requires a Transformer decoder. Use data_parallel for RNN or CNN models.")
+    for stack in (getattr(model, "encoder", None), decoder):
+        for name in ("heads", "heads_kv", "cross_attn_heads_kv", "transformer_ff"):
+            width = getattr(stack, name, None)
+            if width and width % size:
+                raise ValueError(f"tensor_parallel requires {name}={width} to be divisible by world_size={size}")
+
+
 class ParallelInference:
     """One synchronous request at a time, with a duplex pipe per worker."""
 
@@ -44,6 +56,8 @@ class ParallelInference:
         ):
             # These predictors read the entire file directly, bypassing the iterator.
             raise ValueError("File-based quality estimation does not support data parallelism")
+        if not self.data_parallel and config.data_type == "text":
+            _validate_tensor_split(config.model, config.world_size)
         self.ranks = tuple(config.gpu_ranks)
         self.processes = []
         self.connections = []
