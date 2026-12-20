@@ -1,8 +1,6 @@
 """Pytorch Distributed utils"""
 
 import logging
-import os
-import signal
 import math
 import pickle
 import torch.distributed
@@ -172,57 +170,3 @@ def all_gather_list(data: Any, max_size: int = DEFAULT_MAX_GATHER_SIZE) -> List[
         results.append(result)
 
     return results
-
-
-class ErrorHandler:
-    """A class that listens for exceptions in children processes and propagates
-    the tracebacks to the parent process.
-    """
-
-    def __init__(self, error_queue):
-        """Initialize error handler with error queue.
-
-        Args:
-            error_queue: Queue for receiving errors from child processes
-        """
-        import threading
-
-        self.error_queue = error_queue
-        self.children_pids = []
-        self.error_thread = threading.Thread(target=self.error_listener, daemon=True)
-        self.error_thread.start()
-        signal.signal(signal.SIGUSR1, self.signal_handler)
-
-    def add_child(self, pid: int):
-        """Add a child process PID to monitor.
-
-        Args:
-            pid: Process ID of child to monitor
-        """
-        self.children_pids.append(pid)
-
-    def error_listener(self):
-        """Listen for errors from child processes and trigger signal handler."""
-        rank, original_trace = self.error_queue.get()
-        self.error_queue.put((rank, original_trace))
-        os.kill(os.getpid(), signal.SIGUSR1)
-
-    def signal_handler(self, signalnum: int, stackframe):
-        """Handle SIGUSR1 signal by killing children and raising exception.
-
-        Args:
-            signalnum: Signal number
-            stackframe: Current stack frame
-
-        Raises:
-            Exception: With original traceback from child process
-        """
-        # Kill all child processes
-        for pid in self.children_pids:
-            os.kill(pid, signal.SIGINT)
-
-        # Get and display original error
-        rank, original_trace = self.error_queue.get()
-        msg = "\n\n-- Tracebacks above this line can probably be ignored --\n\n"
-        msg += original_trace
-        raise Exception(msg)

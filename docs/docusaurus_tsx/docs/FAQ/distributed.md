@@ -37,7 +37,13 @@ For multi-node distributed training, configure `master_ip` and `master_port`:
 * Node 1: `world_size: 4`, `gpu_ranks: [0, 1]`
 * Node 2: `world_size: 4`, `gpu_ranks: [2, 3]`
 
-With `training.accum_count: [2]` to accumulate over 2 batches before updating parameters, which reduces inter-node communication.
+The second node maps local devices 0 and 1 to global ranks 2 and 3.
+Data-parallel training uses those global ranks to select distinct input
+partitions. All hosts must agree on the world size and have access to the
+training data and checkpoint directory. Rank zero publishes checkpoints.
+
+Use `training.accum_count: [2]` to accumulate two batches per update and
+reduce inter-node communication.
 
 If you use a regular network card (1 Gbps) then we suggest using a higher `accum_count` to minimize inter-node communication.
 

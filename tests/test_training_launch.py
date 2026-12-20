@@ -1,0 +1,218 @@
+"""Contracts for the training entry point and rank supervision."""
+
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+import pytest
+import torch
+
+from eole.training import launcher, parallel
+
+
+def job(world_size, ranks, mode="data_parallel"):
+    return SimpleNamespace(
+        training=SimpleNamespace(world_size=world_size, gpu_ranks=ranks, parallel_mode=mode, comet_data=None),
+        seed=42,
+        log_file=None,
+        _validate_vocab_config=Mock(),
+    )
+
+
+def test_trainer_compatibility():
+    from eole.trainer import Trainer
+    from eole.training.trainer import Trainer as Implementation
+    from eole.training.trainer_rl import RLTrainer
+
+    assert Trainer is Implementation
+    assert issubclass(RLTrainer, Trainer)
+
+
+@pytest.mark.parametrize("size,ranks", [(2, []), (0, []), (2, [0, 0]), (2, [-1]), (2, [2])])
+def test_invalid_topology(size, ranks):
+    with pytest.raises(ValueError, match="world_size|gpu_ranks"):
+        launcher.validate_training(job(size, ranks))
+
+
+def test_device_count_and_comet_checks(monkeypatch):
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    config = job(2, [0, 1])
+    with pytest.raises(ValueError, match="visible CUDA"):
+        launcher.validate_training(config)
+    config.training.comet_data = "features"
+    with pytest.raises(ValueError, match="COMET.*one process"):
+        launcher.validate_training(config)
+
+
+@pytest.mark.parametrize("ranks,device", [([], -1), ([0], 0)])
+def test_single_worker_launcher(ranks, device, monkeypatch):
+    config = job(1, ranks)
+    monkeypatch.setattr(torch.cuda, "device_count", lambda: 1)
+    monkeypatch.setattr(launcher, "_log_training_summary", Mock())
+    monkeypatch.setattr(launcher, "init_logger", Mock())
+    monkeypatch.setattr(launcher, "set_random_seed", Mock())
+    with patch("eole.training.worker.train_worker") as worker:
+        launcher.train(config)
+        worker.assert_called_once_with(config, device_id=device)
+    config._validate_vocab_config.assert_called_once()
+
+
+def test_global_partitions_on_two_hosts():
+    for ranks in ([0, 1], [2, 3]):
+        config = job(4, ranks)
+        for device, rank in enumerate(ranks):
+            assert parallel.data_partition(config.training, device) == (rank, 4)
+        config.training.parallel_mode = "tensor_parallel"
+        assert parallel.data_partition(config.training, 1) == (0, 1)
+    assert parallel.data_partition(job(1, []).training, -1) == (0, 1)
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_worker_uses_local_device_and_global_rank(fail):
+    config = job(4, [2, 3])
+    with (
+        patch("torch.cuda.set_device") as select,
+        patch.object(parallel, "multi_init", return_value=3),
+        patch.object(parallel, "cleanup_distributed") as cleanup,
+        patch("eole.training.worker.train_worker") as worker,
+    ):
+        if fail:
+            worker.side_effect = ValueError("injected failure")
+            with pytest.raises(RuntimeError, match="rank 3 on local device 1") as error:
+                parallel.spawned_train(1, config)
+            assert error.value.__cause__ is worker.side_effect
+        else:
+            parallel.spawned_train(1, config)
+        select.assert_called_once_with(1)
+        worker.assert_called_once_with(config, device_id=1)
+        cleanup.assert_called_once_with(barrier=not fail)
+
+
+def test_parent_interrupt_reaps_workers():
+    process = Mock()
+    process.is_alive.side_effect = [True, False]
+    context = Mock(processes=[process])
+    context.join.side_effect = KeyboardInterrupt
+    config = job(4, [2])
+    with patch("torch.multiprocessing.spawn", return_value=context) as spawn, pytest.raises(KeyboardInterrupt):
+        parallel.launch_distributed(config)
+    spawn.assert_called_once_with(parallel.spawned_train, args=(config,), nprocs=1, join=False)
+    process.terminate.assert_called_once()
+    process.join.assert_called_once()
+
+
+def _check_collectives(rank, rendezvous):
+    from datetime import timedelta
+    from eole.training.trainer import GradientSynchronizer
+
+    torch.distributed.init_process_group(
+        "gloo", rank=rank, world_size=2, init_method=rendezvous, timeout=timedelta(seconds=20)
+    )
+    try:
+        # Two uneven batches have three examples with gradients 2, 3 and 4.
+        model = torch.nn.Linear(1, 1, bias=False)
+        denominator = parallel.mean_batch_count(rank + 1, "cpu")
+        model.weight.grad = torch.tensor([[2.0 if rank == 0 else 7.0]]) / denominator
+        GradientSynchronizer(model, 2, "data_parallel").synchronize()
+        assert model.weight.grad.item() == pytest.approx(3.0)
+        assert not parallel.broadcast_stop(rank == 1, "cpu")
+        assert parallel.broadcast_stop(rank == 0, "cpu")
+    finally:
+        torch.distributed.destroy_process_group()
+
+
+@pytest.mark.skipif(
+    not torch.distributed.is_available() or not torch.distributed.is_gloo_available(), reason="requires Gloo"
+)
+def test_gradient_normalization_and_stop_on_cpu(tmp_path):
+    torch.multiprocessing.spawn(_check_collectives, args=((tmp_path / "rendezvous").as_uri(),), nprocs=2)
+
+
+def test_tensor_checkpoint_uses_global_offset():
+    from eole.models.model import BaseModel
+
+    config = job(4, [2, 3], "tensor_parallel")
+    with patch("eole.models.model.get_device", return_value="local") as device:
+        assert BaseModel._setup_device_and_offset(None, config.training, 1) == ("local", 3)
+        device.assert_called_once_with(device_id=1)
+
+
+@pytest.mark.skipif(
+    torch.cuda.device_count() < 2 or not torch.distributed.is_available() or not torch.distributed.is_nccl_available(),
+    reason="requires two GPUs and NCCL",
+)
+@pytest.mark.parametrize("mode", ["data_parallel", "tensor_parallel"])
+def test_distributed_training_resume(tmp_path, mode):
+    import socket
+
+    import yaml
+    from eole.config.run import TrainConfig
+    from eole.training import train
+    from tests.journey_utils import ROOT
+
+    recipe = yaml.safe_load((ROOT / "recipes/wmt17/smoke.yaml").read_text())
+    for corpus in recipe["data"].values():
+        for key in ("path_src", "path_tgt"):
+            corpus[key] = str(ROOT / corpus[key])
+    # Use a small prebuilt vocabulary so no tokenizer training is needed.
+    recipe.pop("transforms_configs")
+    recipe.update(
+        transforms=[],
+        src_vocab=str(ROOT / "tests/data/vocab-train.src"),
+        tgt_vocab=str(ROOT / "tests/data/vocab-train.src"),
+        save_data=str(tmp_path / "data"),
+    )
+    model = tmp_path / "model"
+    for step in (2, 4):
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        recipe["training"].update(
+            model_path=str(model),
+            train_steps=step,
+            save_checkpoint_steps=2,
+            valid_steps=2,
+            world_size=2,
+            gpu_ranks=[0, 1],
+            parallel_mode=mode,
+            master_port=port,
+            train_from=str(model / "step_2") if step == 4 else None,
+            timeout=30,
+        )
+        train(TrainConfig(**recipe))
+        checkpoint = model / f"step_{step}"
+        assert (checkpoint / "model.00.safetensors").is_file()
+        state = torch.load(checkpoint / "optimizer.pt", map_location="cpu", weights_only=True)
+        assert state["training_step"] == step + 1
+        assert (model / "optimizer.pt").read_bytes() == (checkpoint / "optimizer.pt").read_bytes()
+
+
+def test_unseeded_workers_share_the_initial_seed():
+    config = job(2, [0, 1])
+    config.seed = -1
+    seed = torch.tensor([123])
+    with (
+        patch("torch.cuda.set_device"),
+        patch.object(parallel, "multi_init", return_value=1),
+        patch.object(parallel, "cleanup_distributed"),
+        patch("torch.randint", return_value=seed),
+        patch("torch.distributed.broadcast") as broadcast,
+        patch("eole.training.worker.train_worker"),
+    ):
+        parallel.spawned_train(1, config)
+    broadcast.assert_called_once_with(seed, src=0)
+    assert config.seed == 123
+
+
+def test_training_dataset_uses_global_partition(monkeypatch):
+    from eole.inputters.text_corpus import ParallelCorpus
+
+    corpus = ParallelCorpus("train", "hf://dataset/src", "hf://dataset/tgt")
+    rows = [{"src": str(i), "tgt": str(i)} for i in range(19)]
+    monkeypatch.setattr(corpus, "_load_hf_dataset", lambda _: rows)
+    partitions = []
+    for ranks in ([0, 1], [2, 3]):
+        config = job(4, ranks)
+        for device in range(2):
+            offset, stride = parallel.data_partition(config.training, device)
+            partitions.extend(int(row["src"]) for row in corpus.load(offset, stride))
+    assert sorted(partitions) == list(range(len(rows)))

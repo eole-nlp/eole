@@ -23,7 +23,7 @@ The runtime decides how to execute that task on the available devices.
 | 2 | Blocks | `eole/modules/`, `eole/decoders/`, `eole/encoders/`, `eole/adapters/` | `nn.Module`s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors. |
 | 3 | Model | `eole/models/` | Assembles blocks into a model, loads checkpoints, exposes `for_training` / `for_inference`. |
 | 4 | Data and metrics | `eole/inputters/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
-| 5 | Execution | `eole/inference_engine.py`, `eole/predict/`, `eole/trainer.py`, `eole/train_single.py`, `eole/trainer_rl.py`, `eole/comet_training.py` | Inference engines, decoding, per-process training, optimization and objectives. |
+| 5 | Execution | `eole/inference_engine.py`, `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
 | 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
 | — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture, caches, loss and optimizers. |
@@ -37,7 +37,7 @@ is exactly why it is the hardest package to keep honest — see the deviations.
 ```
    Interface (layer 6)                Execution (layer 5)
    Inference: api/, bin/, server/  →  inference_engine.py  →  predict/
-   Training:  bin/run/train.py     →  train_single.py      →  trainer.py
+   Training:  bin/run/train.py → training/launcher.py → training/worker.py → training/trainer.py
 
    Both paths use inputters/, transforms/ and scorers/    layer 4 - data
                         eole/models/                    layer 3 - assembly
@@ -68,7 +68,8 @@ Rules worth preserving, because each one has a concrete cost when broken:
 | Responsibility | Owner |
 | --- | --- |
 | Public Python parameters, result types, workflow composition and context managers | `eole/api/` |
-| Backend execution, batching, streaming, worker startup, result collection and shutdown | `eole/inference_engine.py` and its runtime helpers |
+| Training launch, process supervision, objectives and optimization | `eole/training/` |
+| Inference execution, batching, streaming, worker startup, result collection and shutdown | `eole/inference_engine.py` and its runtime helpers |
 | Search, token limits, prompt construction and placeholder checks | `eole/predict/` |
 | Parsing and reconstructing documents independently of the model | `eole/utils/documents.py` |
 | HTTP admission, deadlines, request queues, SSE and workspace state | `eole/server/` |
@@ -87,16 +88,23 @@ its own streaming and cancellation lifecycle.
 Keep topology and synchronization below the public workflow. A caller may
 request a supported execution mode. The runtime validates it before loading
 weights and owns rank assignment, process groups, worker errors and shutdown.
-A future Python training entry point and the CLI should share one launcher.
-Today `eole/bin/run/train.py` owns that launcher. `train_single.py` runs once
-**per process**, including each rank of a distributed run. The trainer owns
-gradient synchronization. COMET feature extraction and export currently
-require one process.
+`eole.training.train(config)` accepts a validated `TrainConfig`. The CLI
+and Python callers share this launcher. On each host, the position in
+`training.gpu_ranks` selects a local device and the value identifies the
+global rank. Data-parallel workers partition the corpus by global rank
+and world size. Tensor-parallel workers share inputs and load their own
+weight slices. The current launch supplies the topology even on resume.
+
+The trainer averages gradients across data replicas and uses the mean
+per-rank token or sentence count to normalize the global batch once.
+Rank zero decides early stopping and broadcasts that decision before
+the final checkpoint. Workers skip the cleanup barrier on exceptions.
+PyTorch propagates failures and stops local peers. COMET feature
+extraction and export require one process.
 
 `InferenceEnginePY` delegates native multi-GPU requests to
 `eole/predict/parallel.py`, which owns the coordinator, inference workers
-and tensor-parallel bias preparation. Training starts each rank through
-`spawned_train` in `eole/utils/distributed_workers.py`. Both paths share
+and tensor-parallel bias preparation. Both runtimes share
 process-group setup and cleanup in `eole/utils/distributed.py`.
 `eole/utils/tensor_parallel.py` provides the rank-zero broadcast used by
 decoding and model code.
@@ -294,12 +302,17 @@ one process. Distributed training has its own launcher and lifecycle.
   shallower than they look — `Path(__file__).parents[1]` is the repository root,
   `parents[0]` is `tests/`.
 
+`eole/training/`
+: `launcher.py` selects CPU, one GPU or distributed execution.
+  `parallel.py` starts ranks and coordinates collective decisions.
+  `worker.py` prepares each process, its model, optimizer and iterators.
+  `trainer.py` owns the loop and gradient synchronization.
+  `trainer_rl.py` extends the loop for REINFORCE and `comet.py` fits a
+  COMET scoring head. The original `eole.trainer` import remains available.
+
 Root modules
 : `eole/__init__.py` reads the `EOLE_*` environment switches and sets the Triton
-  cache directory; `constants.py` holds the enums and token defaults;
-  `trainer.py` is the training loop; `train_single.py` is one process's
-  initialisation; `trainer_rl.py` subclasses `Trainer` for REINFORCE;
-  `comet_training.py` fits a native COMET scoring head.
+  cache directory. `constants.py` holds the enums and token defaults.
 
 ## Registries: how to extend without editing dispatch
 
@@ -339,14 +352,13 @@ mappings live in `bin/convert/convert_gguf.py`.
 **Training, `eole train -config recipe.yaml`**
 
 1. `eole/bin/main.py` dispatches to `bin/run/train.py::Train.run`.
-2. `RunBin.build_config` merges YAML, non-default CLI flags, and the checkpoint's
-   `config.json` into a `TrainConfig`.
-3. `TrainingOrchestrator` picks single-GPU / multi-process / CPU and calls
-   `train(config)`.
-4. `train_single.py::main` initialises the process: logging, seeds, metadata,
-   vocabs, transform pipe, then `BaseModel.for_training` and the batch iterators.
-5. `trainer.py::Trainer.train` runs the loop: forward → `utils/loss.py` →
-   optimiser/AMP → validation → `ModelSaver`.
+2. `RunBin.build_config` merges YAML and CLI flags into a `TrainConfig`.
+3. `eole.training.train` validates the job. Distributed jobs spawn a process
+   for each local rank through `training/parallel.py`.
+4. `training/worker.py::train_worker` initializes logging, seeds, checkpoint
+   metadata, vocabularies, transforms, the model and batch iterators.
+5. `training/trainer.py::Trainer.train` runs the forward pass, loss,
+   optimizer update, validation and checkpointing.
 
 **Serving, `POST /v1/chat/completions`**
 

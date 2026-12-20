@@ -78,7 +78,7 @@ class WeightedMixer(MixingStrategy):
         self._iterators = {}
         self._counts = {}
         self._empty_since = None
-        if worker_id == 0:  # first worker of dataloader
+        if worker_id == 0 and not logger.handlers:  # preserve rank-specific logging in the training process
             init_logger()
         for ds_name in self.iterables.keys():
             self._reset_iter(ds_name)

@@ -1,7 +1,7 @@
 """
 RL trainer for on-policy RL fine-tuning methods (currently REINFORCE).
 
-This subclasses :class:`eole.trainer.Trainer` and only overrides
+This subclasses :class:`eole.training.trainer.Trainer` and only overrides
 ``_train_step()`` (the extension point added by the RL-readiness
 refactoring), reusing the outer loop for scheduling, validation,
 checkpointing and reporting.
@@ -31,7 +31,7 @@ from typing import Any, Dict, List
 import torch
 
 import eole.utils
-from eole.trainer import Trainer
+from eole.training.trainer import Trainer
 from eole.utils.logging import logger
 from eole.utils.misc import clear_gpu_cache, get_autocast
 from eole.utils.generate_utils import GenerationConfig, build_predictor_from_model, generate_and_score

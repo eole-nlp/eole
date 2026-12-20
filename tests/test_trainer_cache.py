@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from eole.config.training import TrainingConfig
-from eole.trainer import Trainer
+from eole.training.trainer import Trainer
 from eole.utils.misc import clear_gpu_cache
 
 
@@ -12,7 +12,7 @@ class TestTrainerCacheClearing(unittest.TestCase):
         trainer = object.__new__(Trainer)
         trainer.config = TrainingConfig(empty_cache_steps=0)
 
-        with patch("eole.trainer.clear_gpu_cache") as clear_cache:
+        with patch("eole.training.trainer.clear_gpu_cache") as clear_cache:
             trainer._maybe_clear_device_cache(step=1)
 
         clear_cache.assert_not_called()
@@ -21,7 +21,7 @@ class TestTrainerCacheClearing(unittest.TestCase):
         trainer = object.__new__(Trainer)
         trainer.config = TrainingConfig(empty_cache_steps=10)
 
-        with patch("eole.trainer.clear_gpu_cache") as clear_cache:
+        with patch("eole.training.trainer.clear_gpu_cache") as clear_cache:
             trainer._maybe_clear_device_cache(step=9)
 
         clear_cache.assert_not_called()
@@ -30,7 +30,7 @@ class TestTrainerCacheClearing(unittest.TestCase):
         trainer = object.__new__(Trainer)
         trainer.config = TrainingConfig(empty_cache_steps=10)
 
-        with patch("eole.trainer.clear_gpu_cache") as clear_cache:
+        with patch("eole.training.trainer.clear_gpu_cache") as clear_cache:
             trainer._maybe_clear_device_cache(step=10)
 
         clear_cache.assert_called_once_with()
@@ -51,7 +51,7 @@ class TestTrainerCacheClearing(unittest.TestCase):
         trainer._train_step = Mock()
         trainer._maybe_clear_device_cache = Mock()
 
-        with patch("eole.trainer.clear_gpu_cache"):
+        with patch("eole.training.trainer.clear_gpu_cache"):
             trainer.train(train_iter=[], train_steps=10, valid_steps=1000)
 
         trainer._maybe_clear_device_cache.assert_not_called()
