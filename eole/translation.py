@@ -12,7 +12,7 @@ from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf
 from eole.predict import GeneratorLM, Translator, get_infer_class
 from eole.predict.rerank import build_qe
 from eole.utils.chat_template import render_chat_template
-from eole.utils.translation import TranslationRequest, check_placeholders, translation_prompt
+from eole.utils.translation import Document, TranslationRequest, check_placeholders, translation_prompt
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,14 @@ class TranslationResult:
     quality_score: float | None = None
     metric: str | None = None
     higher_is_better: bool | None = None
+
+
+@dataclass(frozen=True)
+class TranslatedDocument:
+    """Reconstructed document and results in source order."""
+
+    translation: str
+    segments: tuple[TranslationResult, ...]
 
 
 def _checkpoint(model, revision):
@@ -129,6 +137,28 @@ class TranslationPipeline:
         estimate_quality: bool = False,
     ) -> list[TranslationResult]:
         """Translate nonempty segments in order. Pass language names for instruction models."""
+        return self._translate_segments(texts, "text", source_lang, target_lang, glossary, estimate_quality)
+
+    def translate_document(
+        self,
+        text: str,
+        *,
+        format: str = "text",
+        source_lang: str = "auto",
+        target_lang: str | None = None,
+        glossary: dict[str, str] | None = None,
+        estimate_quality: bool = False,
+    ) -> TranslatedDocument:
+        """Translate paragraphs, JSON string values or subtitle cues, preserving their surrounding structure."""
+        if format not in ("text", "markdown", "json", "srt", "vtt"):
+            raise ValueError("Expected text, markdown, json, srt or vtt")
+        document = Document(text, format)
+        sources = [segment.text for segment in document.segments]
+        results = self._translate_segments(sources, format, source_lang, target_lang, glossary, estimate_quality)
+        document.outputs = {i: result.translation for i, result in enumerate(results)}
+        return TranslatedDocument(document.render(), tuple(results))
+
+    def _translate_segments(self, texts, format, source_lang, target_lang, glossary, estimate_quality):
         if self._engine is None:
             raise RuntimeError("TranslationPipeline is closed")
         if not isinstance(texts, (list, tuple)) or any(not isinstance(s, str) or not s.strip() for s in texts):
@@ -152,7 +182,12 @@ class TranslationPipeline:
             inputs = []
             for text in texts:
                 request = TranslationRequest(
-                    model=self._config.model_path[0], text=text, source=source_lang, target=target_lang, glossary=terms
+                    model=self._config.model_path[0],
+                    text=text,
+                    source=source_lang,
+                    target=target_lang,
+                    glossary=terms,
+                    format=format,
                 )
                 inputs.append(
                     render_chat_template(
@@ -176,6 +211,8 @@ class TranslationPipeline:
             if not tgt:
                 raise ValueError(f"Empty translation in segment {i + 1}")
             check_placeholders(src, tgt, i + 1)
+            if format in ("srt", "vtt") and (len(src.splitlines()) != len(tgt.splitlines()) or "-->" in tgt):
+                raise ValueError(f"Invalid translated subtitle in segment {i + 1}")
         if not estimate_quality:
             return [TranslationResult(src, tgt) for src, tgt in zip(texts, outputs)]
         scorer = build_qe(self._quality)

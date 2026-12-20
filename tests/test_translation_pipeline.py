@@ -106,3 +106,23 @@ def test_pinned_converted_model(engine):
             resolve.assert_called_once_with("org/converted", revision="a" * 40)
         with pytest.raises(ValueError, match="revision"):
             TranslationPipeline(CHECKPOINT, revision="a" * 40)
+
+
+def test_document_scores_json_values_in_order(engine):
+    source = '{"hello": "Hello", "meta": [12, true, "Goodbye"], "blank": ""}'
+    with patch("eole.translation.build_qe") as build, TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline:
+        build.return_value.score_segments.return_value = [0.8, 0.6]
+        doc = pipeline.translate_document(source, format="json", estimate_quality=True)
+        assert doc.translation == '{"hello": "Bonjour", "meta": [12, true, "Au revoir"], "blank": ""}'
+        assert [r.quality_score for r in doc.segments] == [0.8, 0.6]
+        engine.infer_list.assert_called_once_with(["Hello", "Goodbye"])
+
+
+def test_document_preserves_subtitle_metadata_and_rejects_line_changes(engine):
+    original = "WEBVTT\r\n\r\n00:00:01.000 --> 00:00:02.000\r\nHello\r\n"
+    with TranslationPipeline(CHECKPOINT) as pipeline:
+        engine.infer_list.return_value = (None, None, [["Bonjour"]])
+        assert pipeline.translate_document(original, format="vtt").translation == original.replace("Hello", "Bonjour")
+        engine.infer_list.return_value = (None, None, [["Un\nDeux"]])
+        with pytest.raises(ValueError, match="subtitle"):
+            pipeline.translate_document(original, format="vtt")
