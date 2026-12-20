@@ -126,3 +126,20 @@ def test_document_preserves_subtitle_metadata_and_rejects_line_changes(engine):
         engine.infer_list.return_value = (None, None, [["Un\nDeux"]])
         with pytest.raises(ValueError, match="subtitle"):
             pipeline.translate_document(original, format="vtt")
+
+
+def test_close_releases_cyclic_weights_before_reloading():
+    import weakref
+
+    class Engine:
+        def __init__(self, config):
+            self.layer = Mock()
+            self.layer.cycle = self.layer
+
+        def terminate(self):
+            pass
+
+    with patch("eole.translation.InferenceEnginePY", Engine):
+        with TranslationPipeline(CHECKPOINT) as pipeline:
+            layer = weakref.ref(pipeline._engine.layer)
+        assert layer() is None
