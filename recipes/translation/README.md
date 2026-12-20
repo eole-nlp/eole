@@ -1,5 +1,7 @@
 # Translate in the Eole workspace
 
+Use the [Python translation API](python.md) for batch translation, quality scoring and timed subtitles without a server.
+
 Tencent's Hy-MT2-7B is the default translation model in the local workspace
 showcase. Translate shares the workspace's model server, monitoring and theme.
 Translation prompts contain the source text and translation instructions without
