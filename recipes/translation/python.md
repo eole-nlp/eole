@@ -2,10 +2,9 @@
 
 Import `TranslationPipeline` from `eole.api` or use the shortcut
 `from eole import TranslationPipeline`. Use it for one sentence, a batch or a document. It loads a
-converted Eole checkpoint in the current Python process. Use a context manager
-to reuse the weights and close the engine when finished. Use one caller at a time.
-The pipeline runs in one process on CPU or the first visible CUDA device.
-It does not distribute a batch or split a model across devices.
+converted Eole checkpoint on CPU by default. Use a context manager to reuse
+the weights across requests and close the engine and any workers when finished.
+Use one caller at a time.
 
 From the root of a checkout containing this API, install with
 `EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e .`. The GPU examples assume
@@ -37,6 +36,66 @@ as the model and optionally pin `revision` to a full commit SHA. For raw
 checkpoints, run the conversion first. Use language names with instruction
 models. Omitting `source_lang` leaves the source unspecified. Glossary entries
 are prompt instructions and need review.
+
+## Translate on multiple GPUs
+
+Use the same `devices` convention as [Python training](../wmt17/python.md).
+Choose one of `device` and `devices`.
+
+| Selection | Execution |
+| --- | --- |
+| `device="cpu"` or `devices=[]` | CPU in the calling process |
+| `device="cuda"` or `devices=[0]` | First visible GPU in the calling process |
+| `devices=[0, 1]`, `parallel_mode="data_parallel"` | Split segments across two replicas of the model |
+| `devices=[0, 1]`, `parallel_mode="tensor_parallel"` | Both GPUs cooperate on each input using partitioned weights |
+
+For a batch of independent segments, use data parallelism (the default).
+Each GPU must fit the whole model. The engine restores input order, including
+repeated strings. A single segment only uses one replica. For a larger
+Transformer, choose tensor parallelism when the model supports it. The
+attention head counts and feed-forward dimensions must divide evenly across
+the GPUs. `batch_size` is per worker in data parallelism and shared in tensor
+parallelism.
+
+Multi-GPU translation uses PyTorch spawn and NCCL on a single host. Save this
+example as `translate.py` and run it with `python translate.py`. Keep the main
+guard so child processes can safely import the file.
+
+```python
+import os
+from eole import TranslationPipeline
+
+
+def main():
+    with TranslationPipeline(
+        os.environ["HY_MT2_MODEL"],
+        devices=[0, 1],
+        parallel_mode="data_parallel",
+        batch_size=2,
+        max_tokens=128,
+    ) as pipeline:
+        rows = pipeline.translate_batch(
+            ["Thank you.", "The meeting has been postponed.", "The train leaves at noon."],
+            source_lang="English",
+            target_lang="French",
+        )
+        for row in rows:
+            print(row.source, row.translation)
+
+
+if __name__ == "__main__":
+    main()
+```
+
+Select physical cards before startup with a command such as
+`CUDA_VISIBLE_DEVICES=1,3 python translate.py`. The script still uses
+`devices=[0, 1]`. Workers rendezvous on localhost. Specify a different
+`master_port` for concurrent pipelines if port 10000 is occupied.
+
+The same pipeline accepts documents and timed subtitles. If any worker
+reaches `max_tokens`, the call raises before quality scoring or document
+reconstruction. After a worker failure, close the pipeline and create a
+new one.
 
 ## Pick translations for review
 
@@ -75,6 +134,13 @@ Scoring is opt-in. The scorer loads once per scored call, so prefer a batch
 over repeated single sentences. The translation model remains resident.
 Lower `batch_size` to reduce working memory. CPU defaults to FP32, CUDA to
 BF16 for translation and FP16 for scoring. `compute_dtype` controls translation.
+
+With multiple GPUs, the parent scores the ordered batch once, using the
+original source segments and finished translations. The scorer defaults to
+CUDA for GPU translation. Pass `quality_device="cpu"` alongside `quality_model`
+to keep the scorer in CPU memory. Use `translate_document(..., format="vtt",
+estimate_quality=True)` or `format="srt"` to get scored cues and the
+reconstructed subtitle text.
 
 ## Translate a document
 

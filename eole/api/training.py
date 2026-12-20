@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Literal
 
+from eole.api.execution import local_gpu_ranks
 from eole.config.cli import read_config_file
 from eole.config.run import TrainConfig
 from eole.training import train
@@ -48,13 +49,7 @@ class TrainingPipeline:
         if not isinstance(training, dict):
             raise ValueError("training must be a mapping")
         if devices is not None:
-            if isinstance(devices, (str, bytes)):
-                raise TypeError("devices must be a sequence of CUDA indices or [] for CPU")
-            ranks = list(devices)
-            if any(type(rank) is not int for rank in ranks) or ranks != list(range(len(ranks))):
-                raise ValueError(
-                    "Use visible devices [0, 1, ...] or [] for CPU. Set CUDA_VISIBLE_DEVICES before launch."
-                )
+            ranks = local_gpu_ranks(devices)
             training.update(gpu_ranks=ranks, world_size=max(1, len(ranks)))
         if parallel_mode is not None:
             training["parallel_mode"] = parallel_mode
