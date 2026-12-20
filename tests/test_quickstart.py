@@ -14,6 +14,9 @@ marked ``cpu_journey`` so the GPU suite can skip this CPU-only journey.
 """
 
 import io
+import json
+import subprocess
+import sys
 
 import pytest
 import sacrebleu
@@ -70,3 +73,32 @@ def test_wmt17_quickstart_trains_predicts_and_scores(tmp_path):
     assert bleu.score > MIN_BLEU, f"BLEU {bleu.score} fell below the {MIN_BLEU} floor"
     chrf = sacrebleu.CHRF().corpus_score(outputs, [references])
     assert chrf.score > 0.0, f"chrF {chrf.score} did not compute"
+
+    # Exercise the installed Python API outside the source tree, with the
+    # same trained model and beam settings as the CLI above.
+    script = """
+import json
+import sys
+from pathlib import Path
+from eole import TranslationPipeline
+
+sources = Path(sys.argv[2]).read_text().splitlines()
+with TranslationPipeline(sys.argv[1], beam_size=2, batch_size=2, max_tokens=20) as pipeline:
+    results = pipeline.translate_batch(sources)
+    assert [r.source for r in results] == sources
+    Path("python.json").write_text(json.dumps([r.translation for r in results]))
+with TranslationPipeline(sys.argv[1], max_tokens=1) as pipeline:
+    try:
+        pipeline.translate(sources[0])
+    except ValueError as exc:
+        assert "max_tokens" in str(exc)
+    else:
+        raise AssertionError("Truncated output was returned as a complete translation")
+"""
+    subprocess.run(
+        [sys.executable, "-c", script, str(run_dir / "model/step_600"), str(SMOKE / "smoke/test.en")],
+        env=environment,
+        cwd=run_dir,
+        check=True,
+    )
+    assert json.loads((run_dir / "python.json").read_text()) == outputs

@@ -1,6 +1,5 @@
 """Translation-specific prompts and structure-preserving text jobs for the UI."""
 
-from collections import Counter
 from dataclasses import dataclass
 import json
 import re
@@ -8,11 +7,11 @@ from time import perf_counter
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
-from eole.utils.translation import PLACEHOLDER, TranslationRequest, translation_prompt
 
 from eole.predict.generator import GeneratorLM
 from eole.server.model import require_model
 from eole.server.ui_runtime import event
+from eole.utils.translation import TranslationRequest, check_placeholders, translation_prompt
 
 # Hy-MT2's documented language names; other models can configure their own list.
 LANGUAGES = [
@@ -241,8 +240,7 @@ class TranslationRoutes:
     def _checked_value(request: TranslationRequest, index, segment, value):
         """Strip a translated segment and verify it kept the source structure."""
         value = value.strip()
-        if Counter(PLACEHOLDER.findall(segment.text)) != Counter(PLACEHOLDER.findall(value)):
-            raise ValueError(f"Segment {index + 1} changed a placeholder or tag. Review it before exporting.")
+        check_placeholders(segment.text, value, index + 1)
         if request.format in ("srt", "vtt") and len(value.splitlines()) != len(segment.text.splitlines()):
             raise ValueError(f"Segment {index + 1} changed subtitle line count. Review or shorten the cue.")
         return value

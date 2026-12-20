@@ -1,11 +1,17 @@
 """Shared translation input validation and instruction formatting."""
 
+from collections import Counter
 import json
 import re
 
 from pydantic import BaseModel, Field
 
 PLACEHOLDER = re.compile(r"\{\{[^{}\n]+\}\}|\$\{[^{}\n]+\}|%(?:\d+\$)?[sdf]|</?[A-Za-z][^<>]*>")
+
+
+def check_placeholders(source, translation, segment):
+    if Counter(PLACEHOLDER.findall(source)) != Counter(PLACEHOLDER.findall(translation)):
+        raise ValueError(f"Segment {segment} changed a placeholder or tag. Review it before exporting.")
 
 
 class Term(BaseModel):

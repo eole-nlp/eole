@@ -1,0 +1,108 @@
+"""Public Python workflow tests without a GPU, network or optional scorers."""
+
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import pytest
+
+from eole import TranslationPipeline, TranslationResult
+from eole.predict import GeneratorLM
+
+CHECKPOINT = Path(__file__).parent / "test_model"
+
+
+@pytest.fixture
+def engine():
+    with patch("eole.translation.InferenceEnginePY") as factory:
+        model = factory.return_value
+        model.predictor.output_limit_reached = False
+        model.infer_list.return_value = (None, None, [["Bonjour"], ["Au revoir"]])
+        yield model
+
+
+def test_raw_batch_and_cleanup(engine):
+    with TranslationPipeline(CHECKPOINT) as pipeline:
+        results = pipeline.translate_batch(["Hello", "Goodbye"])
+        assert results == [TranslationResult("Hello", "Bonjour"), TranslationResult("Goodbye", "Au revoir")]
+        engine.infer_list.assert_called_once_with(["Hello", "Goodbye"])
+        assert pipeline.translate_batch([]) == []
+        with pytest.raises(ValueError, match="Fixed-direction"):
+            pipeline.translate("Hello", target_lang="French")
+    pipeline.close()
+    engine.terminate.assert_called_once()
+    with pytest.raises(RuntimeError, match="closed"):
+        pipeline.translate("Hello")
+
+
+def test_prompted_translation_scores_clean_text_once(engine, tmp_path):
+    for name in ("config.json", "vocab.json"):
+        (tmp_path / name).write_bytes((CHECKPOINT / name).read_bytes())
+    (tmp_path / "chat_template.jinja").write_text("USER: {{ messages[0].content }}")
+    scorer = Mock(higher_is_better=False)
+    scorer.score_segments.return_value = [2.4, 3.2]
+    with (
+        patch("eole.translation.get_infer_class", return_value=GeneratorLM),
+        patch("eole.translation.build_qe", return_value=scorer) as build,
+        TranslationPipeline(tmp_path, quality_model="qe", metric="EOLE-METRICX-QE") as pipeline,
+    ):
+        with pytest.raises(ValueError, match="target_lang"):
+            pipeline.translate("Hello")
+        with pytest.raises(ValueError, match="different"):
+            pipeline.translate("Hello", source_lang="English", target_lang="english")
+        results = pipeline.translate_batch(
+            ["Hello", "Goodbye"],
+            source_lang="English",
+            target_lang="French",
+            glossary={"Hello": "Bonjour"},
+            estimate_quality=True,
+        )
+        prompts = engine.infer_list.call_args.args[0]
+        assert prompts[0].startswith('USER: Reference the following translations:\n"Hello" translates to "Bonjour"')
+        assert "English" in prompts[0] and "French" in prompts[0]
+        assert prompts[0].endswith("Hello") and prompts[1].endswith("Goodbye")
+        build.assert_called_once()
+        scorer.score_segments.assert_called_once_with(["Bonjour", "Au revoir"], None, ["Hello", "Goodbye"])
+        assert results[0] == TranslationResult("Hello", "Bonjour", 2.4, "EOLE-METRICX-QE", False)
+        assert results[1].quality_score == 3.2
+        engine.infer_list.return_value = (None, None, [["Bonjour"]])
+        assert pipeline.translate("Hello", target_lang="French").quality_score is None
+        build.assert_called_once()
+
+
+@pytest.mark.parametrize("scores", [[], [float("nan"), 1], [1, float("inf")]])
+def test_invalid_quality_scores(engine, scores):
+    with patch("eole.translation.build_qe") as build, TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline:
+        build.return_value.score_segments.return_value = scores
+        with pytest.raises(ValueError, match="finite"):
+            pipeline.translate_batch(["Hello", "Goodbye"], estimate_quality=True)
+
+
+def test_validate_before_generation(engine):
+    with TranslationPipeline(CHECKPOINT) as pipeline:
+        for inputs in ("one", ["one", " "], [None]):
+            with pytest.raises(ValueError, match="nonempty"):
+                pipeline.translate_batch(inputs)
+        with pytest.raises(ValueError, match="quality_model"):
+            pipeline.translate("Hello", estimate_quality=True)
+        engine.infer_list.assert_not_called()
+
+
+def test_refuse_incomplete_outputs_before_scoring(engine):
+    with patch("eole.translation.build_qe") as build, TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline:
+        with pytest.raises(RuntimeError, match="one translation"):
+            pipeline.translate("Hello", estimate_quality=True)
+        engine.infer_list.return_value = (None, None, [["Bonjour"]])
+        with pytest.raises(ValueError, match="placeholder"):
+            pipeline.translate("Hello {{name}}", estimate_quality=True)
+        engine.predictor.output_limit_reached = True
+        with pytest.raises(ValueError, match="max_tokens"):
+            pipeline.translate("Hello", estimate_quality=True)
+        build.assert_not_called()
+
+
+def test_pinned_converted_model(engine):
+    with patch("eole.translation.resolve_preconverted_eole_hf_repo", return_value=str(CHECKPOINT)) as resolve:
+        with TranslationPipeline("org/converted", revision="a" * 40):
+            resolve.assert_called_once_with("org/converted", revision="a" * 40)
+        with pytest.raises(ValueError, match="revision"):
+            TranslationPipeline(CHECKPOINT, revision="a" * 40)
