@@ -214,6 +214,8 @@ class ParallelCorpus(object):
             # If `src` is a Hugging Face dataset identifier
             dataset = self._load_hf_dataset(self.src)
             for i, example in enumerate(dataset):
+                if self.id == CorpusName.INFER and (i // stride) % stride != offset:
+                    continue
                 sline = example.get(self.src.split("/")[-1])
                 tline = example.get(self.tgt.split("/")[-1]) if self.tgt is not None else None
                 if self.sco is not None:

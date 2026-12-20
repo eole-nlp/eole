@@ -1,17 +1,68 @@
 """Pytorch Distributed utils"""
 
+import logging
 import os
 import signal
 import math
 import pickle
 import torch.distributed
+from datetime import timedelta
 from typing import List, Any
+
+from eole.utils.logging import logger
 
 # Constants
 DEFAULT_BUFFER_SIZE = 10485760  # 10MB in bytes
 DEFAULT_MAX_GATHER_SIZE = 4096  # Max size for all_gather_list
 ENCODING_BASE = 255  # Base for size encoding (supports up to 65k)
 ENCODING_MODULO = 256
+
+
+def is_master(config, device_id: int) -> bool:
+    """Check if the current process is the master process."""
+    return config.gpu_ranks[device_id] == 0
+
+
+def multi_init(config, device_id: int) -> int:
+    """Initialize distributed process group.
+
+    Args:
+        config: Running configuration
+        device_id: Device ID for this process
+
+    Returns:
+        GPU rank of the initialized process
+    """
+    dist_init_method = "tcp://{master_ip}:{master_port}".format(
+        master_ip=config.master_ip, master_port=config.master_port
+    )
+    dist_world_size = config.world_size
+
+    torch.distributed.init_process_group(
+        backend=config.gpu_backend,
+        init_method=dist_init_method,
+        world_size=dist_world_size,
+        rank=config.gpu_ranks[device_id],
+        timeout=timedelta(seconds=config.timeout),
+        device_id=device_id,
+    )
+
+    gpu_rank = torch.distributed.get_rank()
+
+    if not is_master(config, device_id):
+        logger.setLevel(logging.WARNING)
+
+    return gpu_rank
+
+
+def cleanup_distributed(*, barrier=True):
+    """Cleanup distributed process group."""
+    import torch.distributed as dist
+
+    if dist.is_initialized():
+        if barrier:
+            dist.barrier()
+        dist.destroy_process_group()
 
 
 def all_reduce_and_rescale_tensors(tensors: List, rescale_denom: float, buffer_size: int = DEFAULT_BUFFER_SIZE):

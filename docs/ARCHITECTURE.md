@@ -93,20 +93,39 @@ Today `eole/bin/run/train.py` owns that launcher. `train_single.py` runs once
 gradient synchronization. COMET feature extraction and export currently
 require one process.
 
-`TranslationPipeline` currently supports one CPU process or one visible CUDA
-device. The native engine has parallel list and file paths, but list workers
-do not report output-limit metadata and data-parallel collection concatenates
-worker results. Before enabling distributed translation, verify these contracts:
+`InferenceEnginePY` delegates native multi-GPU requests to
+`eole/predict/parallel.py`, which owns the coordinator, inference workers
+and tensor-parallel bias preparation. Training starts each rank through
+`spawned_train` in `eole/utils/distributed_workers.py`. Both paths share
+process-group setup and cleanup in `eole/utils/distributed.py`.
+`eole/utils/tensor_parallel.py` provides the rank-zero broadcast used by
+decoding and model code.
 
-- For data parallelism, restore original input positions for predictions,
-  scores and completion metadata before quality estimation. Test uneven
-  batches, repeated inputs and fewer inputs than ranks.
-- For tensor parallelism, all ranks cooperate on the same examples. Return
-  one logical result per input. Verify the supported operations separately
-  for each backend. Native streaming and CT2 currently require one process.
-- For training, check data partitioning, gradient synchronization, checkpoint
-  ownership and resume across ranks. Test worker failures and cleanup in both
-  runtimes. Keep existing single-process restrictions explicit.
+Each inference worker receives its operation, input and settings together.
+The engine waits for every worker to load. A worker exception or
+disconnect aborts the group and raises an error identifying the rank.
+Create a new engine after a worker failure. Call `terminate()` in a
+`finally` block.
+
+- Data-parallel workers use the same corpus partition for list and file
+  prediction and scoring. With two workers, one reads rows 1, 2, 5, 6 and
+  the other reads 3, 4, 7, 8. The coordinator restores input order and keeps
+  each row's hypotheses, scores and estimates together. File-based quality
+  estimators that bypass the iterator cannot use this partition.
+- Tensor-parallel workers process the same input. Only rank zero contributes
+  the replicated output bias of row-parallel projections. The engine returns
+  rank zero's results once.
+- For decoder-only generation with right padding, the iterator groups
+  prompts of equal token length. This keeps the entire prompt in prefill
+  when partitioning changes its batch neighbours. Batches can be smaller
+  with varied prompt lengths. Left-padded generation and LM scoring keep
+  mixed-length batches.
+- `output_limit_reached` reports whether any worker reached the output limit
+  during the last text prediction. It is a request-level flag. Scoring
+  leaves it unchanged.
+
+`TranslationPipeline`, native streaming, CT2 and reranking still require
+one process. Distributed training has its own launcher and lifecycle.
 
 ## Package by package
 
@@ -361,7 +380,7 @@ mappings live in `bin/convert/convert_gguf.py`.
 
 These are real today. Listing them keeps the rest of this page trustworthy.
 
-- `utils/` imports `predict/` (via `distributed_workers.py`, `generate_utils.py`,
+- `utils/` imports `predict/` (via `generate_utils.py`,
   `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
   if you add to it.
 - `decoders/ensemble.py` contains `EnsembleModel`, which is a *model*, not a

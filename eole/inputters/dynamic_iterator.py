@@ -4,7 +4,7 @@ from collections import Counter
 from itertools import cycle
 
 import torch
-from eole.constants import CorpusTask
+from eole.constants import CorpusTask, ModelType
 from eole.inputters.text_corpus import get_corpora, build_corpora_iters
 from eole.inputters.text_utils import (
     text_sort_key,
@@ -30,8 +30,6 @@ def _resolve_numericalizer_model_type(model_config):
     For those models we therefore use ``ModelType.DECODER`` semantics so the
     Numericalizer mirrors the decoder-only numericalization path.
     """
-    from eole.constants import ModelType
-
     encoder = getattr(model_config, "encoder", None)
     encoder_type = getattr(encoder, "encoder_type", None)
     if encoder_type == "vision":
@@ -500,7 +498,17 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         max_len = 0
         seen = set()
 
+        # A right-padded LM splits longer prompts at the shortest prompt
+        # and treats the suffix as a forced generation prefix. That changes
+        # its output when sharding changes neighbours. Inputs are already
+        # sorted by length, so keep complete prompts together for generation.
+        group_prompts = self.task == CorpusTask.INFER and self.model_type == ModelType.DECODER and not self.left_pad
         for example, index in data:
+            if group_prompts and minibatch and example.get("tgt") is None and len(example["src"]["src_ids"]) != max_len:
+                yield minibatch
+                minibatch = []
+                max_len = 0
+
             # assert isinstance(example["src"]["src"], list), "Example is not tokenized"
             src_text = " ".join(example["src"]["src"])
 
