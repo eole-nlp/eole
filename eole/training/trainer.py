@@ -9,6 +9,7 @@ from typing import List, Optional, Tuple, Dict, Any
 
 import eole.utils
 from eole.config.training import TrainingConfig
+from eole.training.events import TrainingProgress
 from eole.training.parallel import broadcast_stop, mean_batch_count
 from eole.utils.distributed import all_reduce_and_rescale_tensors
 from eole.utils.loss import LossCompute
@@ -250,6 +251,7 @@ class Trainer:
         save_checkpoint_steps: int = 5000,
         valid_iter=None,
         valid_steps: int | list[int] | set[int] = 10000,
+        on_progress=None,
     ):
         """Main training loop.
 
@@ -269,6 +271,8 @@ class Trainer:
         self._start_report_manager(start_time=total_stats.start_time)
         clear_gpu_cache()
 
+        self.stopped_early = False
+        first_step = self.optim.training_step
         for i, (batches, normalization) in enumerate(self._accum_batches(train_iter)):
             step = self.optim.training_step
 
@@ -281,10 +285,14 @@ class Trainer:
                 # Divide by the mean count to normalize the global sum once.
                 normalization = mean_batch_count(normalization, torch.cuda.current_device())
 
+            if on_progress is not None:
+                learning_rate = self.optim.learning_rate()
+
             # Core training step (overridable by subclasses)
             self._train_step(batches, normalization, total_stats, report_stats, step=step)
-            if self.optim.training_step > step:
-                self._maybe_clear_device_cache(step)
+            if self.optim.training_step == step:
+                continue
+            self._maybe_clear_device_cache(step)
 
             # Update moving average
             if self.config.average_decay > 0 and i % self.config.average_every == 0:
@@ -315,9 +323,18 @@ class Trainer:
                 # Check early stopping
                 stop = self._should_stop_early(valid_stats, step)
 
+            if on_progress is not None and self.gpu_rank <= 0:
+                ppl = (
+                    valid_stats.ppl()
+                    if valid_stats is not None and valid_stats.n_tokens and self.batch_objective is None
+                    else None
+                )
+                on_progress(TrainingProgress(step, train_steps or None, learning_rate, ppl))
+
             if validation_due and self.n_gpu > 1 and self.earlystopper is not None:
                 stop = broadcast_stop(stop, torch.cuda.current_device())
             if stop:
+                self.stopped_early = True
                 break
 
             # Save checkpoint
@@ -328,9 +345,9 @@ class Trainer:
             if train_steps > 0 and step >= train_steps:
                 break
 
-        # Final checkpoint
-        if self.model_saver is not None:
-            self.model_saver.save(step, moving_average=self.moving_average)
+        # A skipped update must never publish an uncompleted step.
+        if self.model_saver is not None and self.optim.training_step > first_step:
+            self.model_saver.save(self.optim.training_step - 1, moving_average=self.moving_average)
 
         return total_stats
 

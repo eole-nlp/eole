@@ -257,8 +257,12 @@ one process. Distributed training has its own launcher and lifecycle.
 
 `eole/api/`
 : Import `TranslationPipeline`, `TranslationResult`, `TranslatedDocument`
-  and `translate_subtitles` from `eole.api`. The top-level `eole` package also
-  exposes the first two lazily. See the [translation recipe](../recipes/translation/python.md).
+  and `translate_subtitles` from `eole.api`. See the [translation recipe](../recipes/translation/python.md).
+  `TrainingPipeline` validates independent recipe copies and delegates to
+  `eole.training.train`. The training runtime delivers progress from rank zero
+  to the parent process. The top-level `eole` package lazily exposes both
+  pipelines, their results and `TrainingProgress`. See the
+  [training recipe](../recipes/wmt17/python.md).
 
 `eole/inference_engine.py`
 : The façade the hosts actually call. `InferenceEnginePY` drives `eole/predict/`;

@@ -24,7 +24,7 @@ EOLE_COMPILE_MODE = os.environ.get("EOLE_COMPILE_MODE", "2")
 
 def __getattr__(name):
     # Keep version checks and CLI discovery independent of inference imports.
-    if name in {"TranslationPipeline", "TranslationResult"}:
+    if name in {"TranslationPipeline", "TranslationResult", "TrainingPipeline", "TrainingProgress", "TrainingResult"}:
         from eole import api
 
         return getattr(api, name)

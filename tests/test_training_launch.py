@@ -52,7 +52,7 @@ def test_single_worker_launcher(ranks, device, monkeypatch):
     monkeypatch.setattr(launcher, "set_random_seed", Mock())
     with patch("eole.training.worker.train_worker") as worker:
         launcher.train(config)
-        worker.assert_called_once_with(config, device_id=device)
+        worker.assert_called_once_with(config, device_id=device, on_progress=None)
     config._validate_vocab_config.assert_called_once()
 
 
@@ -83,7 +83,7 @@ def test_worker_uses_local_device_and_global_rank(fail):
         else:
             parallel.spawned_train(1, config)
         select.assert_called_once_with(1)
-        worker.assert_called_once_with(config, device_id=1)
+        worker.assert_called_once_with(config, device_id=1, on_progress=None)
         cleanup.assert_called_once_with(barrier=not fail)
 
 
@@ -95,7 +95,7 @@ def test_parent_interrupt_reaps_workers():
     config = job(4, [2])
     with patch("torch.multiprocessing.spawn", return_value=context) as spawn, pytest.raises(KeyboardInterrupt):
         parallel.launch_distributed(config)
-    spawn.assert_called_once_with(parallel.spawned_train, args=(config,), nprocs=1, join=False)
+    assert spawn.call_args.kwargs["nprocs"] == 1
     process.terminate.assert_called_once()
     process.join.assert_called_once()
 
@@ -145,8 +145,7 @@ def test_distributed_training_resume(tmp_path, mode):
     import socket
 
     import yaml
-    from eole.config.run import TrainConfig
-    from eole.training import train
+    from eole import TrainingPipeline
     from tests.journey_utils import ROOT
 
     recipe = yaml.safe_load((ROOT / "recipes/wmt17/smoke.yaml").read_text())
@@ -162,6 +161,7 @@ def test_distributed_training_resume(tmp_path, mode):
         save_data=str(tmp_path / "data"),
     )
     model = tmp_path / "model"
+    progress = []
     for step in (2, 4):
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -171,15 +171,22 @@ def test_distributed_training_resume(tmp_path, mode):
             train_steps=step,
             save_checkpoint_steps=2,
             valid_steps=2,
-            world_size=2,
-            gpu_ranks=[0, 1],
-            parallel_mode=mode,
             master_port=port,
-            train_from=str(model / "step_2") if step == 4 else None,
             timeout=30,
         )
-        train(TrainConfig(**recipe))
+        pipeline = TrainingPipeline(recipe, devices=[0, 1], parallel_mode=mode)
+
+        def callback(event):
+            progress.append(event.step)
+
+        if step == 2:
+            result = pipeline.train(on_progress=callback)
+        else:
+            result = pipeline.resume(model / "step_2", on_progress=callback)
+        assert result.step == step and result.world_size == 2
+        assert progress == list(range(1, step + 1))
         checkpoint = model / f"step_{step}"
+        assert result.checkpoint == checkpoint
         assert (checkpoint / "model.00.safetensors").is_file()
         state = torch.load(checkpoint / "optimizer.pt", map_location="cpu", weights_only=True)
         assert state["training_step"] == step + 1

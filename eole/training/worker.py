@@ -3,6 +3,7 @@
 import torch
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Optional, Tuple, Dict, Any
 from eole.utils.logging import init_logger, logger
 from eole.config.run import TrainConfig
@@ -18,6 +19,7 @@ from eole.inputters.text_corpus import save_transformed_sample
 from eole.models.model_saver import get_metadata
 from eole.utils.optimizers import Optimizer
 from eole.utils.misc import set_random_seed, configure_cuda_backends
+from eole.training.events import TrainingResult
 from eole.training.parallel import data_partition
 from eole.training.trainer import build_trainer
 from eole.models.model_saver import build_model_saver
@@ -175,7 +177,7 @@ def configure_process(config: TrainConfig, device_id: int):
     set_random_seed(config.seed, device_id >= 0)
 
 
-def train_worker(config: TrainConfig, device_id: int):
+def train_worker(config: TrainConfig, device_id: int, on_progress=None):
     """Start training on `device_id`."""
     configure_process(config, device_id)
     if device_id == -1 or config.training.gpu_ranks[device_id] == 0:
@@ -197,7 +199,9 @@ def train_worker(config: TrainConfig, device_id: int):
         schedule = config.training.valid_steps
         validation = set(range(schedule, steps, schedule) if isinstance(schedule, int) else schedule)
         validation.add(steps)
-        return _run_training(config, trainer, train_iter, valid_iter, validation, save_checkpoint_steps=0)
+        return _run_training(
+            config, trainer, train_iter, valid_iter, validation, save_checkpoint_steps=0, on_progress=on_progress
+        )
 
     # Initialize training components
     initializer = TrainingInitializer(config)
@@ -245,13 +249,14 @@ def train_worker(config: TrainConfig, device_id: int):
         device_id=device_id,
     )
 
-    _run_training(
+    return _run_training(
         context.config,
         trainer,
         train_iter,
         valid_iter,
         context.config.training.valid_steps,
         context.config.training.save_checkpoint_steps,
+        on_progress=on_progress,
     )
 
 
@@ -267,17 +272,26 @@ def _build_model_trainer(context: TrainingContext, device_id: int, model):
     return build_trainer(context.config, device_id, model, context.vocabs, optim, model_saver=model_saver)
 
 
-def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_checkpoint_steps):
+def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_checkpoint_steps, on_progress=None):
     _log_training_start(config.training)
     train_steps = _calculate_train_steps(config.training.train_steps, config.training.single_pass)
     try:
+        if train_steps > 0 and trainer.optim.training_step > train_steps:
+            raise ValueError(f"train_steps must exceed the completed step {trainer.optim.training_step - 1}")
         trainer.train(
             train_iter,
             train_steps,
             save_checkpoint_steps=save_checkpoint_steps,
             valid_iter=valid_iter,
             valid_steps=valid_steps,
+            on_progress=on_progress,
         )
+        step = trainer.optim.training_step - 1
+        output = Path(config.training.model_path)
+        checkpoint = None
+        if config.training.comet_data is None and trainer.model_saver.last_saved_step == step:
+            checkpoint = output / f"step_{step}"
+        return TrainingResult(step, output, checkpoint, trainer.stopped_early, config.training.world_size)
     finally:
         trainer.report_manager.close()
 
