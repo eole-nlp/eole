@@ -3,6 +3,7 @@
 import torch
 import torch.distributed as dist
 
+from eole.training.events import TrainingResult
 from eole.utils.distributed import cleanup_distributed, multi_init
 
 
@@ -27,7 +28,7 @@ def broadcast_stop(stop, device):
     return decision.item()
 
 
-def spawned_train(device_id, config):
+def spawned_train(device_id, config, sender=None, report_progress=False):
     """Initialize one local device and propagate failures to the parent."""
     from eole.training.worker import train_worker
 
@@ -42,22 +43,51 @@ def spawned_train(device_id, config):
             seed = torch.randint(1, 2**31, (1,), device=device_id)
             dist.broadcast(seed, src=0)
             config.seed = seed.item()
-        train_worker(config, device_id=device_id)
+        # Only the local leader writes to the pipe. Keep the user's
+        # callback in the launching process, outside the pickled arguments.
+        leader = min(config.training.gpu_ranks)
+        notify = sender.send if rank == 0 and report_progress else None
+        result = train_worker(config, device_id=device_id, on_progress=notify)
+        if rank == leader and sender is not None:
+            sender.send(result)
         completed = True
     except Exception as exc:
         raise RuntimeError(f"Training rank {rank} on local device {device_id} failed") from exc
     finally:
+        if sender is not None:
+            sender.close()
         cleanup_distributed(barrier=completed)
 
 
-def launch_distributed(config):
-    """Let PyTorch supervise local ranks and propagate worker tracebacks."""
-    context = torch.multiprocessing.spawn(
-        spawned_train, args=(config,), nprocs=len(config.training.gpu_ranks), join=False
-    )
+def launch_distributed(config, *, on_progress=None):
+    """Supervise workers while delivering rank-zero events in the parent."""
+    reader, sender = torch.multiprocessing.get_context("spawn").Pipe(duplex=False)
+    with reader, sender:
+        context = torch.multiprocessing.spawn(
+            spawned_train,
+            args=(config, sender, on_progress is not None),
+            nprocs=len(config.training.gpu_ranks),
+            join=False,
+        )
+        return _collect(context, reader, on_progress)
+
+
+def _collect(context, reader, on_progress):
+    result = None
     try:
-        while not context.join():
-            pass
+        # Drain the pipe during training, including while a worker is exiting.
+        # The parent keeps its sender until all workers are joined, so poll()
+        # never mistakes an EOF for a queued message.
+        while True:
+            done = context.join(timeout=0.05)
+            while reader.poll():
+                event = reader.recv()
+                if isinstance(event, TrainingResult):
+                    result = event
+                else:
+                    on_progress(event)
+            if done:
+                return result
     except BaseException:
         # spawn handles worker failures. A parent interrupt can also end join.
         for process in context.processes:

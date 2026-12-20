@@ -32,6 +32,13 @@ Native scorers
 Trainer
 -------
 
+.. autoclass:: eole.api.TrainingPipeline
+    :members:
+
+.. autoclass:: eole.api.TrainingProgress
+
+.. autoclass:: eole.api.TrainingResult
+
 .. autofunction:: eole.training.train
 
 .. autoclass:: eole.training.trainer.Trainer

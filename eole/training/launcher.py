@@ -31,18 +31,18 @@ def validate_training(config: TrainConfig):
     config._validate_vocab_config()
 
 
-def train(config: TrainConfig):
+def train(config: TrainConfig, *, on_progress=None):
     """Run one training job on CPU, one GPU or the configured distributed ranks."""
     validate_training(config)
     init_logger(config.log_file)
     set_random_seed(config.seed, False)
     _log_training_summary(config)
     if config.training.world_size > 1:
-        return launch_distributed(config)
+        return launch_distributed(config, on_progress=on_progress)
 
     from eole.training.worker import train_worker
 
-    return train_worker(config, device_id=0 if config.training.gpu_ranks else -1)
+    return train_worker(config, device_id=0 if config.training.gpu_ranks else -1, on_progress=on_progress)
 
 
 def _log_training_summary(config: TrainConfig):

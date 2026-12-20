@@ -50,6 +50,9 @@ shared `vocab.txt`. Vocabulary and BPE learning use training data only.
 
 ### 2. Train and save a checkpoint
 
+For Python training, see [train, monitor and resume from Python](python.md).
+For the CLI workflow, run the following command.
+
 ```bash
 eole train -c recipes/wmt17/smoke.yaml
 ```
