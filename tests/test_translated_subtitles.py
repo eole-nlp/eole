@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from eole import TranslationResult
-from eole.subtitles import translate_subtitles
+from eole.api import translate_subtitles
 
 
 def test_translate_only_speech_preserve_timing():

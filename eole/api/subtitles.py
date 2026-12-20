@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 from html import escape
 from typing import Literal
 
-from eole.translation import TranslationPipeline
+from .translation import TranslationPipeline
 
 
 def _milliseconds(value, index):

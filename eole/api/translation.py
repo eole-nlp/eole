@@ -1,7 +1,6 @@
 """In-process translation using converted Eole text checkpoints."""
 
 from dataclasses import dataclass
-import gc
 import math
 import os
 from pathlib import Path
@@ -12,9 +11,9 @@ from eole.inference_engine import InferenceEnginePY
 from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf_repo
 from eole.predict import GeneratorLM, Translator, get_infer_class
 from eole.predict.rerank import build_qe
+from eole.predict.translation_utils import TranslationRequest, check_placeholders, translation_prompt
 from eole.utils.chat_template import render_chat_template
-from eole.utils.misc import clear_gpu_cache
-from eole.utils.translation import Document, TranslationRequest, check_placeholders, translation_prompt
+from eole.utils.documents import Document
 
 
 @dataclass(frozen=True)
@@ -123,14 +122,7 @@ class TranslationPipeline:
         """Stop the engine and release its model references."""
         if self._engine is not None:
             engine, self._engine = self._engine, None
-            engine.terminate()
-            # Some modules store bound forward methods, forming cycles that
-            # retain weights until a later Python collection. Free them before
-            # another model is loaded, as the serving unload path does.
-            del engine
-            gc.collect()
-            if self._config.gpu_ranks:
-                clear_gpu_cache()
+            engine.terminate(release_weights=True)
 
     def translate(self, text: str, **options) -> TranslationResult:
         """Translate one segment with the same options as translate_batch."""
@@ -211,7 +203,7 @@ class TranslationPipeline:
                 raise ValueError("Fixed-direction models take raw text without language or glossary instructions")
             inputs = list(texts)
         _, _, groups = self._engine.infer_list(inputs)
-        if self._engine.predictor.output_limit_reached:
+        if self._engine.output_limit_reached:
             raise ValueError("Translation reached max_tokens. Increase the limit or split the source segments.")
         if len(groups) != len(texts) or any(len(group) != 1 for group in groups):
             raise RuntimeError("Expected one translation per input segment")

@@ -13,9 +13,9 @@ CHECKPOINT = Path(__file__).parent / "test_model"
 
 @pytest.fixture
 def engine():
-    with patch("eole.translation.InferenceEnginePY") as factory:
+    with patch("eole.api.translation.InferenceEnginePY") as factory:
         model = factory.return_value
-        model.predictor.output_limit_reached = False
+        model.output_limit_reached = False
         model.infer_list.return_value = (None, None, [["Bonjour"], ["Au revoir"]])
         yield model
 
@@ -29,7 +29,7 @@ def test_raw_batch_and_cleanup(engine):
         with pytest.raises(ValueError, match="Fixed-direction"):
             pipeline.translate("Hello", target_lang="French")
     pipeline.close()
-    engine.terminate.assert_called_once()
+    engine.terminate.assert_called_once_with(release_weights=True)
     with pytest.raises(RuntimeError, match="closed"):
         pipeline.translate("Hello")
 
@@ -41,8 +41,8 @@ def test_prompted_translation_scores_clean_text_once(engine, tmp_path):
     scorer = Mock(higher_is_better=False)
     scorer.score_segments.return_value = [2.4, 3.2]
     with (
-        patch("eole.translation.get_infer_class", return_value=GeneratorLM),
-        patch("eole.translation.build_qe", return_value=scorer) as build,
+        patch("eole.api.translation.get_infer_class", return_value=GeneratorLM),
+        patch("eole.api.translation.build_qe", return_value=scorer) as build,
         TranslationPipeline(tmp_path, quality_model="qe", metric="EOLE-METRICX-QE") as pipeline,
     ):
         with pytest.raises(ValueError, match="target_lang"):
@@ -71,7 +71,10 @@ def test_prompted_translation_scores_clean_text_once(engine, tmp_path):
 
 @pytest.mark.parametrize("scores", [[], [float("nan"), 1], [1, float("inf")]])
 def test_invalid_quality_scores(engine, scores):
-    with patch("eole.translation.build_qe") as build, TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline:
+    with (
+        patch("eole.api.translation.build_qe") as build,
+        TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline,
+    ):
         build.return_value.score_segments.return_value = scores
         with pytest.raises(ValueError, match="finite"):
             pipeline.translate_batch(["Hello", "Goodbye"], estimate_quality=True)
@@ -88,20 +91,23 @@ def test_validate_before_generation(engine):
 
 
 def test_refuse_incomplete_outputs_before_scoring(engine):
-    with patch("eole.translation.build_qe") as build, TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline:
+    with (
+        patch("eole.api.translation.build_qe") as build,
+        TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline,
+    ):
         with pytest.raises(RuntimeError, match="one translation"):
             pipeline.translate("Hello", estimate_quality=True)
         engine.infer_list.return_value = (None, None, [["Bonjour"]])
         with pytest.raises(ValueError, match="placeholder"):
             pipeline.translate("Hello {{name}}", estimate_quality=True)
-        engine.predictor.output_limit_reached = True
+        engine.output_limit_reached = True
         with pytest.raises(ValueError, match="max_tokens"):
             pipeline.translate("Hello", estimate_quality=True)
         build.assert_not_called()
 
 
 def test_pinned_converted_model(engine):
-    with patch("eole.translation.resolve_preconverted_eole_hf_repo", return_value=str(CHECKPOINT)) as resolve:
+    with patch("eole.api.translation.resolve_preconverted_eole_hf_repo", return_value=str(CHECKPOINT)) as resolve:
         with TranslationPipeline("org/converted", revision="a" * 40):
             resolve.assert_called_once_with("org/converted", revision="a" * 40)
         with pytest.raises(ValueError, match="revision"):
@@ -110,7 +116,10 @@ def test_pinned_converted_model(engine):
 
 def test_document_scores_json_values_in_order(engine):
     source = '{"hello": "Hello", "meta": [12, true, "Goodbye"], "blank": ""}'
-    with patch("eole.translation.build_qe") as build, TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline:
+    with (
+        patch("eole.api.translation.build_qe") as build,
+        TranslationPipeline(CHECKPOINT, quality_model="qe") as pipeline,
+    ):
         build.return_value.score_segments.return_value = [0.8, 0.6]
         doc = pipeline.translate_document(source, format="json", estimate_quality=True)
         assert doc.translation == '{"hello": "Bonjour", "meta": [12, true, "Au revoir"], "blank": ""}'
@@ -128,18 +137,39 @@ def test_document_preserves_subtitle_metadata_and_rejects_line_changes(engine):
             pipeline.translate_document(original, format="vtt")
 
 
+def test_public_api_exports():
+    from eole import api
+
+    assert api.TranslationPipeline is TranslationPipeline
+    assert api.TranslationResult is TranslationResult
+    assert callable(api.translate_subtitles)
+
+
 def test_close_releases_cyclic_weights_before_reloading():
     import weakref
+    from types import SimpleNamespace
+    from eole.inference_engine import InferenceEnginePY
 
-    class Engine:
-        def __init__(self, config):
-            self.layer = Mock()
-            self.layer.cycle = self.layer
+    class Layer:
+        pass
 
-        def terminate(self):
+    engine = InferenceEnginePY.__new__(InferenceEnginePY)
+    engine.config = SimpleNamespace(world_size=1, gpu_ranks=[])
+    engine.predictor = SimpleNamespace(model=Layer(), output_limit_reached=True)
+    engine.predictor.model.cycle = engine.predictor.model
+    layer = weakref.ref(engine.predictor.model)
+    assert engine.output_limit_reached
+    with patch("eole.api.translation.InferenceEnginePY", return_value=engine):
+        with TranslationPipeline(CHECKPOINT):
             pass
+    assert layer() is None
 
-    with patch("eole.translation.InferenceEnginePY", Engine):
-        with TranslationPipeline(CHECKPOINT) as pipeline:
-            layer = weakref.ref(pipeline._engine.layer)
-        assert layer() is None
+
+def test_parallel_limit_metadata_is_not_silently_assumed():
+    from types import SimpleNamespace
+    from eole.inference_engine import InferenceEnginePY
+
+    engine = InferenceEnginePY.__new__(InferenceEnginePY)
+    engine.config = SimpleNamespace(world_size=2)
+    with pytest.raises(NotImplementedError, match="metadata"):
+        _ = engine.output_limit_reached

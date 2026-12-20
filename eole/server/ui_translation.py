@@ -9,7 +9,8 @@ from fastapi.responses import StreamingResponse
 from eole.predict.generator import GeneratorLM
 from eole.server.model import require_model
 from eole.server.ui_runtime import event
-from eole.utils.translation import Document, TranslationRequest, check_placeholders, translation_prompt
+from eole.predict.translation_utils import TranslationRequest, check_placeholders, translation_prompt
+from eole.utils.documents import Document
 
 # Hy-MT2's documented language names; other models can configure their own list.
 LANGUAGES = [

@@ -1,8 +1,11 @@
 # Translate and score text in Python
 
-Use `TranslationPipeline` for one sentence, a batch or a document. It loads a
+Import `TranslationPipeline` from `eole.api` or use the shortcut
+`from eole import TranslationPipeline`. Use it for one sentence, a batch or a document. It loads a
 converted Eole checkpoint in the current Python process. Use a context manager
 to reuse the weights and close the engine when finished. Use one caller at a time.
+The pipeline runs in one process on CPU or the first visible CUDA device.
+It does not distribute a batch or split a model across devices.
 
 From the root of a checkout containing this API, install with
 `EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e .`. The GPU examples assume
@@ -134,8 +137,7 @@ release the speech model before loading the translation model.
 import json
 import os
 from pathlib import Path
-from eole import TranslationPipeline
-from eole.subtitles import translate_subtitles
+from eole.api import TranslationPipeline, translate_subtitles
 
 record = json.loads(Path("clip.jsonl").read_text(encoding="utf-8"))
 with TranslationPipeline(os.environ["HY_MT2_MODEL"], device="cuda") as pipeline:
