@@ -689,6 +689,7 @@ class Inference(object):
         self.warmup_time = []
         self.decode_timings = []
 
+        self.output_limit_reached = False
         bucket_predictions = []
         prev_idx = 0
         src_tokens = 0
@@ -702,6 +703,10 @@ class Inference(object):
             if self._needs_retranslation(batch):
                 predictions = self._retranslate(predictions, batch, prediction_builder, attn_debug)
 
+            # PredictionBuilder has removed terminal EOS. Count model tokens
+            # before reverse transforms turn them into text.
+            if any(len(p.pred_sents[0]) >= self.max_length for p in predictions):
+                self.output_limit_reached = True
             bucket_predictions += predictions
 
             if not isinstance(infer_iter, list) and len(bucket_predictions) >= infer_iter.bucket_size:

@@ -9,6 +9,7 @@ below for the model, commands, and expected output.
 
 | Workflow | Recipe |
 |---|---|
+| Translate and score text, documents and speech subtitles | [Python translation API](translation/python.md) |
 | Direct inference from a supported Hugging Face model ID | [HF inference](hf/README.md) |
 | Browser Chat, translation, OCR, RAG, and benchmarks | [Local workspace](ui/README.md) |
 | Deploy the workspace on a rented GPU with authentication | [RunPod deployment](runpod/README.md) |

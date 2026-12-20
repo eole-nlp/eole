@@ -20,3 +20,12 @@ EOLE_COMPILE_MODE = os.environ.get("EOLE_COMPILE_MODE", "2")
 # Mode = 1 : Decoder Level - cudagraphs False
 # Mode = 2 : Decoder Layer Level - cudagraphs True
 # Mode = 3 : Decoder Layer Level - cudagraphs False
+
+
+def __getattr__(name):
+    # Keep version checks and CLI discovery independent of inference imports.
+    if name in {"TranslationPipeline", "TranslationResult"}:
+        from eole import api
+
+        return getattr(api, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

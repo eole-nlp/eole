@@ -13,10 +13,9 @@ generated: edit it when the layout changes, the same way you would edit
 
 ## The layers
 
-Eole is a training and inference toolkit that runs the same model definitions in
-three very different hosts: a CLI training loop, a CLI inference loop, and a
-FastAPI server. The layering exists so those three hosts share model code without
-sharing control flow.
+The Python API, CLI and HTTP server are entry points into shared training
+and inference code. An entry point translates a caller's intent into a task.
+The runtime decides how to execute that task on the available devices.
 
 | # | Layer | Packages | Owns |
 |---|---|---|---|
@@ -24,8 +23,8 @@ sharing control flow.
 | 2 | Blocks | `eole/modules/`, `eole/decoders/`, `eole/encoders/`, `eole/adapters/` | `nn.Module`s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors. |
 | 3 | Model | `eole/models/` | Assembles blocks into a model, loads checkpoints, exposes `for_training` / `for_inference`. |
 | 4 | Data and metrics | `eole/inputters/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
-| 5 | Decoding | `eole/predict/`, `eole/inference_engine.py` | Search strategies, batching, streaming, the two engine façades. |
-| 6 | Hosts | `eole/trainer.py`, `eole/train_single.py`, `eole/trainer_rl.py`, `eole/comet_training.py`, `eole/bin/`, `eole/server/` | Training loop; CLI; HTTP server. |
+| 5 | Execution | `eole/inference_engine.py`, `eole/predict/`, `eole/trainer.py`, `eole/train_single.py`, `eole/trainer_rl.py`, `eole/comet_training.py` | Inference engines, decoding, per-process training, optimization and objectives. |
+| 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
 | — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture, caches, loss and optimizers. |
 
@@ -36,12 +35,11 @@ is exactly why it is the hardest package to keep honest — see the deviations.
 ## Import direction
 
 ```
-   eole/bin/        eole/server/        trainer*.py       layer 6 - hosts
-          \             /                   /
-           v           v                   v
-        eole/inference_engine.py ---> eole/predict/      layer 5 - decoding
-                       \                  /
-                        v                v
+   Interface (layer 6)                Execution (layer 5)
+   Inference: api/, bin/, server/  →  inference_engine.py  →  predict/
+   Training:  bin/run/train.py     →  train_single.py      →  trainer.py
+
+   Both paths use inputters/, transforms/ and scorers/    layer 4 - data
                         eole/models/                    layer 3 - assembly
                           /        \
                          v          v
@@ -61,9 +59,54 @@ Rules worth preserving, because each one has a concrete cost when broken:
 |---|---|---|
 | `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Holds |
 | `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Holds |
-| `server/` and `bin/` own process lifecycle and host-specific I/O | Keeps the model library reusable across hosts | Partly — see deviations |
+| Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Partly — see deviations |
 | `models/` never imports `bin/` | A library must not depend on its CLI | Holds |
 | `utils/` imports only stdlib + `config` + `constants` | Everything imports `utils/`; upward imports there create cycles | **Violated** in several modules |
+
+## Where does a new feature go?
+
+| Responsibility | Owner |
+| --- | --- |
+| Public Python parameters, result types, workflow composition and context managers | `eole/api/` |
+| Backend execution, batching, streaming, worker startup, result collection and shutdown | `eole/inference_engine.py` and its runtime helpers |
+| Search, token limits, prompt construction and placeholder checks | `eole/predict/` |
+| Parsing and reconstructing documents independently of the model | `eole/utils/documents.py` |
+| HTTP admission, deadlines, request queues, SSE and workspace state | `eole/server/` |
+| Flags, configuration files and shell output | `eole/bin/` |
+
+For example, `TranslationPipeline` requests one translation per segment,
+checks for incomplete results, optionally scores clean source and target
+pairs, and reconstructs the document. The engine executes the batch and
+reports whether the output limit was reached. A pipeline can request weight
+release when it closes. The engine owns worker shutdown and memory cleanup.
+The workspace reuses prompt and document helpers directly so it can retain
+its own streaming and cancellation lifecycle.
+
+### Distributed execution
+
+Keep topology and synchronization below the public workflow. A caller may
+request a supported execution mode. The runtime validates it before loading
+weights and owns rank assignment, process groups, worker errors and shutdown.
+A future Python training entry point and the CLI should share one launcher.
+Today `eole/bin/run/train.py` owns that launcher. `train_single.py` runs once
+**per process**, including each rank of a distributed run. The trainer owns
+gradient synchronization. COMET feature extraction and export currently
+require one process.
+
+`TranslationPipeline` currently supports one CPU process or one visible CUDA
+device. The native engine has parallel list and file paths, but list workers
+do not report output-limit metadata and data-parallel collection concatenates
+worker results. Before enabling distributed translation, verify these contracts:
+
+- For data parallelism, restore original input positions for predictions,
+  scores and completion metadata before quality estimation. Test uneven
+  batches, repeated inputs and fewer inputs than ranks.
+- For tensor parallelism, all ranks cooperate on the same examples. Return
+  one logical result per input. Verify the supported operations separately
+  for each backend. Native streaming and CT2 currently require one process.
+- For training, check data partitioning, gradient synchronization, checkpoint
+  ownership and resume across ranks. Test worker failures and cleanup in both
+  runtimes. Keep existing single-process restrictions explicit.
 
 ## Package by package
 
@@ -184,6 +227,11 @@ Rules worth preserving, because each one has a concrete cost when broken:
   Aligners convert frames to absolute time; the formatter never shifts timestamps.
   `continuous*.py` are the continuous-batching
   runners; `streamer.py` pushes tokens out while decoding.
+
+`eole/api/`
+: Import `TranslationPipeline`, `TranslationResult`, `TranslatedDocument`
+  and `translate_subtitles` from `eole.api`. The top-level `eole` package also
+  exposes the first two lazily. See the [translation recipe](../recipes/translation/python.md).
 
 `eole/inference_engine.py`
 : The façade the hosts actually call. `InferenceEnginePY` drives `eole/predict/`;

@@ -610,8 +610,15 @@ class InferenceEnginePY(InferenceEngine):
 
         return self._aggregate_inference_results(scores, estims, preds)
 
-    def terminate(self):
-        """Terminate all worker processes and the inference thread pool."""
+    @property
+    def output_limit_reached(self) -> bool:
+        """Whether the last local text prediction reached its output limit."""
+        if self.config.world_size > 1:
+            raise NotImplementedError("Parallel workers do not return output-limit metadata")
+        return getattr(self.predictor, "output_limit_reached", False)
+
+    def terminate(self, *, release_weights=False):
+        """Stop workers and optionally release the local predictor before returning."""
         if getattr(self, "continuous", None) is not None:
             self.continuous.close()
             self.continuous = None
@@ -622,6 +629,17 @@ class InferenceEnginePY(InferenceEngine):
             runtime = getattr(getattr(getattr(self, "predictor", None), "model", None), "_expert_runtime", None)
             if runtime is not None:
                 runtime.close()
+            if release_weights:
+                # Modules can store bound forward methods that form cycles.
+                # Drop the predictor before collecting, so another model can load.
+                import gc
+                from eole.utils.misc import clear_gpu_cache
+
+                self.predictor = None
+                del runtime
+                gc.collect()
+                if self.config.gpu_ranks:
+                    clear_gpu_cache()
             return
 
         # Ask workers to stop
