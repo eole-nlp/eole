@@ -6,7 +6,7 @@ option instead of raising ``IndexError`` when training starts.
 """
 
 from eole.config.training import TrainingConfig
-from eole.trainer import ScheduledParameter
+from eole.training.trainer import ScheduledParameter
 
 SCHEDULES = {
     "accum_count": [1],

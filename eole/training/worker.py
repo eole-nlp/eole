@@ -1,5 +1,4 @@
-#!/usr/bin/env python
-"""Training on a single process."""
+"""Build the training state and run the loop once per process."""
 
 import torch
 import sys
@@ -19,7 +18,8 @@ from eole.inputters.text_corpus import save_transformed_sample
 from eole.models.model_saver import get_metadata
 from eole.utils.optimizers import Optimizer
 from eole.utils.misc import set_random_seed, configure_cuda_backends
-from eole.trainer import build_trainer
+from eole.training.parallel import data_partition
+from eole.training.trainer import build_trainer
 from eole.models.model_saver import build_model_saver
 from eole.models.registry import get_model_class
 from eole.modules.mlp.embeddings import prepare_pretrained_embeddings
@@ -92,7 +92,8 @@ class TrainingInitializer:
         logger.warning(
             f"`-n_sample` != 0: Training will not be started. " f"Stop after saving {config.n_sample} samples/corpus."
         )
-        save_transformed_sample(config, transforms, n_sample=config.n_sample)
+        if not torch.distributed.is_initialized() or torch.distributed.get_rank() == 0:
+            save_transformed_sample(config, transforms, n_sample=config.n_sample)
         logger.info("Sample saved, please check it before restart training.")
         sys.exit()
 
@@ -115,6 +116,10 @@ class TrainingInitializer:
             new_config.tensorboard_log_dir_dated = metadata_non_defaults["tensorboard_log_dir_dated"]
 
         updated_config = recursive_update_dict(metadata_non_defaults, new_config, defaults)
+        # A checkpoint describes the previous launch. The current process
+        # group has already been created using this job's topology.
+        for key in ("world_size", "gpu_ranks", "parallel_mode", "master_ip", "master_port", "gpu_backend", "timeout"):
+            updated_config["training"][key] = getattr(self.config.training, key)
         config = TrainConfig(**updated_config)
         config._config_file = self.config._config_file
         return config
@@ -170,7 +175,7 @@ def configure_process(config: TrainConfig, device_id: int):
     set_random_seed(config.seed, device_id >= 0)
 
 
-def main(config: TrainConfig, device_id: int):
+def train_worker(config: TrainConfig, device_id: int):
     """Start training on `device_id`."""
     configure_process(config, device_id)
     if device_id == -1 or config.training.gpu_ranks[device_id] == 0:
@@ -181,7 +186,7 @@ def main(config: TrainConfig, device_id: int):
         init_logger(config.log_file, log_level=logging.WARNING)
 
     if config.training.comet_data is not None:
-        from eole.comet_training import prepare_comet_training
+        from eole.training.comet import prepare_comet_training
 
         device = torch.device("cpu" if device_id < 0 else f"cuda:{device_id}")
         model, vocabs, objective, train_iter, valid_iter, saver = prepare_comet_training(config, device)
@@ -220,7 +225,7 @@ def main(config: TrainConfig, device_id: int):
     trainer = _build_model_trainer(context, device_id, model)
 
     # Build data iterators
-    offset, stride = _calculate_parallel_params(device_id, context.config.training)
+    offset, stride = data_partition(context.config.training, device_id)
 
     train_iter = build_dynamic_dataset_iter(
         context.config,
@@ -275,20 +280,6 @@ def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_che
         )
     finally:
         trainer.report_manager.close()
-
-
-def _calculate_parallel_params(device_id: int, training_config: Any) -> Tuple[int, int]:
-    """Calculate offset and stride for data parallel training."""
-    if training_config.parallel_mode == "data_parallel":
-        # same model on all GPU - stride = nb of gpu
-        offset = max(0, device_id)
-        stride = max(1, len(training_config.gpu_ranks))
-    else:
-        # single GPU or
-        # multi GPU but model is split on all GPUs (tensor parallel)
-        offset = 0
-        stride = 1
-    return offset, stride
 
 
 def _log_training_start(training_config: Any):

@@ -4,7 +4,7 @@ import copy
 import unittest
 import glob
 import os
-from eole.train_single import TrainingInitializer
+from eole.training.worker import TrainingInitializer
 from eole.constants import CorpusName
 
 SAVE_DATA_PREFIX = "tests/data/test_data_prepare"
@@ -101,6 +101,19 @@ def _add_test(param_setting, methodname):
 
 
 class TestTrainingInitializer(unittest.TestCase):
+    def test_resume_preserves_current_topology(self):
+        config = copy.deepcopy(default_opts)
+        previous = copy.deepcopy(default_opts)
+        previous.training.world_size = 4
+        previous.training.gpu_ranks = [2, 3]
+        previous.training.parallel_mode = "tensor_parallel"
+        previous.training.master_port = 12345
+        updated = TrainingInitializer(config)._update_config_with_metadata({"config": previous})
+        self.assertEqual(updated.training.gpu_ranks, config.training.gpu_ranks)
+        self.assertEqual(updated.training.world_size, config.training.world_size)
+        self.assertEqual(updated.training.parallel_mode, config.training.parallel_mode)
+        self.assertEqual(updated.training.master_port, config.training.master_port)
+
     def test_resume_preserves_source_config_path(self):
         config = copy.deepcopy(default_opts)
         config.training.train_from = "checkpoint.pt"

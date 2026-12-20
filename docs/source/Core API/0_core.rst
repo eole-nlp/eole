@@ -32,7 +32,9 @@ Native scorers
 Trainer
 -------
 
-.. autoclass:: eole.trainer.Trainer
+.. autofunction:: eole.training.train
+
+.. autoclass:: eole.training.trainer.Trainer
     :members:
 
 .. autoclass:: eole.utils.Statistics

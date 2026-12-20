@@ -7,7 +7,7 @@ to turn on-policy rollouts + reward signals into a policy-gradient loss.
 DPO is intentionally *not* implemented here: it is an offline, pairwise
 preference method (chosen/rejected completions for the same prompt) and
 needs its own data pipeline rather than the on-policy generation used by
-REINFORCE/GRPO/PPO. See ``eole.utils.loss`` / ``eole.trainer_rl`` docstrings
+REINFORCE/GRPO/PPO. See ``eole.utils.loss`` / ``eole.training.trainer_rl`` docstrings
 for the planned extension points.
 """
 

@@ -9,9 +9,9 @@ from safetensors.torch import load_file, save_file
 import torch
 from torch.nn import functional as F
 
-from eole.comet_training import CometObjective, combined, sample_mode, save_model, training_batches
+from eole.training.comet import CometObjective, combined, sample_mode, save_model, training_batches
 from eole.config.training import TrainingConfig
-from eole.trainer import Trainer
+from eole.training.trainer import Trainer
 from eole.utils import Statistics
 from eole.utils.optimizers import Optimizer
 

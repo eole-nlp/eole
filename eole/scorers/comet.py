@@ -45,7 +45,7 @@ class _CometBaseScorer(Scorer):
     """Base class for COMET-based scorers.
 
     At scoring time the training model is offloaded to CPU by the trainer
-    (see :meth:`~eole.trainer.Trainer._eval_handler`), the COMET model is
+    (see :meth:`~eole.training.trainer.Trainer._eval_handler`), the COMET model is
     loaded onto the GPU, scoring is performed, and then the COMET model is
     explicitly deleted to free GPU memory before the training model is
     restored.

@@ -4,7 +4,7 @@ from unittest.mock import patch
 import torch
 from safetensors.torch import load_file
 
-from eole.train_single import _build_model_trainer
+from eole.training.worker import _build_model_trainer
 
 
 def test_compiled_checkpoint_loads_without_compile(tmp_path):
@@ -24,8 +24,8 @@ def test_compiled_checkpoint_loads_without_compile(tmp_path):
     optim = torch.optim.Adam(model.parameters())
     compile_model = torch.compile
     with (
-        patch("eole.train_single.Optimizer.from_config", return_value=optim),
-        patch("eole.train_single.build_trainer") as build,
+        patch("eole.training.worker.Optimizer.from_config", return_value=optim),
+        patch("eole.training.worker.build_trainer") as build,
         patch("torch.compile", side_effect=lambda module, **kw: compile_model(module, backend="eager", **kw)),
         torch._dynamo.config.patch(cache_size_limit=16),
     ):

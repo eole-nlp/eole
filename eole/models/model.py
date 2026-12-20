@@ -217,7 +217,7 @@ class BaseModel(nn.Module):
         """Determine device and offset for tensor parallel or single device setup."""
         device = get_device(device_id=device_id)
         if running_config.world_size > 1 and running_config.parallel_mode == "tensor_parallel":
-            tp_offset = device_id if device_id is not None else 0
+            tp_offset = running_config.gpu_ranks[device_id] if device_id is not None else 0
         else:
             tp_offset = 0
         return device, tp_offset
