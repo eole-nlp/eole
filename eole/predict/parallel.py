@@ -1,12 +1,18 @@
 """Coordination for native, synchronous multi-GPU inference."""
 
+import traceback
 from multiprocessing.connection import wait
 from threading import Lock
 from time import monotonic
 
 import torch
 
-from eole.constants import InferenceConstants as Command
+from eole.constants import CorpusTask, InferenceConstants as Command
+from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+from eole.predict import build_predictor
+from eole.transforms import get_transforms_cls, make_transforms
+from eole.utils.distributed import cleanup_distributed, multi_init
+from eole.utils.logging import init_logger, logger
 
 
 def merge_rows(shards, expected=None):
@@ -29,8 +35,6 @@ class ParallelInference:
     """One synchronous request at a time, with a duplex pipe per worker."""
 
     def __init__(self, config):
-        from eole.utils.distributed_workers import spawned_infer
-
         if sorted(config.gpu_ranks) != list(range(config.world_size)):
             raise ValueError("Parallel inference requires one local GPU rank per process, numbered from 0")
         self.data_parallel = config.parallel_mode == "data_parallel"
@@ -139,3 +143,111 @@ class ParallelInference:
                 proc.kill()
                 proc.join(2)
         self.processes.clear()
+
+
+def prepare_inference_biases(model, rank):
+    """Count replicated row-parallel biases once when summing partial outputs."""
+    if rank == 0:
+        return
+    from eole.models.model_saver import TP_ROW_PARALLEL_LAYERS
+
+    with torch.no_grad():
+        for module in model.modules():
+            if getattr(module, "parallel_gpu", 1) > 1:
+                for name in TP_ROW_PARALLEL_LAYERS:
+                    bias = getattr(getattr(module, name, None), "bias", None)
+                    if bias is not None:
+                        bias.zero_()
+
+
+class InferenceWorker:
+    """Worker class for distributed inference operations."""
+
+    def __init__(self, config, device_id: int):
+        """Initialize inference worker.
+
+        Args:
+            config: Configuration object
+            device_id: Device ID for this worker
+        """
+        self.config = config
+        self.device_id = device_id
+        self.predictor = None
+        self.transforms = None
+        self.offset = 0
+        self.stride = 1
+
+    def initialize(self):
+        """Initialize predictor and transforms."""
+        torch.cuda.set_device(self.device_id)
+        init_logger(self.config.log_file)
+
+        self.predictor = build_predictor(self.config, self.device_id, logger=logger, report_score=True)
+
+        if self.config.parallel_mode == "tensor_parallel":
+            prepare_inference_biases(self.predictor.model, self.config.gpu_ranks[self.device_id])
+
+        transforms_cls = get_transforms_cls(self.config._all_transform)
+        self.transforms = make_transforms(self.config, transforms_cls, self.predictor.vocabs)
+
+        if self.config.parallel_mode == "data_parallel":
+            self.offset = self.device_id
+            self.stride = self.config.world_size
+
+    def run(self, command, source, settings):
+        """Apply request settings and partition all four operations identically."""
+        scoring = command in (Command.SCORE_LIST, Command.SCORE_FILE)
+        if not scoring and command not in (Command.INFER_LIST, Command.INFER_FILE):
+            raise RuntimeError(f"Unknown inference command: {command}")
+        self.predictor.update_settings(**(settings or {}))
+        if isinstance(source, list) and not source:
+            return ([] if scoring else ([], [], [])), False
+        infer_iter = build_dynamic_dataset_iter(
+            self.config,
+            self.transforms,
+            self.predictor.vocabs,
+            task=CorpusTask.INFER,
+            device_id=self.device_id,
+            src=source,
+            tgt=source if scoring else None,
+            offset=self.offset,
+            stride=self.stride,
+        )
+        if scoring:
+            self.predictor.with_scores = True
+            self.predictor.return_gold_log_probs = True
+            return self.predictor._score(infer_iter), False
+        result = self.predictor._predict(
+            infer_iter,
+            infer_iter.transforms,
+            self.config.attn_debug,
+            self.config.align_debug,
+        )
+        return result, getattr(self.predictor, "output_limit_reached", False)
+
+
+def spawned_infer(config, device_id: int, connection):
+    """Report startup and each request atomically, including worker tracebacks."""
+    completed = False
+    try:
+        gpu_rank = multi_init(config, device_id)
+        if gpu_rank != config.gpu_ranks[device_id]:
+            raise RuntimeError("Incorrect inference worker rank")
+        worker = InferenceWorker(config, device_id)
+        worker.initialize()
+        connection.send((None, None))
+        while True:
+            command, source, settings = connection.recv()
+            if command == Command.STOP:
+                completed = True
+                break
+            result = worker.run(command, source, settings)
+            connection.send((None, result))
+    except (KeyboardInterrupt, EOFError):
+        pass
+    except Exception:
+        connection.send((traceback.format_exc(), None))
+    finally:
+        connection.close()
+        # A failed peer may have left a collective unfinished.
+        cleanup_distributed(barrier=completed)

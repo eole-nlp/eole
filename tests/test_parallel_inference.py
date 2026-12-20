@@ -13,9 +13,7 @@ from eole.constants import CorpusTask, ModelType
 from eole.inference_engine import InferenceEnginePY
 from eole.inputters.dynamic_iterator import DynamicDatasetIter
 from eole.inputters.text_corpus import ParallelCorpus
-from eole.predict.parallel import ParallelInference, merge_rows
-from eole.utils.distributed_workers import InferenceWorker
-from eole.utils.tensor_parallel import prepare_inference_biases
+from eole.predict.parallel import InferenceWorker, ParallelInference, merge_rows, prepare_inference_biases
 
 
 @pytest.mark.parametrize("size", [2, 3, 4])
@@ -74,7 +72,7 @@ def test_prediction_metadata_and_nbest():
 @pytest.mark.parametrize("command", [Command.SCORE_LIST, Command.SCORE_FILE, Command.INFER_LIST, Command.INFER_FILE])
 def test_worker_partition_and_settings(command, monkeypatch):
     build = Mock()
-    monkeypatch.setattr("eole.utils.distributed_workers.build_dynamic_dataset_iter", build)
+    monkeypatch.setattr("eole.predict.parallel.build_dynamic_dataset_iter", build)
     worker = InferenceWorker(SimpleNamespace(attn_debug=False, align_debug=False), 1)
     worker.predictor = Mock()
     worker.offset, worker.stride = 1, 2

@@ -86,13 +86,13 @@ class TestCaptureCoordination(unittest.TestCase):
 
 class TestWorkerCaptureCleanup(unittest.TestCase):
     def test_failed_worker_does_not_add_a_cleanup_collective(self):
-        from eole.utils.distributed_workers import spawned_infer
+        from eole.predict.parallel import spawned_infer
 
         config = SimpleNamespace(gpu_ranks=[0])
         connection = Mock()
-        with patch("eole.utils.distributed_workers.multi_init", return_value=0), patch(
-            "eole.utils.distributed_workers.InferenceWorker"
-        ) as worker, patch("eole.utils.distributed_workers.cleanup_distributed") as cleanup:
+        with patch("eole.predict.parallel.multi_init", return_value=0), patch(
+            "eole.predict.parallel.InferenceWorker"
+        ) as worker, patch("eole.predict.parallel.cleanup_distributed") as cleanup:
             worker.return_value.initialize.side_effect = RuntimeError("injected initialization failure")
             spawned_infer(config, 0, connection)
         cleanup.assert_called_once_with(barrier=False)
@@ -100,12 +100,12 @@ class TestWorkerCaptureCleanup(unittest.TestCase):
 
     def test_normal_stop_keeps_the_cleanup_barrier(self):
         from eole.constants import InferenceConstants
-        from eole.utils.distributed_workers import spawned_infer
+        from eole.predict.parallel import spawned_infer
 
         instructions = Mock()
         instructions.recv.return_value = (InferenceConstants.STOP, None, None)
-        with patch("eole.utils.distributed_workers.multi_init", return_value=0), patch(
-            "eole.utils.distributed_workers.InferenceWorker"
-        ), patch("eole.utils.distributed_workers.cleanup_distributed") as cleanup:
+        with patch("eole.predict.parallel.multi_init", return_value=0), patch(
+            "eole.predict.parallel.InferenceWorker"
+        ), patch("eole.predict.parallel.cleanup_distributed") as cleanup:
             spawned_infer(SimpleNamespace(gpu_ranks=[0]), 0, instructions)
         cleanup.assert_called_once_with(barrier=True)

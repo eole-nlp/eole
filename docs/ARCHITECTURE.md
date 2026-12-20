@@ -94,9 +94,15 @@ gradient synchronization. COMET feature extraction and export currently
 require one process.
 
 `InferenceEnginePY` delegates native multi-GPU requests to
-`eole/predict/parallel.py`. Each local worker in
-`eole/utils/distributed_workers.py` receives its operation, input and settings
-together. The engine waits for every worker to load. A worker exception or
+`eole/predict/parallel.py`, which owns the coordinator, inference workers
+and tensor-parallel bias preparation. Training starts each rank through
+`spawned_train` in `eole/utils/distributed_workers.py`. Both paths share
+process-group setup and cleanup in `eole/utils/distributed.py`.
+`eole/utils/tensor_parallel.py` provides the rank-zero broadcast used by
+decoding and model code.
+
+Each inference worker receives its operation, input and settings together.
+The engine waits for every worker to load. A worker exception or
 disconnect aborts the group and raises an error identifying the rank.
 Create a new engine after a worker failure. Call `terminate()` in a
 `finally` block.
@@ -374,7 +380,7 @@ mappings live in `bin/convert/convert_gguf.py`.
 
 These are real today. Listing them keeps the rest of this page trustworthy.
 
-- `utils/` imports `predict/` (via `distributed_workers.py`, `generate_utils.py`,
+- `utils/` imports `predict/` (via `generate_utils.py`,
   `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
   if you add to it.
 - `decoders/ensemble.py` contains `EnsembleModel`, which is a *model*, not a
