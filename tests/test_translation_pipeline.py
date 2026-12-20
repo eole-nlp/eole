@@ -163,13 +163,3 @@ def test_close_releases_cyclic_weights_before_reloading():
         with TranslationPipeline(CHECKPOINT):
             pass
     assert layer() is None
-
-
-def test_parallel_limit_metadata_is_not_silently_assumed():
-    from types import SimpleNamespace
-    from eole.inference_engine import InferenceEnginePY
-
-    engine = InferenceEnginePY.__new__(InferenceEnginePY)
-    engine.config = SimpleNamespace(world_size=2)
-    with pytest.raises(NotImplementedError, match="metadata"):
-        _ = engine.output_limit_reached

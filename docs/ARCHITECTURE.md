@@ -93,20 +93,33 @@ Today `eole/bin/run/train.py` owns that launcher. `train_single.py` runs once
 gradient synchronization. COMET feature extraction and export currently
 require one process.
 
-`TranslationPipeline` currently supports one CPU process or one visible CUDA
-device. The native engine has parallel list and file paths, but list workers
-do not report output-limit metadata and data-parallel collection concatenates
-worker results. Before enabling distributed translation, verify these contracts:
+`InferenceEnginePY` delegates native multi-GPU requests to
+`eole/predict/parallel.py`. Each local worker in
+`eole/utils/distributed_workers.py` receives its operation, input and settings
+together. The engine waits for every worker to load. A worker exception or
+disconnect aborts the group and raises an error identifying the rank.
+Create a new engine after a worker failure. Call `terminate()` in a
+`finally` block.
 
-- For data parallelism, restore original input positions for predictions,
-  scores and completion metadata before quality estimation. Test uneven
-  batches, repeated inputs and fewer inputs than ranks.
-- For tensor parallelism, all ranks cooperate on the same examples. Return
-  one logical result per input. Verify the supported operations separately
-  for each backend. Native streaming and CT2 currently require one process.
-- For training, check data partitioning, gradient synchronization, checkpoint
-  ownership and resume across ranks. Test worker failures and cleanup in both
-  runtimes. Keep existing single-process restrictions explicit.
+- Data-parallel workers use the same corpus partition for list and file
+  prediction and scoring. With two workers, one reads rows 1, 2, 5, 6 and
+  the other reads 3, 4, 7, 8. The coordinator restores input order and keeps
+  each row's hypotheses, scores and estimates together. File-based quality
+  estimators that bypass the iterator cannot use this partition.
+- Tensor-parallel workers process the same input. Only rank zero contributes
+  the replicated output bias of row-parallel projections. The engine returns
+  rank zero's results once.
+- For decoder-only generation with right padding, the iterator groups
+  prompts of equal token length. This keeps the entire prompt in prefill
+  when partitioning changes its batch neighbours. Batches can be smaller
+  with varied prompt lengths. Left-padded generation and LM scoring keep
+  mixed-length batches.
+- `output_limit_reached` reports whether any worker reached the output limit
+  during the last text prediction. It is a request-level flag. Scoring
+  leaves it unchanged.
+
+`TranslationPipeline`, native streaming, CT2 and reranking still require
+one process. Distributed training has its own launcher and lifecycle.
 
 ## Package by package
 

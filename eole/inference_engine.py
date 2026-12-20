@@ -252,40 +252,9 @@ class InferenceEnginePY(InferenceEngine):
 
     def _initialize_multiprocessing(self):
         """Initialize multiprocessing components for parallel inference."""
-        from eole.utils.distributed import ErrorHandler
-        from eole.utils.distributed_workers import spawned_infer
+        from eole.predict.parallel import ParallelInference
 
-        mp = torch.multiprocessing.get_context("spawn")
-
-        # Create error handling
-        self.error_queue = mp.SimpleQueue()
-        self.error_handler = ErrorHandler(self.error_queue)
-
-        # Create queues and processes
-        self.queue_instruct = []
-        self.queue_settings = []
-        self.queue_result = []
-        self.procs = []
-
-        for device_id in range(self.config.world_size):
-            self.queue_instruct.append(mp.Queue())
-            self.queue_settings.append(mp.Queue())
-            self.queue_result.append(mp.Queue())
-
-            proc = mp.Process(
-                target=spawned_infer,
-                args=(
-                    self.config,
-                    device_id,
-                    self.error_queue,
-                    self.queue_instruct[device_id],
-                    self.queue_result[device_id],
-                ),
-                daemon=False,
-            )
-            self.procs.append(proc)
-            proc.start()
-            self.error_handler.add_child(proc.pid)
+        self._parallel = ParallelInference(self.config)
 
     def _initialize_single_process(self):
         """Initialize components for single-process inference."""
@@ -503,118 +472,23 @@ class InferenceEnginePY(InferenceEngine):
         if exception_holder:
             raise exception_holder[0]
 
-    def _distribute_parallel_task(self, task_name: str, task_arg: Any, settings: Optional[Dict[str, Any]] = None):
-        """Distribute a task to all parallel workers.
-
-        Args:
-            task_name: Name of the task to execute
-            task_arg: Argument to pass to the task
-            settings: Settings dictionary to send to workers
-        """
-        assert self.config.world_size > 1, "World size must be greater than 1."
-
-        settings = settings or {}
-
-        for device_id in range(self.config.world_size):
-            self.queue_instruct[device_id].put((task_name, task_arg))
-            self.queue_settings[device_id].put(settings)
-
-    def _collect_parallel_results(self, num_results_per_worker: int = 1) -> List[Any]:
-        """Collect results from all parallel workers.
-
-        Args:
-            num_results_per_worker: Number of results to collect from each worker
-
-        Returns:
-            List of results from all workers
-        """
-        results = []
-        for device_id in range(self.config.world_size):
-            worker_results = [self.queue_result[device_id].get() for _ in range(num_results_per_worker)]
-            results.append(worker_results if num_results_per_worker > 1 else worker_results[0])
-
-        return results
-
-    def _aggregate_inference_results(
-        self, all_scores: List[List], all_estims: List[List], all_preds: List[List]
-    ) -> Tuple[List, List, List]:
-        """Aggregate inference results from parallel workers based on parallel mode.
-
-        Args:
-            all_scores: Scores from all workers
-            all_estims: Estimations from all workers
-            all_preds: Predictions from all workers
-
-        Returns:
-            Aggregated (scores, estims, preds) tuple
-        """
-        if self.config.parallel_mode == "data_parallel":
-            # Flatten results from all workers
-            scores = [item for worker_scores in all_scores for item in worker_scores]
-            estims = [item for worker_estims in all_estims for item in worker_estims]
-            preds = [item for worker_preds in all_preds for item in worker_preds]
-            return scores, estims, preds
-        else:
-            # Tensor parallel: take only worker 0 results
-            return all_scores[0], all_estims[0], all_preds[0]
-
-    def _aggregate_score_results(self, results: List[Any]) -> Any:
-        """Aggregate scoring results based on parallel mode.
-
-        Args:
-            results: Results from all workers
-
-        Returns:
-            Aggregated results
-        """
-        if self.config.parallel_mode == "data_parallel":
-            # Flatten results from all workers
-            return [item for worker_scores in results for item in worker_scores]
-        else:
-            # Tensor parallel: take only worker 0 results
-            return results[0]
-
     def score_list_parallel(self, src: List[str], settings: Optional[Dict[str, Any]] = None):
-        """Score a list of strings in parallel."""
-        self._distribute_parallel_task(InferenceConstants.SCORE_LIST, src, settings)
-        results = self._collect_parallel_results(num_results_per_worker=1)
-        return self._aggregate_score_results(results)
+        return self._parallel.run(InferenceConstants.SCORE_LIST, src, settings)
 
     def score_file_parallel(self, settings: Optional[Dict[str, Any]] = None):
-        """Score a file in parallel."""
-        self._distribute_parallel_task(InferenceConstants.SCORE_FILE, self.config, settings)
-        results = self._collect_parallel_results(num_results_per_worker=1)
-        return self._aggregate_score_results(results)
+        return self._parallel.run(InferenceConstants.SCORE_FILE, self.config.src, settings)
 
     def infer_file_parallel(self, settings: Optional[Dict[str, Any]] = None):
-        """Infer from file in parallel."""
-        self._distribute_parallel_task(InferenceConstants.INFER_FILE, self.config, settings)
-        results = self._collect_parallel_results(num_results_per_worker=3)
-
-        # Unpack results (each worker returns 3 items: scores, estims, preds)
-        scores = [worker_results[0] for worker_results in results]
-        estims = [worker_results[1] for worker_results in results]
-        preds = [worker_results[2] for worker_results in results]
-
-        return self._aggregate_inference_results(scores, estims, preds)
+        return self._parallel.run(InferenceConstants.INFER_FILE, self.config.src, settings)
 
     def infer_list_parallel(self, src: List[str], settings: Optional[Dict[str, Any]] = None):
-        """Infer from list in parallel."""
-        self._distribute_parallel_task(InferenceConstants.INFER_LIST, src, settings)
-        results = self._collect_parallel_results(num_results_per_worker=3)
-
-        # Unpack results (each worker returns 3 items: scores, estims, preds)
-        scores = [worker_results[0] for worker_results in results]
-        estims = [worker_results[1] for worker_results in results]
-        preds = [worker_results[2] for worker_results in results]
-
-        return self._aggregate_inference_results(scores, estims, preds)
+        return self._parallel.run(InferenceConstants.INFER_LIST, src, settings)
 
     @property
     def output_limit_reached(self) -> bool:
-        """Whether the last local text prediction reached its output limit."""
+        """Whether any input reached its output limit in the last text prediction."""
         if self.config.world_size > 1:
-            raise NotImplementedError("Parallel workers do not return output-limit metadata")
+            return self._parallel.output_limit_reached
         return getattr(self.predictor, "output_limit_reached", False)
 
     def terminate(self, *, release_weights=False):
@@ -642,13 +516,7 @@ class InferenceEnginePY(InferenceEngine):
                     clear_gpu_cache()
             return
 
-        # Ask workers to stop
-        for device_id in range(self.config.world_size):
-            self.queue_instruct[device_id].put((InferenceConstants.STOP, ""))
-
-        # Join workers
-        for proc in self.procs:
-            proc.join()
+        self._parallel.close()
 
 
 class InferenceEngineCT2(InferenceEngine):

@@ -26,8 +26,10 @@ def predict(config):
         engine = InferenceEngineCT2(config, model_type(config.model))
     else:
         raise ValueError("You need to use --engine with 'eole' or 'ct2'")
-    _, _, _ = engine.infer_file()
-    engine.terminate()
+    try:
+        engine.infer_file()
+    finally:
+        engine.terminate()
 
 
 class Predict(RunBin):
