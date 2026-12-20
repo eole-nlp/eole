@@ -1,0 +1,88 @@
+# Experimental design only. Read the decoder-only RL limitations in README.md before use.
+# OpenR1 math problems and final answers, with a frozen copy of the pretraining checkpoint.
+seed: 1234
+report_every: 20
+skip_empty_level: silent
+
+# --- vocabulary / tokenizer (must match the stage-1 checkpoint) -------------
+# All specials in-vocab (no HF id shift); eos != pad because eole's CE loss
+# ignores target positions equal to pad_id (see pretrain.yaml header).
+share_vocab: true
+src_vocab: vocab.txt
+src_vocab_size: 248320
+tgt_vocab_size: 248320
+vocab_size_multiple: 8
+unk_token: "<|endoftext|>"
+pad_token: "<|fim_pad|>"
+bos_token: "<|endoftext|>"
+eos_token: "<|endoftext|>"
+decoder_start_token: ""
+
+transforms: [huggingface_tokenize]
+transforms_configs:
+  huggingface_tokenize:
+    huggingface_model: "Qwen/Qwen3.8-27B"
+    max_length: 2048 # prompt truncation; rollouts use rl_gen_max_length
+
+# custom reward scorer (registers MATH-EXACT)
+scorer_modules: ["math_verify_scorer"]
+
+# --- streamed RL data -------------------------------------------------------
+data:
+  math_rlvr:
+    path_src: "hf://open-r1/OpenR1-Math-220k/problem"
+    path_tgt: "hf://open-r1/OpenR1-Math-220k/answer" # reference answer for the reward
+    weight: 1
+    # Intended instruction. The HF tokenizer alone does not apply src_suffix.
+    src_suffix: "\nReason step by step, then put your final answer in \\boxed{}."
+  valid:
+    path_src: "hf://openai/gsm8k/main/question"
+    path_tgt: "hf://openai/gsm8k/main/answer"
+    src_suffix: "\nReason step by step, then put your final answer in \\boxed{}."
+
+training:
+  # TODO: point at the stage-1 checkpoint (pretrain.yaml model_path / step_N)
+  train_from: model_fineweb_edu_and_more/step_381470
+  reset_optim: all  # Start a new step counter and optimizer schedule.
+  model_path: model_fineweb_edu_and_more_rl
+  train_steps: 2000
+  save_checkpoint_steps: 500
+  keep_checkpoint: 10
+  valid_steps: 500
+
+  # --- RL (REINFORCE; GRPO is not implemented yet) -------------
+  rl_algorithm: reinforce
+  rl_reward_metric: "MATH-EXACT"
+  rl_baseline: batch_mean
+  rl_kl_coef: 0.05
+  rl_reference_model: model_fineweb_edu_and_more/step_381470 # frozen stage-1 model
+  rl_gen_max_length: 1024 # math reasoning needs longer rollouts than the 256 default
+  rl_gen_temperature: 1.0
+  rl_gen_top_k: 0
+  rl_gen_top_p: 0.95
+  # rl_num_rollouts is ignored by REINFORCE (1 rollout/prompt); reserved for GRPO.
+
+  # --- batching: 8 prompts/micro-batch x 4 accum = 32 prompts/step ----------
+  batch_type: sents
+  batch_size: 8
+  valid_batch_size: 8
+  accum_count: [4]
+  accum_steps: [0]
+  num_workers: 2
+  prefetch_factor: 50
+  bucket_size: 20000
+
+  # --- compute / optimization (RL fine-tuning needs a much lower LR) --------
+  compute_dtype: "bf16"
+  use_amp: false # pure bf16, same as stage 1 (bf16 params, optimi backend if installed)
+  world_size: 1
+  gpu_ranks: [0]
+  optim: "adamw"
+  learning_rate: 1e-6
+  warmup_steps: 100
+  decay_method: "cosine"
+  max_grad_norm: 1.0
+  normalization: "tokens"
+
+# No model: section — the architecture is inherited from the train_from
+# checkpoint metadata (eole requirement: model or train_from must be set).
