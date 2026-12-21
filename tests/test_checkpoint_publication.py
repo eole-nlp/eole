@@ -73,3 +73,24 @@ def test_copy_fallback(saver, tmp_path):
     assert (tmp_path / "optimizer.pt").is_file()
     assert not (tmp_path / "optimizer.pt").is_symlink()
     torch.testing.assert_close(load_file(tmp_path / "model.00.safetensors"), saver.model.state_dict())
+
+
+def test_frozen_modules_survive_strict_resume(saver, tmp_path):
+    from eole.models.checkpoint_io import CheckpointLoader
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.encoder = torch.nn.Linear(2, 2)
+            self.decoder = torch.nn.Linear(2, 2)
+            self.generator = torch.nn.Linear(2, 1)
+
+        def _checkpoint_key_for_param(self, name):
+            return name
+
+    saver.config.training.freeze_encoder = saver.config.training.freeze_decoder = True
+    saver.model = Model().requires_grad_(False)
+    saver.save(1)
+    resumed = Model()
+    CheckpointLoader(resumed).load(tmp_path, strict=True)
+    torch.testing.assert_close(resumed.state_dict(), saver.model.state_dict())

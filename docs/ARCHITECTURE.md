@@ -164,7 +164,12 @@ streaming, CT2 and generation-time reranking still require one process.
   `AudioEncoderDecoderModel`, which projects encoder states to the decoder
   width when needed and attaches optional CTC and boundary heads from
   `modules/alignment/heads.py`. `models/checkpoint_io.py` owns the native checkpoint
-  loader. `models/hf_loader.py`
+  loader. Strict loads report missing required tensors and unexpected keys
+  together. Full training checkpoints include frozen weights so a fresh model
+  can resume. Older checkpoints that omitted frozen weights need those tensors
+  restored from the original base model before strict loading. LoRA adapter
+  saves remain separate.
+  `models/hf_loader.py`
   remaps Hugging Face tensors in memory. It shares the architecture, tensor,
   and tokenizer tables in `models/hf_mappings.py` with the HF converter.
   `models/hf_config.py` translates HF model settings and quantization metadata
