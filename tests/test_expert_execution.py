@@ -18,14 +18,14 @@ from eole.modules.moe.hybrid_experts import (
 )
 
 
-def tiny_moe(experts=4):
+def tiny_moe(experts=4, shared=0):
     config = SimpleNamespace(
         hidden_size=32,
         transformer_ff=32,
         moe_transformer_ff=32,
         num_experts=experts,
         num_experts_per_tok=2,
-        num_shared_experts=0,
+        num_shared_experts=shared,
         shared_expert_gate=False,
         moe_softmax_after=False,
         moe_renormalize=True,
@@ -41,16 +41,21 @@ def tiny_moe(experts=4):
 
 class TestExpertExecution(unittest.TestCase):
     def test_resident_state_dict_and_training_gradients(self):
-        model = tiny_moe()
+        # Top-2 routing over two experts ensures every projection participates.
+        model = tiny_moe(experts=2, shared=1).train()
         keys = set(model.state_dict())
         self.assertFalse(any("executor" in key for key in keys))
-        model.train()
+        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+        before = {name: p.detach().clone() for name, p in model.named_parameters()}
         x = torch.randn(1, 3, 32, requires_grad=True)
-        # CPU reference isolates executor gradients from the existing CUDA-only gate fusion.
-        with patch.object(model, "_maybe_fuse_gates"):
-            model(x).sum().backward()
+        model(x).sum().backward()
         self.assertIsNotNone(x.grad)
-        self.assertIsNotNone(model.gate.weight.grad)
+        self.assertEqual(keys, set(model.state_dict()))
+        self.assertEqual(set(model.parameters()), set(optimizer.param_groups[0]["params"]))
+        optimizer.step()
+        for name, p in model.named_parameters():
+            self.assertIsNotNone(p.grad, name)
+            self.assertFalse(torch.equal(p, before[name]), name)
 
     def test_resident_routing_matches_reference(self):
         model = tiny_moe()

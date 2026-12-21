@@ -160,7 +160,10 @@ def apply_rotary_emb(
 
     # The compiled kernel is CUDA-only: it leaves CPU tensors untouched, and it
     # always works in the input dtype, so fp32 callers stay on the torch path.
-    if not fp32 and _CPP_OPS_AVAILABLE and query.is_cuda and not torch.compiler.is_compiling():
+    # The in-place CUDA rotation has no autograd rule. Its backward would
+    # pass gradients through unchanged instead of applying the inverse rotation.
+    needs_grad = torch.is_grad_enabled() and (query.requires_grad or key.requires_grad or cos_sin.requires_grad)
+    if not fp32 and _CPP_OPS_AVAILABLE and query.is_cuda and not torch.compiler.is_compiling() and not needs_grad:
         num_tok = B * S
         query_ = query.view(num_tok, -1, D)
         key_ = key.view(num_tok, -1, D)
