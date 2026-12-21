@@ -3,7 +3,7 @@ from dataclasses import dataclass, field
 import torch
 from torch.nn.functional import log_softmax
 from torch.nn.utils.rnn import pad_sequence
-from itertools import count, zip_longest
+from itertools import count, groupby, zip_longest
 from copy import deepcopy
 from time import time
 from math import exp
@@ -692,36 +692,27 @@ class Inference(object):
         self.decode_timings = []
 
         self.output_limit_reached = False
-        bucket_predictions = []
-        prev_idx = 0
         src_tokens = 0
 
-        for batch, bucket_idx in infer_iter:
+        # The iterator assigns indices before length sorting, restarting at
+        # each bucket. Filtering can shrink or skip whole buckets, so only
+        # the iterator's bucket ID determines where to restore row order.
+        for _, batches in groupby(infer_iter, key=lambda item: item[1]):
+            bucket_predictions = []
+            for batch, _ in batches:
+                src_tokens += batch["srclen"].sum()
+                batch_data = self.predict_batch(batch, attn_debug, streamer=streamer)
 
-            src_tokens += batch["srclen"].sum()
-            batch_data = self.predict_batch(batch, attn_debug, streamer=streamer)
+                predictions = prediction_builder.from_batch(batch_data)
+                if self._needs_retranslation(batch):
+                    predictions = self._retranslate(predictions, batch, prediction_builder, attn_debug)
 
-            predictions = prediction_builder.from_batch(batch_data)
-            if self._needs_retranslation(batch):
-                predictions = self._retranslate(predictions, batch, prediction_builder, attn_debug)
+                # PredictionBuilder has removed terminal EOS. Count model tokens
+                # before reverse transforms turn them into text.
+                if any(len(p.pred_sents[0]) >= self.max_length for p in predictions):
+                    self.output_limit_reached = True
+                bucket_predictions += predictions
 
-            # PredictionBuilder has removed terminal EOS. Count model tokens
-            # before reverse transforms turn them into text.
-            if any(len(p.pred_sents[0]) >= self.max_length for p in predictions):
-                self.output_limit_reached = True
-            bucket_predictions += predictions
-
-            if not isinstance(infer_iter, list) and len(bucket_predictions) >= infer_iter.bucket_size:
-                bucket_idx += 1
-
-            if bucket_idx != prev_idx:
-                prev_idx = bucket_idx
-                totals.add(
-                    self._process_bucket(bucket_predictions, batch, transform_pipe, counter, attn_debug, align_debug)
-                )
-                bucket_predictions = []
-
-        if len(bucket_predictions) > 0:
             totals.add(
                 self._process_bucket(bucket_predictions, batch, transform_pipe, counter, attn_debug, align_debug)
             )
@@ -943,7 +934,7 @@ class Inference(object):
         prev_bucket_idx = 0
         for batch, bucket_idx in infer_iter:
             if bucket_idx != prev_bucket_idx:
-                prev_bucket_idx += 1
+                prev_bucket_idx = bucket_idx
                 score_res += [item for _, item in sorted(processed_bucket.items())]
                 processed_bucket = {}
             batch_data = self.predict_batch(batch, attn_debug=False, scoring=True)
