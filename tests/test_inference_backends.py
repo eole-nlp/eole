@@ -31,7 +31,7 @@ class TestInferenceBackends(unittest.TestCase):
         return model
 
     def _assert_pytorch_dispatch(self, output):
-        for phase in ("conv prefill", "conv decode", "GDN prefill", "GDN decode/verify/replay"):
+        for phase in ("conv prefill", "conv decode", "GDN prefill", "GDN decode"):
             self.assertIn(f"Inference {phase}: PyTorch", output)
         self.assertNotIn("_dispatch", output)
 
@@ -86,7 +86,7 @@ class TestInferenceBackends(unittest.TestCase):
                         self.assertIn("conv prefill: causal-conv1d", output)
                         self.assertIn("conv decode: causal-conv1d", output)
                         self.assertIn("GDN prefill: fla.ops.gated_delta_rule", output)
-                        self.assertIn("GDN decode/verify/replay: FLA", output)
+                        self.assertIn("GDN decode: FLA", output)
                         self.assertNotIn("_dispatch", output)
                         if gdn._fla_rmsnorm_gated:
                             self.assertIn("(FLA; inference compile adapter)", output)
@@ -115,7 +115,7 @@ class TestInferenceBackends(unittest.TestCase):
         output = "\n".join(inference_backend_summary(self._model(), False, "0"))
         self.assertIn("FlashAttention KV-cache selected=False", output)
         self.assertIn("fla-core=test-version", output)
-        self.assertIn("GDN decode/verify/replay: PyTorch", output)
+        self.assertIn("GDN decode: PyTorch", output)
         self.assertIn("decoder path=eager", output)
 
     def test_compile_configuration_and_speculative_convolution(self):
@@ -125,7 +125,7 @@ class TestInferenceBackends(unittest.TestCase):
         self.assertIn("decoder path=compiled", output)
         self.assertIn("CUDA graphs requested=True; capture not verified", output)
         self.assertIn("drafts=3, verifier=compiled", output)
-        self.assertIn("conv verify: compiled PyTorch stencil + SiLU", output)
+        self.assertIn("conv verify: batched conv decode", output)
         self.assertIn("recurrent head=eager", output)
 
     def test_layer_compile_leaves_verification_eager(self):
@@ -134,7 +134,7 @@ class TestInferenceBackends(unittest.TestCase):
         output = "\n".join(inference_backend_summary(model, True, "2", True, 3))
         self.assertIn("layers path=compiled", output)
         self.assertIn("verifier=eager", output)
-        self.assertIn("conv verify: PyTorch grouped conv1d", output)
+        self.assertIn("conv verify: batched conv decode", output)
 
 
 if __name__ == "__main__":

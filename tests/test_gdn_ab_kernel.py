@@ -1,4 +1,4 @@
-"""Numerical and capture checks for the single-token and four-row GDN A/B inference operator."""
+"""Numerical and capture checks for the single-token and verifier GDN A/B inference operator."""
 
 import unittest
 import tempfile
@@ -82,6 +82,15 @@ class TestABPacking(unittest.TestCase):
 
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class TestABKernel(unittest.TestCase):
+    def test_verifier_matches_individual_rows_exactly(self):
+        torch.manual_seed(139)
+        for hidden, heads in ((5120, 96), (2048, 64)):
+            w = torch.randn(heads, hidden, device="cuda", dtype=torch.bfloat16)
+            for length in (2, 3, 4):
+                x = torch.randn(1, length, hidden, device="cuda", dtype=w.dtype)
+                expected = torch.cat([gdn_ab_projections(row, w) for row in x.split(1, dim=1)], dim=1)
+                torch.testing.assert_close(gdn_ab_projections(x, w), expected, atol=0, rtol=0)
+
     def test_fp64_reference_compile_and_graph_replay(self):
         for hidden, heads in ((5120, 96), (2048, 64)):
             for rows in (1, 4):
@@ -150,7 +159,7 @@ class TestABKernel(unittest.TestCase):
     def test_invalid_shape_rejected(self):
         with self.assertRaises(ValueError):
             gdn_ab_projections(
-                torch.zeros(1, 3, 5120, device="cuda", dtype=torch.bfloat16),
+                torch.zeros(1, 5, 5120, device="cuda", dtype=torch.bfloat16),
                 torch.zeros(96, 5120, device="cuda", dtype=torch.bfloat16),
             )
 
@@ -177,7 +186,7 @@ class TestABKernel(unittest.TestCase):
         # Pairing is independent of the legacy SM120-only GEMV fallback.
         layer._control_gemv_enabled = False
         self.assertTrue(layer._should_pair_ab_projections(x))
-        for shape in [(2, 1, 5120), (2, 4, 5120), (1, 3, 5120), (1, 4, 2560), (1, 5120)]:
+        for shape in [(2, 1, 5120), (2, 4, 5120), (1, 5, 5120), (1, 4, 2560), (1, 5120)]:
             self.assertFalse(layer._should_pair_ab_projections(torch.zeros(shape, device="cuda", dtype=x.dtype)))
         self.assertFalse(layer._should_pair_ab_projections(x.float()))
         self.assertFalse(

@@ -17,7 +17,6 @@ from eole.modules.gdn.kernels import (
     _causal_conv1d_update_dispatch,
     _chunk_gated_delta_rule_dispatch,
     _recurrent_gated_delta_rule_dispatch,
-    _torch_speculative_conv1d,
 )
 
 
@@ -220,7 +219,7 @@ class GatedDeltaNet(nn.Module):
         replay that short accepted prefix. Running one operator per layer
         caused a long chain of tiny launches for hybrid models; concatenate
         same-shaped layer states along the batch dimension and replay them in
-        one call instead.
+        one batch instead.
         """
         if not layers:
             return
@@ -355,7 +354,7 @@ class GatedDeltaNet(nn.Module):
 
         After a row's prefix, g=0 and beta=0 make recurrence updates identities.
         Thus a fixed-width replay can commit heterogeneous row lengths in one
-        FLA call, with no per-token recurrent-state snapshots.
+        batch, with no per-token recurrent-state snapshots.
         """
         specs = [layer._spec_buffers for layer in layers]
         batch, span = specs[0]["query"].shape[:2]
@@ -510,8 +509,6 @@ class GatedDeltaNet(nn.Module):
             not self.training
             and a.weight.is_cuda
             and torch.version.cuda is not None
-            # BF16 tensor-core MMA is available on NVIDIA Ampere and newer.
-            # Triton lowers the same split-K algorithm for the target GPU.
             and torch.cuda.get_device_capability(a.weight.device)[0] >= 8
             and a.weight.shape == b.weight.shape
             and a.weight.shape in ((48, 5120), (32, 2048))
@@ -551,7 +548,7 @@ class GatedDeltaNet(nn.Module):
             and hidden_states.ndim == 3
             and hidden_states.shape[0] == 1
             and hidden_states.shape[2] == self._ab_pair_weight.shape[1]
-            and (hidden_states.shape[1] == 1 or (self._speculating and hidden_states.shape[1] == 4))
+            and (hidden_states.shape[1] == 1 or (self._speculating and 2 <= hidden_states.shape[1] <= 4))
             and hidden_states.dtype == torch.bfloat16
             and hidden_states.is_cuda
             and hidden_states.is_contiguous()
@@ -567,6 +564,17 @@ class GatedDeltaNet(nn.Module):
             b = self._project_control(self.in_proj_b, hidden_states, split_control_rows)
             a = self._project_control(self.in_proj_a, hidden_states, split_control_rows)
         return b, a
+
+    def _verify_conv(self, inputs, extended):
+        # Each token gets a private copy of its preceding window because
+        # the single-token update writes its history in place.
+        batch, channels, steps = inputs.shape
+        width = self.conv_kernel_size
+        windows = extended.unfold(-1, width, 1)[:, :, :steps]
+        history = windows.transpose(1, 2).clone(memory_format=torch.contiguous_format).flatten(0, 1)
+        rows = inputs.transpose(1, 2).reshape(batch * steps, channels, 1)
+        output = self._causal_conv1d_update(rows, history, self.conv1d.weight.squeeze(1), self.conv1d.bias, "silu")
+        return output.view(batch, steps, channels).transpose(1, 2)
 
     def forward(self, hidden_states, attn_mask=None, **kwargs):
         batch_size, seq_len, _ = hidden_states.shape
@@ -592,22 +600,8 @@ class GatedDeltaNet(nn.Module):
                 "silu",
             )
         elif use_speculative:
-            # Extend the cached raw QKV history and compute exactly the same
-            # causal-convolution outputs as sequential decode. The extra first
-            # valid convolution output belongs to the cache-only history.
             conv_extended = torch.cat([self.conv_state, mixed_qkv.to(self.conv_state.dtype)], dim=-1)
-            if torch.compiler.is_compiling():
-                mixed_qkv = _torch_speculative_conv1d(conv_extended, self.conv1d.weight, self.conv1d.bias).to(
-                    hidden_states.dtype
-                )
-            else:
-                conv_out = F.conv1d(
-                    conv_extended,
-                    self.conv1d.weight,
-                    self.conv1d.bias,
-                    groups=self.conv_dim,
-                )
-                mixed_qkv = F.silu(conv_out[:, :, 1:]).to(hidden_states.dtype)
+            mixed_qkv = self._verify_conv(mixed_qkv, conv_extended)
         else:
             # Cached prefill can arrive in several chunks. Include the raw
             # convolution history, just as single-token updates do. Initial
@@ -680,31 +674,20 @@ class GatedDeltaNet(nn.Module):
             g = g.masked_fill(pad_mask.unsqueeze(-1), 0.0)
             beta = beta.masked_fill(pad_mask.unsqueeze(-1), 0.0)
 
-        # Compute linear attention
-        if use_precomputed:
-            output, new_recurrent_state = self._recurrent_gated_delta_rule(
-                query,
-                key,
-                value,
-                g,
-                beta,
-                initial_state=self.recurrent_state,
-                output_final_state=True,
-                use_qk_l2norm_in_kernel=True,
-            )
-            if new_recurrent_state is not None:
-                self.recurrent_state.copy_(new_recurrent_state.to(self.recurrent_state.dtype))
-        elif use_speculative:
-            output, new_recurrent_state = self._recurrent_gated_delta_rule(
-                query,
-                key,
-                value,
-                g,
-                beta,
-                initial_state=self.recurrent_state,
-                output_final_state=True,
-                use_qk_l2norm_in_kernel=True,
-            )
+        # Decode and verification use the same recurrence. Verification
+        # stages its state until the caller chooses an accepted prefix.
+        rule = self._recurrent_gated_delta_rule if use_precomputed or use_speculative else self._chunk_gated_delta_rule
+        output, new_recurrent_state = rule(
+            query,
+            key,
+            value,
+            g,
+            beta,
+            initial_state=self.recurrent_state,
+            output_final_state=self.recurrent_state is not None,
+            use_qk_l2norm_in_kernel=True,
+        )
+        if use_speculative:
             if new_recurrent_state is None:
                 raise RuntimeError("GatedDeltaNet speculative forward did not return its recurrent state")
             buffers = self._spec_buffers
@@ -715,19 +698,8 @@ class GatedDeltaNet(nn.Module):
             buffers["beta"].copy_(beta)
             buffers["conv_extended"].copy_(conv_extended)
             buffers["final_recurrent_state"].copy_(new_recurrent_state)
-        else:
-            output, new_recurrent_state = self._chunk_gated_delta_rule(
-                query,
-                key,
-                value,
-                g,
-                beta,
-                initial_state=self.recurrent_state,
-                output_final_state=(self.recurrent_state is not None),
-                use_qk_l2norm_in_kernel=True,
-            )
-            if new_recurrent_state is not None and self.recurrent_state is not None:
-                self.recurrent_state.copy_(new_recurrent_state.to(self.recurrent_state.dtype))
+        elif new_recurrent_state is not None and self.recurrent_state is not None:
+            self.recurrent_state.copy_(new_recurrent_state)
 
         # output: (B, S, num_v_heads, head_v_dim)
         if (

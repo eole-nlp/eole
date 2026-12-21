@@ -158,7 +158,7 @@ def inference_backend_summary(model, compile_enabled, compile_mode, speculative=
         ("_causal_conv1d_fn", "conv prefill"),
         ("_causal_conv1d_update", "conv decode"),
         ("_chunk_gated_delta_rule", "GDN prefill"),
-        ("_recurrent_gated_delta_rule", "GDN decode/verify/replay"),
+        ("_recurrent_gated_delta_rule", "GDN decode"),
     ):
         if gdn_layers:
             selected = Counter(_kernel_name(_selected_gdn_kernel(layer, attr)) for layer in gdn_layers)
@@ -171,8 +171,10 @@ def inference_backend_summary(model, compile_enabled, compile_mode, speculative=
             "Inference GDN norm/gate: " + ", ".join(f"{name} [layers={count}]" for name, count in norms.items())
         )
     if gdn_layers and speculative:
-        stencil = "compiled PyTorch stencil + SiLU" if verifier == "compiled" else "PyTorch grouped conv1d + SiLU"
-        lines.append(f"Inference conv verify: {stencil}")
+        lines.append("Inference conv verify: batched conv decode with private histories")
+        lines.append(
+            "Inference GDN verify/replay: round low-precision state per token (fused for supported BF16 heads)"
+        )
     if dspark:
         requested = compiled and compile_mode in ("0", "2")
         lines.append(

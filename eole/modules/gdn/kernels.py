@@ -137,21 +137,6 @@ def _torch_causal_conv1d_update(hidden_states, conv_state, weight, bias=None, ac
     return out.to(hidden_states.dtype)
 
 
-def _torch_speculative_conv1d(conv_extended, weight, bias=None):
-    """Short causal stencil, suitable for fusion by the verifier compiler.
-
-    The first window consists only of cached history, so skip it. Accumulate
-    in float32 like the low-precision convolution, then round before SiLU.
-    This avoids dispatching a general grouped convolution for a few tokens.
-    """
-    kernel = weight.size(-1)
-    windows = conv_extended.unfold(-1, kernel, 1)[:, :, 1:, :]
-    output = (windows.float() * weight[:, 0, :].float()[None, :, None, :]).sum(dim=-1)
-    if bias is not None:
-        output = output + bias.float()[None, :, None]
-    return F.silu(output.to(conv_extended.dtype))
-
-
 def _l2norm(x, dim=-1, eps=1e-6):
     return x * torch.rsqrt((x * x).sum(dim=dim, keepdim=True) + eps)
 
@@ -313,12 +298,33 @@ def _chunk_gated_delta_rule_dispatch(query, key, value, g, beta, **kwargs):
 
 
 def _recurrent_gated_delta_rule_dispatch(query, key, value, g, beta, **kwargs):
-    kernel = (
-        fused_recurrent_gated_delta_rule
-        if query.is_cuda and fused_recurrent_gated_delta_rule is not None
-        else _torch_recurrent_gated_delta_rule
-    )
-    return kernel(query, key, value, g, beta, **kwargs)
+    use_fla = query.is_cuda and fused_recurrent_gated_delta_rule is not None
+    kernel = fused_recurrent_gated_delta_rule if use_fla else _torch_recurrent_gated_delta_rule
+    state = kwargs.get("initial_state")
+    if (
+        query.size(1) == 1
+        or state is None
+        or state.dtype not in (torch.float16, torch.bfloat16)
+        or not kwargs.get("output_final_state")
+    ):
+        return kernel(query, key, value, g, beta, **kwargs)
+
+    # Greedy writes the cache after each token. Match that precision boundary
+    # both in verification and when replaying a partially accepted chunk.
+    if use_fla and not torch.is_grad_enabled() and kwargs.get("use_qk_l2norm_in_kernel"):
+        from eole.triton.gdn_verify import try_verify
+
+        result = try_verify(query, key, value, g, beta, state)
+        if result is not None:
+            return result
+
+    outputs = []
+    for i in range(query.size(1)):
+        row = [x[:, i : i + 1].contiguous() for x in (query, key, value, g, beta)]
+        out, updated = kernel(*row, **{**kwargs, "initial_state": state})
+        outputs.append(out)
+        state = updated.to(state.dtype)
+    return torch.cat(outputs, dim=1), state
 
 
 def _torch_rms_norm_gated(x, g, weight, bias, eps, activation, residual=None, prenorm=False, residual_in_fp32=False):

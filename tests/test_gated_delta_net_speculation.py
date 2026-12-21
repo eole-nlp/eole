@@ -4,18 +4,19 @@ from unittest.mock import patch
 import torch
 
 from eole.config.models import TransformerDecoderConfig
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet, _torch_speculative_conv1d
+from eole.modules.gdn import kernels
+from eole.modules.gdn.gated_delta_net import GatedDeltaNet
 
 
 class TestGatedDeltaNetSpeculation(unittest.TestCase):
-    def _new_layer(self):
+    def _new_layer(self, kernel=3):
         config = TransformerDecoderConfig(
             decoder_type="transformer",
             layers=2,
             hidden_size=16,
             heads=2,
             transformer_ff=32,
-            linear_conv_kernel_dim=3,
+            linear_conv_kernel_dim=kernel,
             linear_key_head_dim=4,
             linear_value_head_dim=4,
             linear_num_key_heads=2,
@@ -164,16 +165,93 @@ class TestGatedDeltaNetSpeculation(unittest.TestCase):
         torch.manual_seed(61)
         for dtype in (torch.float32, torch.bfloat16):
             for kernel in (2, 3, 4):
+                layer = self._new_layer(kernel).to(dtype)
+                channels = layer.conv_dim
                 for tokens in (2, 3, 4):
-                    inputs = torch.randn(2, 16, kernel + tokens, dtype=dtype)
-                    weight = torch.randn(16, 1, kernel, dtype=dtype)
-                    for bias in (None, torch.randn(16, dtype=dtype)):
+                    inputs = torch.randn(2, channels, kernel + tokens, dtype=dtype)
+                    for bias in (None, torch.nn.Parameter(torch.randn(channels, dtype=dtype))):
+                        layer.conv1d.bias = bias
                         expected = torch.nn.functional.silu(
-                            torch.nn.functional.conv1d(inputs, weight, bias, groups=16)[:, :, 1:]
+                            torch.nn.functional.conv1d(inputs, layer.conv1d.weight, bias, groups=channels)[:, :, 1:]
                         )
-                        actual = _torch_speculative_conv1d(inputs, weight, bias)
+                        actual = layer._verify_conv(inputs[:, :, kernel:], inputs)
                         tolerance = 1e-6 if dtype == torch.float32 else 0.008
                         torch.testing.assert_close(actual, expected, atol=tolerance, rtol=tolerance)
+
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
+    @torch.inference_mode()
+    def test_verifier_conv_matches_decode_without_mutating_history(self):
+        torch.manual_seed(181)
+        layer = self._new_layer().cuda().bfloat16().eval()
+        history = torch.randn(2, layer.conv_dim, layer.conv_kernel_size, device="cuda", dtype=torch.bfloat16)
+        inputs = torch.randn(2, 4, layer.conv_dim, device="cuda", dtype=history.dtype).transpose(1, 2)
+        extended = torch.cat((history, inputs), dim=-1)
+        cache = history.clone()
+        rows = [
+            layer._causal_conv1d_update(
+                row.contiguous(), cache, layer.conv1d.weight.squeeze(1), layer.conv1d.bias, "silu"
+            )
+            for row in inputs.split(1, dim=2)
+        ]
+        for fn in (layer._verify_conv, torch.compile(layer._verify_conv, fullgraph=True)):
+            actual = fn(inputs, extended)
+            torch.testing.assert_close(actual, torch.cat(rows, 2), atol=0, rtol=0)
+            torch.testing.assert_close(extended, torch.cat((history, inputs), dim=-1), atol=0, rtol=0)
+
+    @torch.inference_mode()
+    def test_bfloat16_partial_commit_matches_single_token_cache(self):
+        torch.manual_seed(173)
+        for count in (2, 3):
+            layer = self._new_layer().bfloat16().eval()
+            self._init_state(layer)
+            layer.conv_state = layer.conv_state.bfloat16()
+            layer.recurrent_state = layer.recurrent_state.bfloat16()
+            reference = self._new_layer().bfloat16().eval()
+            reference.load_state_dict(layer.state_dict())
+            reference.conv_state = layer.conv_state.clone()
+            reference.recurrent_state = layer.recurrent_state.clone()
+            inputs = torch.randn(1, 3, layer.hidden_size, dtype=torch.bfloat16)
+            layer.begin_speculation(3)
+            layer(inputs)
+            layer.end_speculation()
+            GatedDeltaNet.commit_speculation_group([layer], count)
+            for row in inputs[:, :count].split(1, dim=1):
+                reference(row)
+            torch.testing.assert_close(layer.conv_state, reference.conv_state, atol=0, rtol=0)
+            torch.testing.assert_close(layer.recurrent_state, reference.recurrent_state, atol=0, rtol=0)
+
+    @unittest.skipUnless(
+        torch.cuda.is_available() and kernels.fused_recurrent_gated_delta_rule, "CUDA and FLA required"
+    )
+    @torch.inference_mode()
+    def test_cuda_verifier_recurrence_matches_decode(self):
+        torch.manual_seed(101)
+        batch, steps, heads, dim = 2, 4, 3, 128
+        shape = (batch, steps, heads)
+
+        def rand(*dims):
+            return torch.randn(*dims, dtype=torch.bfloat16, device="cuda")
+
+        q, k, v = rand(*shape, dim), rand(*shape, dim), rand(*shape, dim)
+        g, beta = -torch.rand(*shape, device="cuda"), rand(*shape).sigmoid()
+        initial = rand(batch, heads, dim, dim)
+        state = initial.clone()
+        expected = []
+
+        def run(q, k, v, g, beta, cache):
+            return kernels._recurrent_gated_delta_rule_dispatch(
+                q, k, v, g, beta, initial_state=cache, output_final_state=True, use_qk_l2norm_in_kernel=True
+            )
+
+        for i in range(steps):
+            row = [x[:, i : i + 1].contiguous() for x in (q, k, v, g, beta)]
+            output, state = run(*row, state)
+            expected.append(output)
+            state = state.to(initial.dtype)
+        for fn in (run, torch.compile(run, fullgraph=True)):
+            actual, final = fn(q, k, v, g, beta, initial)
+            torch.testing.assert_close(actual, torch.cat(expected, 1), atol=0, rtol=0)
+            torch.testing.assert_close(final, state, atol=0, rtol=0)
 
     def test_grouped_commit_preserves_bfloat16_states(self):
         torch.manual_seed(59)

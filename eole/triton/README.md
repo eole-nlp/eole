@@ -16,8 +16,9 @@ budget for differences from reduction order or low-precision rounding.
 | `fp8_kv` | FP8 cache append against clamped PyTorch conversion, exact byte codes and invalid-row preservation | [Cache reuse and replay](../../tests/test_fp8_kv.py) |
 | `fused_moe` | Routed gate, activation, down projection and weighted reduction against dense expert math | [Expert execution](../../tests/test_expert_execution.py) |
 | `fused_moe_int4` | GPTQ and AWQ packing, group scales and zero points, FP32 and BF16, reused output buffer against unpacked expert math | [Quantized expert placement](../../tests/test_cached_experts.py) |
-| `gdn_ab` | Single-row and split-K packed projections against PyTorch linear | [A/B pairing and saved verifier](../../tests/test_gdn_ab_kernel.py) |
+| `gdn_ab` | One through four packed projection rows against PyTorch linear | [A/B pairing and saved verifier](../../tests/test_gdn_ab_kernel.py) |
 | `gdn_fused` | Bit-exact decay and beta across the softplus and sigmoid bands | [Parameter replacement and gated RMSNorm](../../tests/test_qsa_and_gdn_fusions.py) |
+| `gdn_verify` | BF16 cache rounding after each token against a scalar recurrence | [Single-step FLA reference and graph compilation](../../tests/test_gated_delta_net_speculation.py) |
 | `host_gather` | Byte-exact gather from three pinned host shards with repeats, boundaries, and invalid rows | [Mapped lookup caller](../modules/ngram_embedding.py) |
 | `index_select` | Masked, tail-tile group selection against PyTorch scores and sort | [Indexed decoder](../../tests/test_convert_indexed_decoder.py) |
 | `looped_decode` | Batched sigmoid routing against PyTorch projection, top-k and normalization | [Inkling decode kernels](../../tests/test_inkling2.py) |
