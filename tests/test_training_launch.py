@@ -136,16 +136,11 @@ def test_tensor_checkpoint_uses_global_offset():
         device.assert_called_once_with(device_id=1)
 
 
-@pytest.mark.skipif(
-    torch.cuda.device_count() < 2 or not torch.distributed.is_available() or not torch.distributed.is_nccl_available(),
-    reason="requires two GPUs and NCCL",
-)
-@pytest.mark.parametrize("mode", ["data_parallel", "tensor_parallel"])
-def test_distributed_training_resume(tmp_path, mode):
+@pytest.fixture
+def distributed_recipe(tmp_path):
     import socket
 
     import yaml
-    from eole import TrainingPipeline
     from tests.journey_utils import ROOT
 
     recipe = yaml.safe_load((ROOT / "recipes/wmt17/smoke.yaml").read_text())
@@ -160,20 +155,61 @@ def test_distributed_training_resume(tmp_path, mode):
         tgt_vocab=str(ROOT / "tests/data/vocab-train.src"),
         save_data=str(tmp_path / "data"),
     )
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    recipe["training"].update(
+        model_path=str(tmp_path / "model"),
+        train_steps=4,
+        save_checkpoint_steps=2,
+        valid_steps=2,
+        master_port=port,
+        timeout=30,
+    )
+    return recipe
+
+
+requires_two_gpus = pytest.mark.skipif(
+    torch.cuda.device_count() < 2 or not torch.distributed.is_available() or not torch.distributed.is_nccl_available(),
+    reason="requires two GPUs and NCCL",
+)
+
+
+@requires_two_gpus
+def test_distributed_training_failure(distributed_recipe, tmp_path):
+    from eole import TrainingPipeline
+
+    distributed_recipe["data"]["train"]["path_src"] = str(tmp_path / "missing-file")
+    pipeline = TrainingPipeline(distributed_recipe, devices=[0, 1])
+    before = set(torch.multiprocessing.active_children())
+    with pytest.raises(
+        torch.multiprocessing.ProcessRaisedException, match=r"Training rank [01] on local device"
+    ) as exc:
+        pipeline.train()
+    assert "missing-file" in str(exc.value)
+    assert set(torch.multiprocessing.active_children()) <= before
+
+
+@requires_two_gpus
+@pytest.mark.parametrize("mode", ["data_parallel", "tensor_parallel"])
+def test_distributed_training_resume(tmp_path, mode, distributed_recipe):
+    from pathlib import Path
+
+    from safetensors.torch import load_file
+    from eole import TrainingPipeline
+
+    recipe = distributed_recipe
+    # Resume restarts the corpus iterator. Keep the samples identical so
+    # the comparison isolates model and optimizer restoration.
+    for key in ("path_src", "path_tgt"):
+        path = tmp_path / key
+        path.write_text(Path(recipe["data"]["train"][key]).read_text().splitlines(keepends=True)[0] * 64)
+        recipe["data"]["train"][key] = str(path)
+    recipe["training"].update(dropout=[0.0], attention_dropout=[0.0])
     model = tmp_path / "model"
     progress = []
     for step in (2, 4):
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
-        recipe["training"].update(
-            model_path=str(model),
-            train_steps=step,
-            save_checkpoint_steps=2,
-            valid_steps=2,
-            master_port=port,
-            timeout=30,
-        )
+        recipe["training"]["train_steps"] = step
         pipeline = TrainingPipeline(recipe, devices=[0, 1], parallel_mode=mode)
 
         def callback(event):
@@ -191,6 +227,13 @@ def test_distributed_training_resume(tmp_path, mode):
         state = torch.load(checkpoint / "optimizer.pt", map_location="cpu", weights_only=True)
         assert state["training_step"] == step + 1
         assert (model / "optimizer.pt").read_bytes() == (checkpoint / "optimizer.pt").read_bytes()
+
+    recipe["training"]["model_path"] = str(tmp_path / "uninterrupted")
+    reference = TrainingPipeline(recipe, devices=[0, 1], parallel_mode=mode).train()
+    torch.testing.assert_close(
+        load_file(checkpoint / "model.00.safetensors"),
+        load_file(reference.checkpoint / "model.00.safetensors"),
+    )
 
 
 def test_unseeded_workers_share_the_initial_seed():

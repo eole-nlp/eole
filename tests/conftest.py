@@ -5,6 +5,7 @@ import os
 import pytest
 
 REQUIRED = os.environ.get("EOLE_REQUIRE_GPU_TESTS") == "1"
+DISTRIBUTED = os.environ.get("EOLE_REQUIRE_DISTRIBUTED_TESTS") == "1"
 # Architecture-specific and optional fixture skips retain their own messages.
 GPU_PREREQUISITE_SKIPS = {
     "Arbitrary-block graphs require CUDA",
@@ -63,6 +64,9 @@ def pytest_sessionstart(session):
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
     report = yield
+    if DISTRIBUTED and report.skipped:
+        report.outcome = "failed"
+        report.longrepr = f"Required distributed test was skipped: {report.longrepr}"
     if REQUIRED and report.skipped and isinstance(report.longrepr, tuple):
         _, _, reason = report.longrepr
         reason = reason.removeprefix("Skipped: ")
