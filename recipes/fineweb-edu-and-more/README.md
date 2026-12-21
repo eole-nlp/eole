@@ -1,18 +1,17 @@
-# Pretrain a 941M hybrid language model on FineWeb-Edu and more
+# Pretrain a 350M hybrid language model on FineWeb-Edu and more
 
 [pretrain.yaml](pretrain.yaml) trains a decoder from scratch on one BF16-capable
 CUDA GPU. Every fourth layer uses full attention. The other 12 layers use
 Gated DeltaNet. The model shares input and output embeddings and has
-941,238,120 trainable parameters. Only the tokenizer comes from Qwen3.8-27B.
+349,710,296 trainable parameters. Only the tokenizer comes from Qwen3.8-27B.
 
 ## Run a short check first
 
-Install this checkout with the training extras so the local RMSNorm fix is
-active. Start at the repository root in an environment with CUDA PyTorch
-and the dependencies for Eole's Gated DeltaNet implementation.
+Start at the repository root with CUDA PyTorch. Install the training extras
+and FLA kernels for Gated DeltaNet.
 
 ```bash
-python -m pip install -e '.[train]'
+python -m pip install -e '.[train]' 'fla-core==0.6.0'
 cd recipes/fineweb-edu-and-more
 python prep_tokenizer_vocab.py --vocab-size 248320
 python smoke.py
@@ -20,8 +19,12 @@ python smoke.py
 
 The smoke test uses the full model and a few lines of local text. It runs two
 optimizer steps, checks all 32 residual RMSNorm weights in the checkpoint,
-and removes its temporary directory. Allow about 8 GB of temporary disk space.
-It exercises short sequences only. Longer documents require more GPU memory.
+and removes its temporary directory. Allow 4 GB of temporary disk space.
+Run `python smoke.py --full-length` to check memory on long local documents
+with the same token limit and gradient accumulation as pretraining. Both
+modes report peak PyTorch GPU allocations. On a single RTX 5090 with
+PyTorch 2.15 and fla-core 0.6.0, the full-length check peaked at 17.74 GiB
+allocated by PyTorch. Total device memory use can be higher.
 
 For offline use, add `--tokenizer-json /path/to/tokenizer.json` to the vocabulary
 command and replace `huggingface_model` with `path: /path/to/tokenizer.json`
@@ -50,12 +53,13 @@ Reduce the initial bucket size for a faster first batch. Validation reads the
 WikiText train split at every validation interval.
 
 The full schedule uses BF16 parameters, AdamW, cosine decay and 1,500 warmup
-steps. At 4,096 tokens per microbatch and 64 microbatches per update, 381,470
-steps give a nominal budget of 100 billion tokens. Documents are truncated
+steps. At 4,096 tokens per microbatch and 16 microbatches per update, 106,812
+steps give a nominal budget of 7 billion tokens. Documents are truncated
 without packing. Monitor actual token counts because batch sizes vary.
 If memory runs short, lower tokenizer `max_length`, `batch_size` and
 `valid_batch_size` together. Keep `batch_size_multiple: 1`. The default
-retention of 20 checkpoints can consume around 150 GB including optimizer state.
+retention is three checkpoints. Use a fresh directory for this model because
+weights from the earlier 941M architecture have different shapes.
 
 ## Initialization and resume
 

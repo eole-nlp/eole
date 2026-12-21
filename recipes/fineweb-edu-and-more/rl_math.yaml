@@ -42,9 +42,9 @@ data:
 
 training:
   # TODO: point at the stage-1 checkpoint (pretrain.yaml model_path / step_N)
-  train_from: model_fineweb_edu_and_more/step_381470
+  train_from: model_fineweb_edu_and_more_350m/step_106812
   reset_optim: all  # Start a new step counter and optimizer schedule.
-  model_path: model_fineweb_edu_and_more_rl
+  model_path: model_fineweb_edu_and_more_350m_rl
   train_steps: 2000
   save_checkpoint_steps: 500
   keep_checkpoint: 10
@@ -55,7 +55,7 @@ training:
   rl_reward_metric: "MATH-EXACT"
   rl_baseline: batch_mean
   rl_kl_coef: 0.05
-  rl_reference_model: model_fineweb_edu_and_more/step_381470 # frozen stage-1 model
+  rl_reference_model: model_fineweb_edu_and_more_350m/step_106812 # frozen stage-1 model
   rl_gen_max_length: 1024 # math reasoning needs longer rollouts than the 256 default
   rl_gen_temperature: 1.0
   rl_gen_top_k: 0

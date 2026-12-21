@@ -1,5 +1,5 @@
 # Single-GPU pretraining on streamed text. See README.md for setup and smoke testing.
-# 941M parameters, 12 Gated DeltaNet layers and 4 full-attention layers.
+# 350M parameters, 12 Gated DeltaNet layers and 4 full-attention layers.
 seed: 42
 report_every: 100
 skip_empty_level: silent
@@ -50,11 +50,11 @@ data:
     path_src: "hf://Salesforce/wikitext/wikitext-2-raw-v1/text"
 
 training:
-  model_path: model_fineweb_edu_and_more
-  # Nominal budget of 100B tokens. Monitor actual token counts for variable-length batches.
-  train_steps: 381470
+  model_path: model_fineweb_edu_and_more_350m
+  # Nominal budget of 7B tokens. Monitor actual token counts for variable-length batches.
+  train_steps: 106812
   save_checkpoint_steps: 5000
-  keep_checkpoint: 20
+  keep_checkpoint: 3
   valid_steps: 1000
 
   # Reduce batch_size, valid_batch_size and tokenizer max_length together if memory is tight.
@@ -62,14 +62,14 @@ training:
   batch_type: tokens
   batch_size: 4096
   valid_batch_size: 4096
-  accum_count: [64]
+  accum_count: [16]
   accum_steps: [0]
   batch_size_multiple: 1
-  bucket_size: 100000
-  bucket_size_init: 20000
-  bucket_size_increment: 20000
+  bucket_size: 10000
+  bucket_size_init: 2000
+  bucket_size_increment: 2000
   num_workers: 2 # HF streaming shards are split across workers
-  prefetch_factor: 50
+  prefetch_factor: 4
 
   # --- compute ---
   compute_dtype: "bf16"
@@ -97,11 +97,11 @@ training:
 model:
   architecture: "transformer_lm"
   layers: 16
-  hidden_size: 1536
+  hidden_size: 768
   heads: 8
   heads_kv: 2
-  head_dim: 256
-  transformer_ff: 5222
+  head_dim: 128
+  transformer_ff: 2944
   mlp_activation_fn: "gated-silu"
   layer_norm: "gemma-rms"
   norm_eps: 1e-6
@@ -120,7 +120,7 @@ model:
     # inert for text-only input (VL position ids); kept for Qwen3.8 parity
     xdrope_section: [11, 11, 10]
   embeddings:
-    word_vec_size: 1536
+    word_vec_size: 768
     position_encoding_type: "Rotary"
   decoder:
     decoder_type: "transformer"
@@ -130,10 +130,9 @@ model:
        linear_attention, linear_attention, linear_attention, full_attention,
        linear_attention, linear_attention, linear_attention, full_attention,
        linear_attention, linear_attention, linear_attention, full_attention]
-    # Gated DeltaNet hyper-parameters, scaled from Qwen3.8-27B (hidden 5120 ->
-    # 1536): 16/48 heads x 128 dims -> 5/15 heads x 128 dims
-    linear_num_key_heads: 5
-    linear_num_value_heads: 15
+    # Three value heads per key head.
+    linear_num_key_heads: 3
+    linear_num_value_heads: 9
     linear_key_head_dim: 128
     linear_value_head_dim: 128
     linear_conv_kernel_dim: 4
