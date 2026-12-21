@@ -34,18 +34,21 @@ def main():
                 add(source, source.relative_to(site))
     add(ROOT / "README.md", "index.md")
     add(ROOT / "CONTRIBUTING.md", "contributing.md")
-    # Include tracked recipe docs, not local scratch files or model artifacts.
-    tracked = subprocess.check_output(["git", "ls-files", "recipes"], cwd=ROOT, text=True).splitlines()
+    # Stage only tracked pages and assets, preserving sibling image paths.
+    images = {}
+    tracked = subprocess.check_output(["git", "ls-files", "recipes", "docs/courses"], cwd=ROOT, text=True).splitlines()
     for name in tracked:
         source = ROOT / name
+        if source.is_symlink() or not source.is_file():
+            continue
+        relative = source.relative_to(DOCS if source.is_relative_to(DOCS) else ROOT)
         if source.suffix == ".md":
-            add(source, name)
+            add(source, relative)
         elif source.suffix.lower() in {".png", ".jpg", ".jpeg", ".svg", ".webp", ".gif", ".avif"}:
-            # Keep recipe images beside their staged Markdown, including images
-            # referenced from the repository README. Only copy tracked assets.
-            target = DEST / name
+            target = DEST / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, target)
+            images[source] = target
     repository_notes = {"mtp-inference-review.md", "recipe-audit.md"}
     for source in DOCS.glob("*.md"):
         if source.name not in repository_notes:
@@ -79,11 +82,9 @@ def main():
         def rewrite_image(match):
             label, href = match.groups()
             resolved = (source.parent / unquote(href)).resolve()
-            if resolved.is_relative_to(ROOT):
-                staged = DEST / resolved.relative_to(ROOT)
-                if staged.is_file():
-                    path = Path(os.path.relpath(staged, target.parent)).as_posix()
-                    return f"![{label}]({path})"
+            if resolved in images:
+                path = Path(os.path.relpath(images[resolved], target.parent)).as_posix()
+                return f"![{label}]({path})"
             return match.group(0)
 
         # Preserve generated API HTML while putting block boundaries on new lines.
