@@ -5,18 +5,18 @@ import torch
 
 from eole.config.models import TransformerDecoderConfig
 from eole.modules.gdn import kernels
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet, _torch_speculative_conv1d
+from eole.modules.gdn.gated_delta_net import GatedDeltaNet
 
 
 class TestGatedDeltaNetSpeculation(unittest.TestCase):
-    def _new_layer(self):
+    def _new_layer(self, kernel=3):
         config = TransformerDecoderConfig(
             decoder_type="transformer",
             layers=2,
             hidden_size=16,
             heads=2,
             transformer_ff=32,
-            linear_conv_kernel_dim=3,
+            linear_conv_kernel_dim=kernel,
             linear_key_head_dim=4,
             linear_value_head_dim=4,
             linear_num_key_heads=2,
@@ -165,14 +165,16 @@ class TestGatedDeltaNetSpeculation(unittest.TestCase):
         torch.manual_seed(61)
         for dtype in (torch.float32, torch.bfloat16):
             for kernel in (2, 3, 4):
+                layer = self._new_layer(kernel).to(dtype)
+                channels = layer.conv_dim
                 for tokens in (2, 3, 4):
-                    inputs = torch.randn(2, 16, kernel + tokens, dtype=dtype)
-                    weight = torch.randn(16, 1, kernel, dtype=dtype)
-                    for bias in (None, torch.randn(16, dtype=dtype)):
+                    inputs = torch.randn(2, channels, kernel + tokens, dtype=dtype)
+                    for bias in (None, torch.nn.Parameter(torch.randn(channels, dtype=dtype))):
+                        layer.conv1d.bias = bias
                         expected = torch.nn.functional.silu(
-                            torch.nn.functional.conv1d(inputs, weight, bias, groups=16)[:, :, 1:]
+                            torch.nn.functional.conv1d(inputs, layer.conv1d.weight, bias, groups=channels)[:, :, 1:]
                         )
-                        actual = _torch_speculative_conv1d(inputs, weight, bias)
+                        actual = layer._verify_conv(inputs[:, :, kernel:], inputs)
                         tolerance = 1e-6 if dtype == torch.float32 else 0.008
                         torch.testing.assert_close(actual, expected, atol=tolerance, rtol=tolerance)
 

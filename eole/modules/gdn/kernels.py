@@ -137,21 +137,6 @@ def _torch_causal_conv1d_update(hidden_states, conv_state, weight, bias=None, ac
     return out.to(hidden_states.dtype)
 
 
-def _torch_speculative_conv1d(conv_extended, weight, bias=None):
-    """Short causal stencil, suitable for fusion by the verifier compiler.
-
-    The first window consists only of cached history, so skip it. Accumulate
-    in float32 like the low-precision convolution, then round before SiLU.
-    This avoids dispatching a general grouped convolution for a few tokens.
-    """
-    kernel = weight.size(-1)
-    windows = conv_extended.unfold(-1, kernel, 1)[:, :, 1:, :]
-    output = (windows.float() * weight[:, 0, :].float()[None, :, None, :]).sum(dim=-1)
-    if bias is not None:
-        output = output + bias.float()[None, :, None]
-    return F.silu(output.to(conv_extended.dtype))
-
-
 def _l2norm(x, dim=-1, eps=1e-6):
     return x * torch.rsqrt((x * x).sum(dim=dim, keepdim=True) + eps)
 

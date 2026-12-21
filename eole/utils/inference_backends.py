@@ -171,10 +171,7 @@ def inference_backend_summary(model, compile_enabled, compile_mode, speculative=
             "Inference GDN norm/gate: " + ", ".join(f"{name} [layers={count}]" for name, count in norms.items())
         )
     if gdn_layers and speculative:
-        stencil = "compiled PyTorch stencil + SiLU" if verifier == "compiled" else "PyTorch grouped conv1d + SiLU"
-        if parameters is not None and parameters.is_cuda:
-            stencil = "batched conv decode with private histories"
-        lines.append(f"Inference conv verify: {stencil}")
+        lines.append("Inference conv verify: batched conv decode with private histories")
         lines.append(
             "Inference GDN verify/replay: round low-precision state per token (fused for supported BF16 heads)"
         )

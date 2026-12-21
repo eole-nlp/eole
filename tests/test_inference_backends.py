@@ -125,7 +125,7 @@ class TestInferenceBackends(unittest.TestCase):
         self.assertIn("decoder path=compiled", output)
         self.assertIn("CUDA graphs requested=True; capture not verified", output)
         self.assertIn("drafts=3, verifier=compiled", output)
-        self.assertIn("conv verify: compiled PyTorch stencil + SiLU", output)
+        self.assertIn("conv verify: batched conv decode", output)
         self.assertIn("recurrent head=eager", output)
 
     def test_layer_compile_leaves_verification_eager(self):
@@ -134,7 +134,7 @@ class TestInferenceBackends(unittest.TestCase):
         output = "\n".join(inference_backend_summary(model, True, "2", True, 3))
         self.assertIn("layers path=compiled", output)
         self.assertIn("verifier=eager", output)
-        self.assertIn("conv verify: PyTorch grouped conv1d", output)
+        self.assertIn("conv verify: batched conv decode", output)
 
 
 if __name__ == "__main__":
