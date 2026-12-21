@@ -40,7 +40,6 @@ class MoE(nn.Module):
             self.parallel_gpu = running_config.parallel_gpu
             self.moe_softmax_after = model_config.moe_softmax_after
             self.moe_renormalize = model_config.moe_renormalize
-            self._gates_fused = False
             self.activation_function = "silu"
             self._executor = None
             self._weight_only_experts = None
@@ -74,7 +73,6 @@ class MoE(nn.Module):
             self.shared_expert_gate = None
         self.moe_softmax_after = model_config.moe_softmax_after
         self.moe_renormalize = model_config.moe_renormalize
-        self._gates_fused = False
 
         self.activation_function = next(
             (a for a in ("gelu", "relu", "silu") if a in model_config.mlp_activation_fn), None
@@ -83,20 +81,6 @@ class MoE(nn.Module):
         self._executor = ResidentExpertExecutor(self.experts, self.activation_function)
         self._weight_only_experts = None
         self._shared_gemv = None
-
-    def _maybe_fuse_gates(self):
-        """Fuse all expert gates, executed only once."""
-        if self._gates_fused:
-            return
-
-        for expert in self.experts:
-            if hasattr(expert, "_fuse_gate") and getattr(expert, "up_proj", None) is not None:
-                expert._fuse_gate()
-
-        if self.shared_experts is not None and getattr(self.shared_experts, "up_proj", None) is not None:
-            self.shared_experts._fuse_gate()
-
-        self._gates_fused = True
 
     def _maybe_init_quant_weights(self, device, dtype):
         self._executor._maybe_init_quant_weights(device, dtype)
@@ -125,9 +109,9 @@ class MoE(nn.Module):
             weights, indices = self.route(flat)
             return self.experts(flat, weights, indices, fast_decode=fast_decode).view_as(x)
 
-        if self.training:
-            self._maybe_fuse_gates()
-        else:
+        # Gate fusion replaces parameters already registered with the optimizer.
+        # Keep training projections separate and leave packing to inference.
+        if not self.training:
             self._maybe_init_quant_weights(x.device, x.dtype)
 
         B, T, C = x.shape

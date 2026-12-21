@@ -78,9 +78,14 @@ class InferenceConstants:
     DEFAULT_DEVICE_ID = -1  # CPU
 
 
+def _use_native_gate(x):
+    # The out-parameter CUDA kernels have no backward implementation.
+    return use_ops and x.is_cuda and not (torch.is_grad_enabled() and x.requires_grad)
+
+
 def fused_gated_gelu(x):
     d = x.shape[-1] // 2
-    if use_ops and x.is_cuda:
+    if _use_native_gate(x):
         output_shape = x.shape[:-1] + (d,)
         out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
         gelu_and_mul(out, x)
@@ -90,7 +95,7 @@ def fused_gated_gelu(x):
 
 def fused_gated_silu(x):
     d = x.shape[-1] // 2
-    if use_ops and x.is_cuda:
+    if _use_native_gate(x):
         output_shape = x.shape[:-1] + (d,)
         out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
         silu_and_mul(out, x)
@@ -100,7 +105,7 @@ def fused_gated_silu(x):
 
 def fused_gated_gelu_tanh(x):
     d = x.shape[-1] // 2
-    if use_ops and x.is_cuda:
+    if _use_native_gate(x):
         output_shape = x.shape[:-1] + (d,)
         out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
         gelu_tanh_and_mul(out, x)
