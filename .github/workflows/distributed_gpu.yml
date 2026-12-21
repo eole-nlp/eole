@@ -1,0 +1,76 @@
+name: Distributed GPU regressions
+
+on:
+  workflow_dispatch:
+    inputs:
+      python:
+        description: Python executable in the prepared GPU environment
+        default: python3
+        required: true
+        type: string
+  pull_request:
+    paths:
+      - eole/**
+      - csrc/**
+      - recipes/wmt17/**
+      - tests/**
+      - setup.py
+      - pyproject.toml
+      - .github/workflows/distributed_gpu.yml
+
+permissions:
+  contents: read
+
+jobs:
+  distributed:
+    # Never schedule fork PRs automatically on the self-hosted runner.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.EOLE_DISTRIBUTED_CI == 'true' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, linux, x64, gpu, multi-gpu]
+    timeout-minutes: 45
+    env:
+      GPU_PYTHON: ${{ inputs.python || 'python3' }}
+      EOLE_SKIP_CUDA_BUILD: '0'
+      MAX_JOBS: '2'
+      OMP_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Check both devices and distributed backends
+        run: |
+          git rev-parse HEAD | tee -a "$GITHUB_STEP_SUMMARY"
+          "$GPU_PYTHON" - <<'PY' | tee -a "$GITHUB_STEP_SUMMARY"
+          import torch
+          import torch.distributed as dist
+
+          print(f"PyTorch {torch.__version__}, CUDA {torch.version.cuda}")
+          if not torch.cuda.is_available() or torch.cuda.device_count() < 2:
+              raise SystemExit("Distributed regressions require two visible CUDA GPUs")
+          if not (dist.is_available() and dist.is_nccl_available() and dist.is_gloo_available()):
+              raise SystemExit("Distributed regressions require NCCL and Gloo")
+          for rank in (0, 1):
+              print(f"- GPU {rank}: {torch.cuda.get_device_name(rank)}")
+          PY
+        shell: bash
+      - name: Build native ops for the visible GPUs
+        id: build
+        run: |
+          venv="$(mktemp -d "$RUNNER_TEMP/eole-distributed.XXXXXX")"
+          echo "venv=$venv" >> "$GITHUB_OUTPUT"
+          "$GPU_PYTHON" -m venv --system-site-packages "$venv"
+          unset TORCH_CUDA_ARCH_LIST
+          "$venv/bin/python" -m pip install --no-deps --no-build-isolation -e .
+          "$venv/bin/python" -m pip install pytest pytest-timeout
+      - name: Run two-GPU regressions
+        timeout-minutes: 15
+        env:
+          TEST_PYTHON: ${{ steps.build.outputs.venv }}/bin/python
+        run: bash tests/run_distributed_gpu.sh
+      - name: Remove test environment
+        if: always() && steps.build.outputs.venv != ''
+        env:
+          TEST_VENV: ${{ steps.build.outputs.venv }}
+        run: rm -rf -- "$TEST_VENV"

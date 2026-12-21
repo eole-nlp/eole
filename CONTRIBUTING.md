@@ -74,6 +74,28 @@ PyTorch and CUDA build versions, and the GPU suite outcome. The workflow collect
 prerequisites. See the [Triton parity matrix](eole/triton/README.md) for what
 the kernel checks exercise and which cases require Blackwell.
 
+### Run distributed GPU regressions
+
+The [distributed workflow](.github/workflows/distributed_gpu.yml) requires a
+self-hosted Linux x64 runner labelled both `gpu` and `multi-gpu`. Use the GPU
+environment above with two visible CUDA devices, PyTorch with NCCL and Gloo,
+and a CUDA toolkit supporting both GPU architectures. The workflow builds the
+native ops for all visible devices.
+
+Run **Distributed GPU regressions** manually on a trusted branch in Actions.
+Set the repository variable `EOLE_DISTRIBUTED_CI=true` to enable automatic
+checks for matching same-repository PRs. This is independent of `EOLE_GPU_CI`.
+Fork PRs never run automatically.
+
+Locally, build Eole with both GPUs visible and run
+`bash tests/run_distributed_gpu.sh` from the repository root. Set `TEST_PYTHON`
+to select a Python executable. The suite treats skipped cases as failures.
+It covers data- and tensor-parallel inference against a single GPU, translation,
+worker failures and cleanup, graph replay and failures, and Marlin projections.
+Training compares resumed and uninterrupted checkpoints with dropout disabled
+and repeated samples so the check isolates weight and optimizer restoration.
+It does not check the position of the data iterator after resume.
+
 ### Code changes
 
 - When adding/modifying class constructor, please make the arguments as same naming style as its superclass in PyTorch.
