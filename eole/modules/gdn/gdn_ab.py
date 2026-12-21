@@ -7,7 +7,10 @@ import torch
 def gdn_ab_projections(inputs: torch.Tensor, weight: torch.Tensor) -> torch.Tensor:
     if (
         weight.shape not in ((96, 5120), (64, 2048))
-        or inputs.shape not in ((1, 1, weight.shape[1]), (1, 4, weight.shape[1]))
+        or inputs.ndim != 3
+        or inputs.shape[0] != 1
+        or not 1 <= inputs.shape[1] <= 4
+        or inputs.shape[2] != weight.shape[1]
         or inputs.dtype != torch.bfloat16
         or weight.dtype != inputs.dtype
         or not inputs.is_cuda
@@ -16,7 +19,7 @@ def gdn_ab_projections(inputs: torch.Tensor, weight: torch.Tensor) -> torch.Tens
         or not weight.is_contiguous()
     ):
         raise ValueError(
-            "GDN A/B projection kernel requires contiguous CUDA BF16 [1,1|4,K] inputs "
+            "GDN A/B projection kernel requires contiguous CUDA BF16 [1,1..4,K] inputs "
             "and [96,5120] or [64,2048] weights"
         )
     from eole.triton.gdn_ab import project_ab

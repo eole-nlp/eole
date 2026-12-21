@@ -1,6 +1,6 @@
 # Paired GDN A/B projections: RTX 5090 measurements
 
-The experimental implementation packs the dense B/A control weights once during inference setup and replaces eight small GEMVs per GDN layer with two Triton kernels for four-token MTP verification. FP32 accumulation and BF16 outputs are retained; FP32 normalization and the FLA recurrence are unchanged.
+These historical measurements predate the [per-row verifier reduction](../../benchmarks/parity/RESULTS.md#qwen38-mtp). The experimental implementation packs the dense B/A control weights once during inference setup and replaces eight small GEMVs per GDN layer with two Triton kernels for four-token MTP verification. FP32 accumulation and BF16 outputs are retained; FP32 normalization and the FLA recurrence are unchanged.
 
 ## Conditions
 

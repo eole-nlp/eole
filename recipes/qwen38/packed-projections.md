@@ -7,7 +7,7 @@ before Marlin weight repacking; incompatible pairs retain separate projections
 with a warning. MoE expert stacking keeps its existing initialization path.
 
 The paired BF16 GDN A/B kernel now handles one-token decoding automatically,
-as well as four-token MTP verification. Its specialized path requires a single
+as well as two- through four-token MTP verification. Its specialized path requires a single
 GPU, batch/beam size one, BF16 inputs, and the supported 5120-to-96 shape on
 Ampere or newer. Other configurations retain their existing projection path.
 The prepared A/B buffers use about 47 MB across 48 GDN layers.

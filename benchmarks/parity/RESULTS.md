@@ -1,6 +1,6 @@
 # Inference comparison results
 
-Measured on one RTX 5090 using Eole engine commit `647ecf5`, PyTorch
+Original measurements on one RTX 5090 used Eole engine commit `647ecf5`, PyTorch
 2.15.0+cu132, FlashAttention 2.8.3, FLA 0.6.0 and Transformers 4.57.6.
 The local CUDA extension came from a checkout with the same `csrc` tree.
 The [registry](models.json) identifies the converted weights. These are small
@@ -8,6 +8,46 @@ regression workloads. They do not measure performance across model families
 or establish production quality.
 
 ## Qwen3.8 MTP
+
+### After matching Gated DeltaNet verification to decode
+
+With the verifier changes on top of `7b1b221`, greedy and three-token MTP
+produced **identical token IDs and text on all eight prompts** on the RTX
+5090. Both runs used eager execution, batch size one, the same Qwen3.8-27B
+RedHat INT4 checkpoint and a 512-token cap. Five prompts reached the cap.
+The 3,225 comparisons include 37 positions tied on at least one path.
+MTP accepted 2,117 of 3,304 proposals (64.1%). The earlier runs followed
+different continuations, so their acceptance rates cover different workloads.
+
+Three rounding decisions matter in the hybrid layers.
+
+- Run the same convolution update as decode on a private history for each
+  verifier position. FLA applies SiLU before the BF16 store.
+- Round the updated recurrent state to the cache dtype after computing each
+  output, including during replay of a partially accepted draft. The fused
+  kernel keeps the rounded state on chip for 128-wide BF16 heads.
+- Use the single-token reduction order for every paired A/B projection row.
+
+The four-prompt, 96-token check with draft length one also matched all
+367 decisions. See [the reproduction commands](README.md#reproduce-a-run).
+
+**Precision limit.** The three-token run still had 13 different selected
+log probabilities (mean absolute delta 0.000046 over all decisions, maximum
+0.0703125). At token 119 of the sorted-lists prompt the final hidden vectors
+were bit-identical. An FP32 dot product for token 23024 gave 25.187538 on
+both paths. The original batched and single-row BF16 vocabulary projections
+returned 25.125 and 25.25 respectively, on opposite sides of the rounding
+boundary. Both chose the same token. Dense BF16 projections inside other
+models can also vary with row count. Exact matches on this fixture do not
+guarantee identical scores or continuations on arbitrary inputs.
+
+**Timing check.** On an RTX 4090, prompts 1, 3, 7 and 8 each ran for 64
+tokens. Median throughput over three uninstrumented eager passes was
+42.3 tokens/s for the original MTP, 42.0 for the revised MTP and 23.3
+for greedy. This short run measures the tradeoff on one system. The original
+MTP matched three greedy completions and the revised MTP matched all four.
+
+### Original baseline
 
 On the eight [prompts](prompts.txt) with a 512-token cap, **7 of 8 completions
 diverged** between eager greedy decoding and three-token MTP on the same
@@ -37,11 +77,12 @@ all four first divergences. With length one, leap years still changed at
 23, lighthouse moved to 31, CSV moved to 53 and the apple answer matched
 through 96. This selected subset tests sensitivity to chunk length.
 
-**Next experiment:** at the first differing step, replay the identical
-prefix and compare the final hidden state and the two competing logits
-before BF16 rounding. These traces cannot distinguish a recurrent-state
-difference from rounding in the output projection or softmax. Shortening
-the draft alone did not restore agreement.
+For the original leap-year disagreement at token 23, 4,262 of the 5,120
+final hidden coordinates differed at the same prefix. Reprojecting onto
+the two competing vocabulary rows in FP32 favored token 5129 in both cases.
+Greedy BF16 rounded both logits to 24.125, selecting the first tied ID
+(220). The verifier's BF16 logits favored 5129. The first hidden difference
+was already present at token 2, before the generated sequences diverged.
 
 ## Translation and scoring
 

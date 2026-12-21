@@ -164,7 +164,7 @@ def test_gdn_ab():
     from eole.triton.gdn_ab import project_ab
 
     weight = torch.eye(128, device="cuda", dtype=torch.bfloat16)[:64].contiguous()
-    for rows in (1, 4):
+    for rows in (1, 2, 3, 4):
         x = grid(1, rows, 128, dtype=torch.bfloat16)
         check(project_ab(x, weight), F.linear(x, weight))
 
@@ -178,6 +178,32 @@ def test_gdn_fused():
     g, beta = gdn_gates(a, b, bias, log)
     check(g, -log.exp() * F.softplus(a.float() + bias))
     check(beta, b.sigmoid())
+
+
+def test_gdn_verify():
+    from eole.triton.gdn_verify import try_verify
+
+    # A single active key coordinate makes the update a scalar interpolation
+    # per value column. Its magnitude keeps the normalization epsilon below
+    # one FP32 ulp, so the normalized vector is exactly a unit vector.
+    values = grid(2, 4, 3, 128, dtype=torch.bfloat16)
+    keys = torch.zeros_like(values)
+    keys[..., 0] = 16
+    decay = torch.zeros(values.shape[:-1], device="cuda")
+    beta = torch.full_like(decay, 0.5, dtype=values.dtype)
+    initial = values.new_zeros(2, 3, 128, 128)
+    assert try_verify(keys, keys, values, decay, beta, initial.float()) is None
+    actual, final = try_verify(keys, keys, values, decay, beta, initial)
+    expected = []
+    state = torch.zeros_like(values[:, 0])
+    for row in values.unbind(1):
+        updated = state.float() + (row.float() - state.float()) * 0.5
+        expected.append((updated * (128**-0.5)).bfloat16())
+        state = updated.bfloat16()
+    check(actual, torch.stack(expected, dim=1))
+    expected_state = torch.zeros_like(initial)
+    expected_state[:, :, 0] = state
+    check(final, expected_state)
 
 
 def test_host_gather():

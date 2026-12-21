@@ -172,8 +172,8 @@ backends retain their existing behavior. MoE expert stacking is unchanged.
 
 For dense BF16 GDN A/B projections of shape 48×5120, supported NVIDIA Ampere+
 GPUs also use a paired kernel automatically for single-token decoding and
-four-token MTP verification. This requires single-GPU, batch/beam 1 inference;
-other shapes, dtypes, devices and batch/beam configurations keep the existing
+MTP verification with two to four rows. This requires single-GPU inference
+with batch and beam size one. Other configurations keep the existing
 path. The packed A/B buffer adds about 47 MB for this 48-GDN-layer model and
 is not stored in checkpoints. This dispatch is independent of the fusion flags.
 
@@ -181,6 +181,11 @@ Packing and parallel reductions can change floating-point rounding, generated
 continuations and MTP acceptance. FP32 normalization and the original BF16
 vocabulary head are unchanged. See the [projection benchmarks](packed-projections.md)
 for measured throughput, limitations and reproduction commands.
+
+The verifier uses the same per-row A/B reduction and convolution update as
+single-token CUDA decoding. It rounds low-precision recurrent caches between
+tokens during verification and replay. The [paired measurements](../../benchmarks/parity/RESULTS.md#qwen38-mtp)
+show where BF16 vocabulary scores can still differ.
 
 ### Sample with MTP
 
