@@ -145,38 +145,55 @@ class GradientSynchronizer:
         self.n_gpu = n_gpu
         self.parallel_mode = parallel_mode
 
+    @torch.no_grad()
     def synchronize(self):
-        """Synchronize gradients across GPUs if needed."""
-        if self.n_gpu > 1 and self.parallel_mode == "data_parallel":
-            grads = [p.grad.data for p in self.model.parameters() if p.requires_grad and p.grad is not None]
-            if grads:
-                all_reduce_and_rescale_tensors(grads, float(self.n_gpu))
-        elif self.n_gpu > 1 and self.parallel_mode == "tensor_parallel":
-            # In tensor parallel, some LoRA parameters are replicated across all GPUs:
-            # - lora_A for column-parallel layers (TP_COL_PARALLEL_LAYERS): replicated because
-            #   the input dimension is not split
-            # - lora_B for row-parallel layers (TP_ROW_PARALLEL_LAYERS): replicated because
-            #   the output dimension is not split
-            # Each GPU only computes a partial gradient for these replicated params; we need
-            # to all-reduce (sum) their gradients so every GPU gets the correct full gradient.
-            grads_to_sync = []
+        """Reduce the same parameters on every rank, even with uneven expert routing."""
+        if self.n_gpu <= 1:
+            return
+
+        if self.parallel_mode == "data_parallel":
+            params = [p for p in self.model.parameters() if p.requires_grad]
+            denominator = float(self.n_gpu)
+        elif self.parallel_mode == "tensor_parallel":
+            # Only replicated LoRA factors need the sum of the partial gradients.
+            params = []
             for name, param in self.model.named_parameters():
-                if not param.requires_grad or param.grad is None:
-                    continue
                 parts = name.split(".")
-                # Need at least "module_name.param_name" (2 parts) to identify layer type
-                if len(parts) < 2:
+                if not param.requires_grad or len(parts) < 2:
                     continue
-                module_name = parts[-2]
-                param_name = parts[-1]
-                if (module_name in TP_COL_PARALLEL_LAYERS and param_name == "lora_A") or (
-                    module_name in TP_ROW_PARALLEL_LAYERS and param_name == "lora_B"
+                layer, factor = parts[-2:]
+                if (layer in TP_COL_PARALLEL_LAYERS and factor == "lora_A") or (
+                    layer in TP_ROW_PARALLEL_LAYERS and factor == "lora_B"
                 ):
-                    grads_to_sync.append(param.grad.data)
-            if grads_to_sync:
-                # Use rescale_denom=1.0 to sum (not average) partial gradients,
-                # since each GPU holds a partial contribution to the full gradient.
-                all_reduce_and_rescale_tensors(grads_to_sync, 1.0)
+                    params.append(param)
+            denominator = 1.0
+        else:
+            return
+
+        if not params:
+            return
+
+        # MAX gives the union of active parameters. Signal an unsupported
+        # layout to all peers before any of them enter gradient collectives.
+        missing, dense, unsupported = 0, 1, 2
+        local = [
+            missing if p.grad is None else dense if p.grad.layout == torch.strided else unsupported for p in params
+        ]
+        status = torch.tensor(local, device=params[0].device, dtype=torch.int32)
+        torch.distributed.all_reduce(status, op=torch.distributed.ReduceOp.MAX)
+        global_status = status.tolist()
+        if unsupported in global_status:
+            raise ValueError("Distributed gradient reduction requires dense strided tensors")
+
+        grads = []
+        for param, state in zip(params, global_status):
+            if state == missing:
+                # Globally unused parameters must not acquire momentum or weight decay.
+                continue
+            if param.grad is None:
+                param.grad = torch.zeros_like(param)
+            grads.append(param.grad)
+        all_reduce_and_rescale_tensors(grads, denominator)
 
 
 class Trainer:

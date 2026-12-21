@@ -100,6 +100,69 @@ def test_parent_interrupt_reaps_workers():
     process.join.assert_called_once()
 
 
+def _check_mixed_gradients(rank):
+    from eole.utils.distributed import all_reduce_and_rescale_tensors
+
+    # Opposite layouts across ranks exercise both packing and direct reductions.
+    values = torch.tensor([[1.0001, 2.0002], [3.0003, 4.0004]])
+    for buffer_size in (64, 16, 8):
+        bf16 = torch.tensor([rank + 1], dtype=torch.bfloat16)
+        fp32 = values.clone() if rank == 0 else values.t().contiguous().t()
+        other = torch.full((2, 2), 2.0 * rank)
+        all_reduce_and_rescale_tensors([bf16, fp32, other], 2.0, buffer_size=buffer_size)
+        assert bf16.item() == 1.5
+        torch.testing.assert_close(fp32, values, rtol=0, atol=0)
+        torch.testing.assert_close(other, torch.ones_like(other))
+
+
+def _check_unused_experts(rank):
+    from eole.training.trainer import GradientSynchronizer
+
+    model = torch.nn.ModuleList([torch.nn.Linear(2, 1, bias=False) for _ in range(3)])
+    synchronizer = GradientSynchronizer(model, 2, "data_parallel")
+    # Same number of gradients on each rank, but for different experts.
+    model[rank](torch.full((1, 2), 2.0 * (rank + 1))).sum().backward()
+    synchronizer.synchronize()
+    for i in range(2):
+        torch.testing.assert_close(model[i].weight.grad, torch.full((1, 2), float(i + 1)))
+    assert model[2].weight.grad is None
+
+    # A rank with no local gradients must still participate.
+    model.zero_grad(set_to_none=True)
+    if rank == 0:
+        model[2](torch.full((1, 2), 6.0)).sum().backward()
+    synchronizer.synchronize()
+    assert model[0].weight.grad is None and model[1].weight.grad is None
+    torch.testing.assert_close(model[2].weight.grad, torch.full((1, 2), 3.0))
+
+    # Unsupported layouts must fail on both ranks without hanging a peer.
+    model.zero_grad(set_to_none=True)
+    if rank == 0:
+        model[0].weight.grad = torch.ones(1, 2).to_sparse()
+    with pytest.raises(ValueError, match="dense strided"):
+        synchronizer.synchronize()
+
+
+def _check_replicated_lora(rank):
+    from eole.training.trainer import GradientSynchronizer
+
+    model = torch.nn.Module()
+    for name in ("linear_query", "down_proj"):
+        layer = torch.nn.Module()
+        setattr(model, name, layer)
+        layer.lora_A = torch.nn.Parameter(torch.zeros(1))
+        layer.lora_B = torch.nn.Parameter(torch.zeros(1))
+    model.linear_query.lora_A.grad = torch.tensor([rank + 1.0])
+    model.linear_query.lora_B.grad = torch.tensor([rank + 4.0])
+    if rank == 1:
+        model.down_proj.lora_B.grad = torch.tensor([7.0])
+    GradientSynchronizer(model, 2, "tensor_parallel").synchronize()
+    assert model.linear_query.lora_A.grad.item() == 3.0
+    assert model.linear_query.lora_B.grad.item() == rank + 4.0
+    assert model.down_proj.lora_A.grad is None
+    assert model.down_proj.lora_B.grad.item() == 7.0
+
+
 def _check_collectives(rank, rendezvous):
     from datetime import timedelta
     from eole.training.trainer import GradientSynchronizer
@@ -116,6 +179,9 @@ def _check_collectives(rank, rendezvous):
         assert model.weight.grad.item() == pytest.approx(3.0)
         assert not parallel.broadcast_stop(rank == 1, "cpu")
         assert parallel.broadcast_stop(rank == 0, "cpu")
+        _check_mixed_gradients(rank)
+        _check_unused_experts(rank)
+        _check_replicated_lora(rank)
     finally:
         torch.distributed.destroy_process_group()
 

@@ -1,7 +1,6 @@
 """Pytorch Distributed utils"""
 
 import logging
-import math
 import pickle
 import torch.distributed
 from datetime import timedelta
@@ -71,50 +70,55 @@ def all_reduce_and_rescale_tensors(tensors: List, rescale_denom: float, buffer_s
         rescale_denom: denominator for rescaling summed Tensors
         buffer_size: all-reduce chunk size in bytes (default: 10MB)
     """
-    # buffer size in bytes, determine equiv. # of elements based on data type
-    buffer_t = tensors[0].new(math.ceil(buffer_size / tensors[0].element_size())).zero_()
-    buffer = []
+    # Keep the first occurrence order of each group across ranks. Local
+    # device indices may differ, so sorting by device number is unsafe.
+    groups = {}
+    for tensor in tensors:
+        if tensor.layout != torch.strided:
+            raise ValueError("Distributed gradient reduction requires dense strided tensors")
+        if tensor.numel():
+            groups.setdefault((tensor.device, tensor.dtype), []).append(tensor)
+    for group in groups.values():
+        _reduce_group(group, rescale_denom, buffer_size)
 
-    def all_reduce_buffer():
-        """All-reduce accumulated buffer and copy back to tensors."""
-        # copy tensors into buffer_t
-        offset = 0
-        for t in buffer:
-            numel = t.numel()
-            buffer_t[offset : offset + numel].copy_(t.view(-1))
-            offset += numel
 
-        # all-reduce and rescale
-        torch.distributed.all_reduce(buffer_t[:offset], async_op=False)
-        buffer_t.div_(rescale_denom)
-
-        # copy all-reduced buffer back into tensors
-        offset = 0
-        for t in buffer:
-            numel = t.numel()
-            t.view(-1).copy_(buffer_t[offset : offset + numel])
-            offset += numel
-
+def _reduce_group(tensors, rescale_denom, buffer_size):
+    """Pack one dtype and device in logical order, regardless of local strides."""
+    capacity = buffer_size // tensors[0].element_size()
+    buffer = None
+    pending = []
     filled = 0
-    for t in tensors:
-        sz = t.numel() * t.element_size()
 
-        if sz > buffer_size:
-            # tensor is bigger than buffer, all-reduce and rescale directly
-            torch.distributed.all_reduce(t, async_op=False)
-            t.div_(rescale_denom)
-        elif filled + sz > buffer_size:
-            # buffer is full, all-reduce and replace buffer with grad
-            all_reduce_buffer()
-            buffer = [t]
-            filled = sz
-        else:
-            # add tensor to buffer
-            buffer.append(t)
-            filled += sz
+    def flush():
+        torch.distributed.all_reduce(buffer[:filled])
+        buffer[:filled].div_(rescale_denom)
+        for tensor, view in pending:
+            tensor.copy_(view)
+        pending.clear()
 
-    if len(buffer) > 0:
-        all_reduce_buffer()
+    for tensor in tensors:
+        size = tensor.numel()
+        if size > capacity:
+            # Direct collectives also need identical storage order across ranks.
+            contiguous = tensor.contiguous()
+            torch.distributed.all_reduce(contiguous)
+            contiguous.div_(rescale_denom)
+            if contiguous is not tensor:
+                tensor.copy_(contiguous)
+            continue
+
+        if buffer is None:
+            buffer = tensor.new_empty(capacity)
+        if filled + size > capacity:
+            flush()
+            filled = 0
+        view = buffer[filled : filled + size].view_as(tensor)
+        view.copy_(tensor)
+        pending.append((tensor, view))
+        filled += size
+
+    if pending:
+        flush()
 
 
 def all_gather_list(data: Any, max_size: int = DEFAULT_MAX_GATHER_SIZE) -> List[Any]:
