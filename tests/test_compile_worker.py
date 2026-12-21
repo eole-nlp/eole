@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import torch
 
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.utils.decoder_graph import initialize_cuda_graph_thread
 
 
@@ -55,15 +55,15 @@ class TestCompileWorker(unittest.TestCase):
         from torch._inductor import cudagraph_trees as trees
 
         for mode in ("0", "2"):
-            with patch("eole.inference_engine.EOLE_TORCH_COMPILE", True), patch(
-                "eole.inference_engine.EOLE_COMPILE_MODE", mode
+            with patch("eole.predict.engine.EOLE_TORCH_COMPILE", True), patch(
+                "eole.predict.engine.EOLE_COMPILE_MODE", mode
             ), patch("torch.cuda.is_available", return_value=True):
                 with InferenceEnginePY._make_thread_pool(SimpleNamespace()) as worker:
                     state = worker.submit(trees.get_obj, trees.local, "tree_manager_containers").result()
                     self.assertIsInstance(state, dict)
         for enabled, mode, cuda in ((False, "0", True), (True, "1", True), (True, "3", True), (True, "0", False)):
-            with patch("eole.inference_engine.EOLE_TORCH_COMPILE", enabled), patch(
-                "eole.inference_engine.EOLE_COMPILE_MODE", mode
+            with patch("eole.predict.engine.EOLE_TORCH_COMPILE", enabled), patch(
+                "eole.predict.engine.EOLE_COMPILE_MODE", mode
             ), patch("torch.cuda.is_available", return_value=cuda), patch(
                 "eole.utils.decoder_graph.initialize_cuda_graph_thread"
             ) as initialize:

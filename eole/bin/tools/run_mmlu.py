@@ -6,7 +6,7 @@ import json
 import os
 import time
 from eole.utils.logging import init_logger
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.utils.misc import use_gpu, set_random_seed
 
 from eole.bin import BaseBin

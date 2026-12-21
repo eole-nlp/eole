@@ -22,7 +22,7 @@ import math
 
 from eole.bin.run.base import RunBin
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.utils.logging import init_logger, logger
 from eole.utils.misc import set_random_seed, use_gpu
 

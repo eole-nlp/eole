@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-from eole.inference_engine import InferenceEnginePY, InferenceEngineCT2
+from eole.predict.engine import InferenceEnginePY
+from eole.predict.ct2_engine import InferenceEngineCT2
 from eole.constants import ModelType
 from argparse import ArgumentParser
 from eole.utils.misc import use_gpu, set_random_seed

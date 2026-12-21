@@ -12,7 +12,7 @@ import torch
 from eole.api.execution import local_gpu_ranks
 from eole.config.run import PredictConfig, RerankingConfig
 from eole.constants import DefaultTokens
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf_repo
 from eole.predict import GeneratorLM, Translator, get_infer_class
 from eole.predict.rerank import build_qe

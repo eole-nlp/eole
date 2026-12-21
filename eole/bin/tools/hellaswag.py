@@ -6,7 +6,7 @@ import json
 import os
 import requests
 from tqdm import tqdm
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 
 from eole.bin import BaseBin
 from eole.config.cli import add_config_args, config_from_args, read_config_file
