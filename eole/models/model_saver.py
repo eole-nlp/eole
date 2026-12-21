@@ -269,16 +269,8 @@ class TrainingModelSaver(ModelSaverBase):
             model_state_dict.pop("tgt_emb.embeddings.weight")
         if self.config.model.share_decoder_embeddings and "generator.weight" in model_state_dict:
             model_state_dict.pop("generator.weight")
-        if self.config.training.freeze_encoder:
-            model_state_dict = {
-                k: v for k, v in model_state_dict.items() if not (k.startswith("encoder") or k.startswith("adapter"))
-            }
-        if self.config.training.freeze_decoder:
-            model_state_dict = {
-                k: v
-                for k, v in model_state_dict.items()
-                if not (k.startswith("decoder") or k.startswith("generator") or k.startswith("tgt"))
-            }
+        # Freezing controls gradient updates. A fresh model on resume still
+        # needs the frozen weights. Adapter-only saves are handled by _maybe_lora.
         save_file(model_state_dict, model_path)
 
     def _save_vocab(self):

@@ -74,7 +74,7 @@ class CheckpointLoader:
             model_path: directory holding the ``model.*.safetensors`` shards.
             device: device to move each module to as it is loaded.
             tp_offset: shard index of this rank when the weights are split.
-            strict: report the parameters the checkpoint does not carry.
+            strict: reject missing required tensors and unexpected checkpoint keys.
 
         Returns:
             dict: the parameter names that were loaded.
@@ -90,7 +90,7 @@ class CheckpointLoader:
             keys_shard: mapping of checkpoint key to the shard that holds it.
             device: device to move each module to as it is loaded.
             tp_offset: shard index of this rank when the weights are split.
-            strict: report the parameters the checkpoint does not carry.
+            strict: reject missing required tensors and unexpected checkpoint keys.
 
         Returns:
             dict: the parameter names that were loaded.
@@ -108,7 +108,8 @@ class CheckpointLoader:
         keyfound = self._load_parameters_by_module(
             f, keys_shard, updated_params, buf_list, device, dtype, tp_offset, strict
         )
-        self._report_extra_keys(keys_shard, keyfound, buf_list)
+        if not strict:
+            self._report_extra_keys(keys_shard, keyfound, buf_list)
         self._reset_lora_to_fp32()
         self._reset_invfreq_to_fp32(buf_list)
         return keyfound
@@ -185,7 +186,7 @@ class CheckpointLoader:
             load_checkpoint_tensor(param_name, ckpt_t)
             return
         base_name = module_name.split(".")[-1]
-        is_buffer = f"{module_name}.{param_name}" in buf_list
+        is_buffer = param_name in module._buffers
         is_wq = module.__class__.__name__ == "WQLinear_GEMM"
 
         # GGUFLinear stores quantized weights as variable-size uint8 buffers
@@ -286,38 +287,37 @@ class CheckpointLoader:
         keyfound[loaded_name] = True
         return True
 
-    def _maybe_warn_missing_parameter(self, module_name, param_name, module, buffers_list):
-        """Conditionally warn about a missing parameter with helpful context."""
-        if (
-            getattr(module, "checkpoint_weight_layout", None) == "compressed_float"
-            and module.qweight.dtype == torch.float8_e4m3fn
-            and param_name in ("weight_global_scale", "input_global_scale")
-        ):
-            return
-        full_name = f"{module_name}.{param_name}"
-        skip_patterns = ["lora", "slopes", "rope", "g_idx", "layer_scalar"]
-        if any(p in full_name or p in param_name for p in skip_patterns):
-            return
-        logger.info(f"Missing key in safetensors checkpoint: {full_name}")
-        if buffers_list and param_name in [n for n, _ in module.named_buffers()]:
-            logger.info("└─> Found in buffers, probably ok")
-        if full_name in ("generator.weight", "generator.bias") and self.model.share_decoder_embeddings:
-            logger.info("└─> Sharing from embeddings matrix since " "`share_decoder_embeddings` flag is enabled.")
-            self.model.generator.weight = self.model.tgt_emb.embeddings.weight
+    def _optional_tensor(self, module, name, has_adapters):
+        # Derived caches and deterministic defaults absent from older conversions.
+        if name in module._non_persistent_buffers_set:
+            return True
+        if name in module._buffers and name in ("layer_scalar", "position_ids", "pe"):
+            return True
+        if name in ("lora_A", "lora_B") and not has_adapters:
+            # Fine-tuning a base checkpoint starts with fresh LoRA parameters.
+            from eole.modules.mlp.lora import LoRALayer
+
+            return isinstance(module, LoRALayer)
+        layout = getattr(module, "checkpoint_weight_layout", None)
+        if layout == "gptq" and name == "g_idx":
+            return not getattr(module, "desc_act", False)
+        if layout == "compressed_float" and name in ("weight_global_scale", "input_global_scale"):
+            return module.qweight.dtype == torch.float8_e4m3fn
+        return False
 
     def _load_module_parameters(
-        self, module_name, module, f, keys_shard, updated_params, buf_list, keyfound, tp_offset, strict
+        self, module_name, module, f, keys_shard, updated_params, buf_list, keyfound, tp_offset, missing, has_adapters
     ):
         """Load all parameters for a single module"""
-        buffers_list = list(module.named_buffers(recurse=False))
         for param_name, param in itertools.chain(
             module.named_buffers(recurse=False), module.named_parameters(recurse=False)
         ):
             loaded = self._try_load_parameter(
                 module_name, module, param_name, param, f, keys_shard, updated_params, buf_list, keyfound, tp_offset
             )
-            if not loaded and strict:
-                self._maybe_warn_missing_parameter(module_name, param_name, module, buffers_list)
+            if not loaded and missing is not None and not self._optional_tensor(module, param_name, has_adapters):
+                name = f"{module_name}.{param_name}" if module_name else param_name
+                missing.add(self.model._checkpoint_key_for_param(name))
 
     def _load_parameters_by_module(self, f, keys_shard, updated_params, buf_list, device, dtype, tp_offset, strict):
         """Load parameters module by module, moving to device as we go"""
@@ -325,6 +325,14 @@ class CheckpointLoader:
 
         placement = ExpertWeightPlacement(self.model, self.running_config, device)
         keyfound = {}
+        missing = set() if strict else None
+        has_adapters = any(key.endswith((".lora_A", ".lora_B")) for key in keys_shard)
+        # Shared embeddings and tied output heads may be stored under just
+        # one of their names. Only accept aliases of the very same parameter.
+        if strict:
+            aliases = {}
+            for name, param in self.model.named_parameters(remove_duplicate=False):
+                aliases.setdefault(id(param), []).append(self.model._checkpoint_key_for_param(name))
         # Load leaf modules
         for module_name, module in self.model.named_modules():
             has_children = any(module.children())
@@ -334,7 +342,16 @@ class CheckpointLoader:
             )
             if not has_children or has_own_params:
                 self._load_module_parameters(
-                    module_name, module, f, keys_shard, updated_params, buf_list, keyfound, tp_offset, strict
+                    module_name,
+                    module,
+                    f,
+                    keys_shard,
+                    updated_params,
+                    buf_list,
+                    keyfound,
+                    tp_offset,
+                    missing,
+                    has_adapters,
                 )
                 module_device = placement.device_for(module_name)
                 module_dtype = (
@@ -359,6 +376,20 @@ class CheckpointLoader:
                     module.to(device=module_device, dtype=module_dtype)
                 if getattr(self.running_config, "compute_dtype", None) == torch.int8:
                     torch.quantization.quantize_dynamic(module, inplace=True)
+        if strict:
+            for names in aliases.values():
+                if len(names) > 1 and any(name in keyfound for name in names):
+                    missing.difference_update(names)
+            extra = keys_shard.keys() - keyfound.keys()
+            errors = []
+            if missing:
+                errors.append("missing keys: " + ", ".join(sorted(missing)))
+            if extra:
+                errors.append("extra keys: " + ", ".join(sorted(extra)))
+            if errors:
+                raise RuntimeError(
+                    f"Strict checkpoint load failed for {type(self.model).__name__} (" + "; ".join(errors) + ")"
+                )
         return keyfound
 
     def _handle_vocab_updates(self, f, keys_shard):
