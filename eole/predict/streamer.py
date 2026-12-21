@@ -38,7 +38,7 @@ class GenerationStreamer:
     Example usage::
 
         import threading
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
         from eole.predict.streamer import GenerationStreamer
 
         engine = InferenceEnginePY(config)

@@ -10,7 +10,7 @@ import unittest
 
 import torch
 
-from eole.server.continuous import ContinuousService
+from eole.predict.continuous_service import ContinuousService
 
 
 class Streamer:
@@ -106,7 +106,7 @@ class ContinuousServiceTests(unittest.TestCase):
             ),
         )
         self.service = ContinuousService(engine, runner_factory=Runner)
-        self.patch = patch("eole.server.continuous.GenerationStreamer", Streamer)
+        self.patch = patch("eole.predict.continuous_service.GenerationStreamer", Streamer)
         self.patch.start()
         self.service.start()
 

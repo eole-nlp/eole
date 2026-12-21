@@ -23,7 +23,7 @@ The runtime decides how to execute that task on the available devices.
 | 2 | Blocks | `eole/modules/`, `eole/decoders/`, `eole/encoders/`, `eole/adapters/` | `nn.Module`s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors. |
 | 3 | Model | `eole/models/` | Assembles blocks into a model, loads checkpoints, exposes `for_training` / `for_inference`. |
 | 4 | Data and metrics | `eole/inputters/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
-| 5 | Execution | `eole/inference_engine.py`, `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
+| 5 | Execution | `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
 | 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
 | — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture, caches, loss and optimizers. |
@@ -36,8 +36,8 @@ is exactly why it is the hardest package to keep honest — see the deviations.
 
 ```
    Interface (layer 6)                Execution (layer 5)
-   Inference: api/, bin/, server/  →  inference_engine.py  →  predict/
-   Training:  bin/run/train.py → training/launcher.py → training/worker.py → training/trainer.py
+   Inference: api/, bin/, server/  →  predict/engine.py → task predictors
+   Training:  api/, bin/run/train.py → training/launcher.py → training/worker.py → training/trainer.py
 
    Both paths use inputters/, transforms/ and scorers/    layer 4 - data
                         eole/models/                    layer 3 - assembly
@@ -59,7 +59,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
 |---|---|---|
 | `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Holds |
 | `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Holds |
-| Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Partly — see deviations |
+| Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Checked by `tests/test_runtime_boundaries.py` |
 | `models/` never imports `bin/` | A library must not depend on its CLI | Holds |
 | `utils/` imports only stdlib + `config` + `constants` | Everything imports `utils/`; upward imports there create cycles | **Violated** in several modules |
 
@@ -69,7 +69,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
 | --- | --- |
 | Public Python parameters, result types, workflow composition and context managers | `eole/api/` |
 | Training launch, process supervision, objectives and optimization | `eole/training/` |
-| Inference execution, batching, streaming, worker startup, result collection and shutdown | `eole/inference_engine.py` and its runtime helpers |
+| Inference execution, batching, streaming, worker startup, result collection and shutdown | `eole/predict/engine.py`, `parallel.py` and `continuous_service.py` |
 | Search, token limits, prompt construction and placeholder checks | `eole/predict/` |
 | Parsing and reconstructing documents independently of the model | `eole/utils/documents.py` |
 | HTTP admission, deadlines, request queues, SSE and workspace state | `eole/server/` |
@@ -240,7 +240,13 @@ streaming, CT2 and generation-time reranking still require one process.
   new module in `utils/` is usually a module that should live in a layer.
 
 `eole/predict/`
-: Decoding. `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
+: `engine.py` defines the common file, list and scoring operations and the
+  native PyTorch engine. `ct2_engine.py` implements the optional CTranslate2
+  backend. `parallel.py` manages inference processes. For continuous batching,
+  `continuous_service.py` owns the worker, schedules requests and delivers
+  tokens independently of HTTP.
+
+  `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
   search; `prediction.py` holds the batched result type; `generator.py`,
   `translator.py`, `encoder.py` and the two scorer predictors are per-task
   drivers. Audio drivers reuse `Translator` search: `audio_predictor.py` handles
@@ -268,19 +274,17 @@ streaming, CT2 and generation-time reranking still require one process.
   pipelines, their results and `TrainingProgress`. See the
   [training recipe](../recipes/wmt17/python.md).
 
-`eole/inference_engine.py`
-: The façade the hosts actually call. `InferenceEnginePY` drives `eole/predict/`;
-  `InferenceEngineCT2` drives the optional CTranslate2 backend
-  (`--engine ct2`). The CLI `predict`, the server, and the `eole/bin/tools/*`
-  evaluation scripts all go through here.
+`eole/inference_engine.py`, `eole/server/continuous.py` and `eole/trainer.py`
+: Compatibility imports for existing callers. New runtime code belongs in
+  `eole/predict/` or `eole/training/`. Import the implementation directly
+  inside Eole.
 
 `eole/server/`
 : FastAPI application. `app.py::create_app` builds the app and calls the
   `register_*` functions, one per protocol or workspace page
   (`openai_chat.py`, `anthropic.py`, `responses.py`, `ui*.py`). `model.py` owns
   model lifecycle and the request queue, and exposes `require_model()`, the one
-  404 every route raises for an unknown model; `continuous.py` runs the
-  continuous batching loop; `output_parser.py` holds the incremental scanner
+  404 every route raises for an unknown model. `output_parser.py` holds the incremental scanner
   shared by the chat and Responses streamers (one loop, two policies);
   `streaming.py`, `lifecycle.py`, `tool_parsing.py`, `utils.py` are the shared
   helpers.
@@ -375,10 +379,11 @@ mappings live in `bin/convert/convert_gguf.py`.
    `register_openai_chat` (and the other protocol registrars).
 2. The route resolves the model on `server/model.py::Server`, which owns the
    request queue.
-3. `server/continuous.py` batches requests and calls
-   `inference_engine.py::InferenceEnginePY`.
-4. That builds a batch through `eole/inputters/`, applies the chat template, and
-   hands off to `eole/predict/generator.py::GeneratorLM`.
+3. The server calls `predict/engine.py::InferenceEnginePY`. With continuous
+   batching enabled, the engine starts `predict/continuous_service.py` and
+   the server submits requests to that worker.
+4. The worker prepares prompts through `eole/inputters/` and schedules
+   prefill and decode steps on the continuous runner.
 5. Tokens stream back through `predict/streamer.py` into the protocol adapter,
    which re-serialises them in OpenAI (or Anthropic, or Responses) shape.
 
@@ -405,8 +410,6 @@ These are real today. Listing them keeps the rest of this page trustworthy.
   if you add to it.
 - `decoders/ensemble.py` contains `EnsembleModel`, which is a *model*, not a
   decoder, and is not reachable from `str2dec`.
-- `inference_engine.py` imports `server/continuous.py` lazily, so the layer-5
-  façade depends on a layer-6 host.
 - `modules/legacy/` is not uniformly legacy: `stacked_rnn.py` backs the default
   RNN path and `sparse_activations.py` is used by live attention code.
 - `ops/__init__.py` resolves one name across several implementations at import

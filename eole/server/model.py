@@ -13,7 +13,7 @@ import torch
 from fastapi import HTTPException
 import yaml
 
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.config.run import PredictConfig
 from eole.utils.logging import logger
 from eole.server.utils import estimate_tokens

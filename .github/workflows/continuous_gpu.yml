@@ -23,6 +23,9 @@ on:
       - eole/modules/**
       - eole/ops/**
       - eole/inference_engine.py
+      - eole/predict/*engine.py
+      - eole/predict/parallel.py
+      - eole/predict/streamer.py
       - eole/server/*.py
       - recipes/server/serve.example.yaml
       - tests/smoke_chat_server.py
