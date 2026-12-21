@@ -69,3 +69,11 @@ def test_build_vocab_requires_a_target_vocab_when_not_sharing():
 
     with pytest.raises(ValueError, match="-tgt_vocab is required if not -share_vocab"):
         config._validate_vocab_config(build_vocab_only=True)
+
+
+def test_top_p_is_a_probability():
+    from eole.config.inference import DecodingConfig
+
+    assert DecodingConfig(top_p=1.0).top_p == 1.0
+    with pytest.raises(ValidationError, match="top_p"):
+        DecodingConfig(top_p=1.01)

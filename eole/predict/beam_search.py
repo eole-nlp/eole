@@ -1,5 +1,5 @@
 import torch
-from eole.predict import penalties
+from eole.predict.penalties import PenaltyBuilder
 from eole.predict.decode_strategy import DecodeStrategy
 from eole.utils.tensor_parallel import broadcast_from_rank_zero
 import warnings
@@ -446,10 +446,10 @@ class GNMTGlobalScorer(object):
     Attributes:
         alpha (float): See above.
         beta (float): See above.
-        length_penalty (callable): See :class:`penalties.PenaltyBuilder`.
-        coverage_penalty (callable): See :class:`penalties.PenaltyBuilder`.
-        has_cov_pen (bool): See :class:`penalties.PenaltyBuilder`.
-        has_len_pen (bool): See :class:`penalties.PenaltyBuilder`.
+        length_penalty (callable): See :class:`PenaltyBuilder`.
+        coverage_penalty (callable): See :class:`PenaltyBuilder`.
+        has_cov_pen (bool): See :class:`PenaltyBuilder`.
+        has_len_pen (bool): See :class:`PenaltyBuilder`.
     """
 
     @classmethod
@@ -460,7 +460,7 @@ class GNMTGlobalScorer(object):
         self._validate(alpha, beta, length_penalty, coverage_penalty)
         self.alpha = alpha
         self.beta = beta
-        penalty_builder = penalties.PenaltyBuilder(coverage_penalty, length_penalty)
+        penalty_builder = PenaltyBuilder(coverage_penalty, length_penalty)
         self.has_cov_pen = penalty_builder.has_cov_pen
         # Term will be subtracted from probability
         self.cov_penalty = penalty_builder.coverage_penalty

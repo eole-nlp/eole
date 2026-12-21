@@ -128,3 +128,6 @@ tests/data/test_data_prepare/samples/
 
 # Legacy local PR-check script wrote run logs here before its removal
 tests_outputs/
+
+/work/
+.pytest_cache/

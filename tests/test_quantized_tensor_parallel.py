@@ -3,6 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
+import pytest
 import torch
 from torch import nn
 
@@ -136,6 +137,7 @@ class TestPackedTensorParallel(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Invalid packed tensor-parallel shard"):
             self.load(module, tensors, 0, "linear_query")
 
+    @pytest.mark.distributed
     @unittest.skipUnless(
         torch.cuda.device_count() >= 2 and _CPP_OPS_AVAILABLE, "requires two GPUs and Eole CUDA kernels"
     )

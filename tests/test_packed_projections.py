@@ -6,6 +6,7 @@ import unittest
 import weakref
 from unittest.mock import patch
 
+import pytest
 import torch
 from torch import nn
 
@@ -212,6 +213,7 @@ class TestPackedProjectionSetup(unittest.TestCase):
         torch.testing.assert_close(layer(x), expected)
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available() and _CPP_OPS_AVAILABLE, "Eole CUDA extension required")
 class TestPackedProjectionCUDA(unittest.TestCase):
     def test_gate_and_qkvz_outputs_compile_and_replay(self):

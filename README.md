@@ -147,7 +147,7 @@ speed measurements are not a model-quality evaluation.
 
 ## Highlights in 0.7.1
 
-- Install the lean core with `pip install eole` or use `pip install "eole[all]"` for the optional features previously included by default. See the [migration notes](CHANGELOG.md#071).
+- Install the lean core with `pip install eole` or use `pip install "eole[all]"` for every optional feature. See the [migration notes](CHANGELOG.md#071).
 - Run `eole doctor` to check your installation, CUDA kernels, and optional backends.
 - Try [TranslateGemma 4B](recipes/translategemma/README.md) or [rerank translation candidates](recipes/scoring/README.md#rerank-translation-candidates-during-file-prediction) with batched quality estimation.
 
@@ -205,7 +205,7 @@ also be used [directly for inference](recipes/hf/README.md); conversion creates 
 
 ## Performance and reproducibility
 
-See the [inference benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) for Gemma 3 1B GPU and CPU results and reproduction scripts, and the [compilation guide](https://github.com/eole-nlp/eole/blob/main/TORCHCOMPILE_README.md) for
+See the [inference benchmarks](https://github.com/eole-nlp/eole/blob/main/benchmarks/genai/README.md) for Gemma 3 1B GPU and CPU results and reproduction scripts, and the [compilation guide](https://github.com/eole-nlp/eole/blob/main/docs/TORCHCOMPILE_README.md) for
 `torch.compile` configuration. Separate compilation/warmup from repeated warm
 runs. Throughput depends on model, precision, prompt length, generation length,
 and batch size; benchmark results are not a universal ranking of engines.
@@ -233,11 +233,11 @@ Optional features install as extras:
 | `eole[transforms]` | The terminology, inline tags, clean language-id, and fuzzymatch transforms |
 | `eole[ct2]` | The CTranslate2 inference backend |
 | `eole[audio]` | Speech input with `torchcodec` |
-| `eole[all]` | All of the above in one command |
 | `eole[ui]`, `eole[translation]`, `eole[ocr]`, `eole[rag]`, `eole[wer]`, `eole[trackio]`, `eole[nvfp4]` | Workspace, document, RAG, speech-evaluation, tracking, and NVFP4 extras |
+| `eole[all]` | Every optional extra above, including GPU-specific packages |
 
 Combine several extras in one command, for example
-`python -m pip install "eole[all,ui]"`.
+`python -m pip install "eole[train,ui]"`.
 
 The PyPI wheel is pure Python. On a GPU, unquantized inference runs on
 PyTorch and Triton kernels, with PyTorch implementations standing in when

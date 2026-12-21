@@ -2,7 +2,6 @@
 
 import configparser
 import json
-import logging
 import math
 import os
 from dataclasses import dataclass, field, fields
@@ -13,6 +12,7 @@ import safetensors
 import torch
 from huggingface_hub import hf_hub_download, utils
 
+from eole.utils.logging import logger
 from eole.models.hf_compressed_checkpoint import (
     CompressedCheckpoint,
     FloatCheckpoint,
@@ -400,7 +400,7 @@ def get_huggingface_model(args):
     if os.path.exists(args.model_dir):
         huggingface_model = get_git_remote_url(args.model_dir)
         if huggingface_model is None:
-            logging.warning("huggingface_model could not be retrieved from model_dir git config")
+            logger.warning("huggingface_model could not be retrieved from model_dir git config")
     else:
         huggingface_model = args.model_dir
     return huggingface_model

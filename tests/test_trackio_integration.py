@@ -14,9 +14,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import pytest
+
 SCRIPT = Path(__file__).resolve().parent / "trackio_integration_script.py"
 
 
+@pytest.mark.integration
 @unittest.skipUnless(
     os.environ.get("EOLE_RUN_TRACKIO_INTEGRATION") == "1",
     "set EOLE_RUN_TRACKIO_INTEGRATION=1 to run trackio integration tests",

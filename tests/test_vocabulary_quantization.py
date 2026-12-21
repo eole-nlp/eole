@@ -2,6 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 import torch
 
 from eole.modules.quant.vocabulary_quantization import quantize_rows, quantize_vocabulary_head
@@ -59,6 +60,7 @@ class TestVocabularyQuantization(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "CUDA"):
             quantize_vocabulary_head(torch.nn.Linear(128, 64), 8)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     def test_marlin_matches_dequantized_head_and_preserves_source(self):
         torch.manual_seed(17)

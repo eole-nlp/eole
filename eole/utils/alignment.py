@@ -80,7 +80,6 @@ def build_align_pharaoh(valid_alignment):
         align_scores = ["{0}-{1:.5f}".format(i, s) for i, s in enumerate(align_scores.tolist())]
         align_pairs.sort(key=lambda x: int(x.split("-")[-1]))  # sort by tgt_id
         align_pairs.sort(key=lambda x: int(x.split("-")[0]))  # sort by src_id
-        print(align_scores)
     return align_pairs, align_scores
 
 

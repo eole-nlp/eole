@@ -175,6 +175,7 @@ requires_two_gpus = pytest.mark.skipif(
 )
 
 
+@pytest.mark.distributed
 @requires_two_gpus
 def test_distributed_training_failure(distributed_recipe, tmp_path):
     from eole import TrainingPipeline
@@ -190,6 +191,7 @@ def test_distributed_training_failure(distributed_recipe, tmp_path):
     assert set(torch.multiprocessing.active_children()) <= before
 
 
+@pytest.mark.distributed
 @requires_two_gpus
 @pytest.mark.parametrize("mode", ["data_parallel", "tensor_parallel"])
 def test_distributed_training_resume(tmp_path, mode, distributed_recipe):
@@ -266,3 +268,24 @@ def test_training_dataset_uses_global_partition(monkeypatch):
             offset, stride = parallel.data_partition(config.training, device)
             partitions.extend(int(row["src"]) for row in corpus.load(offset, stride))
     assert sorted(partitions) == list(range(len(rows)))
+
+
+@pytest.mark.parametrize("device", [0, 1])
+def test_local_leader_reports_progress_and_result(device):
+    config = job(4, [2, 3])
+    sender = Mock()
+    with (
+        patch("torch.cuda.set_device"),
+        patch.object(parallel, "multi_init", return_value=2 + device),
+        patch.object(parallel, "cleanup_distributed"),
+        patch("eole.training.worker.train_worker") as worker,
+    ):
+        parallel.spawned_train(device, config, sender, report_progress=True)
+    callback = worker.call_args.kwargs["on_progress"]
+    if device == 0:
+        assert callback == sender.send
+        sender.send.assert_called_once_with(worker.return_value)
+    else:
+        assert callback is None
+        sender.send.assert_not_called()
+    sender.close.assert_called_once()

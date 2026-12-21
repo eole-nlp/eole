@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Explicit nodes make a deleted or renamed regression a collection error.
-set -eu
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
 export EOLE_REQUIRE_DISTRIBUTED_TESTS=1 EOLE_TORCH_COMPILE=0
-exec "${TEST_PYTHON:-python3}" -m pytest -v -rs --durations=10 \
+exec timeout --kill-after=30s 14m "${TEST_PYTHON:-python3}" -m pytest --strict-markers -v -rs --durations=10 \
     tests/test_training_launch.py::test_distributed_training_resume \
     tests/test_training_launch.py::test_distributed_training_failure \
     tests/test_parallel_inference.py::test_two_gpu_inference \

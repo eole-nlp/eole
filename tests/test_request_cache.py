@@ -3,6 +3,7 @@
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 
 from eole.config.inference import InferenceConfig
@@ -126,6 +127,7 @@ class RequestCacheTests(unittest.TestCase):
                 torch.testing.assert_close(compiled[index], old[index], rtol=0, atol=0)
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class RequestRotaryCudaTests(unittest.TestCase):
     def test_cuda_mixed_rows_match_independent_positions(self):

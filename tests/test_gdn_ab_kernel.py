@@ -6,6 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 import torch
 from torch import nn
 
@@ -80,6 +81,7 @@ class TestABPacking(unittest.TestCase):
         self.assertIsNone(layer._ab_pair_weight)
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class TestABKernel(unittest.TestCase):
     def test_verifier_matches_individual_rows_exactly(self):

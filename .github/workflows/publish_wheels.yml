@@ -19,6 +19,7 @@ jobs:
     # context below is only present on that path.
     if: github.event_name == 'release'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:
@@ -38,6 +39,7 @@ jobs:
     if: >-
       !cancelled() && github.event_name == 'release' && needs.attach-release.result == 'success'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write
     steps:

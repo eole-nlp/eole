@@ -1,5 +1,6 @@
 import unittest
 
+import pytest
 import torch
 
 from eole.modules.quant.marlin_linear import MarlinQuantLinear
@@ -141,6 +142,7 @@ class TestMarlinFusionWiring(unittest.TestCase):
             self.assertEqual(projections, [attention.linear_keys, attention.linear_values, attention.linear_query])
             self.assertFalse(hasattr(attention, "linear_kvq"))
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required for Marlin kernels")
     def test_cuda_projection_and_query_gate_equivalence(self):
         from eole.modules.attention.multi_headed_attn import SelfMHA
@@ -196,6 +198,7 @@ class TestMarlinFusionWiring(unittest.TestCase):
         with patch("builtins.__import__", side_effect=without_marlin):
             self.assertEqual(fuse_autoround_projections([torch.nn.Linear(128, 64)] * 3), (False, None))
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required for Marlin kernels")
     def test_inference_finalizes_deferred_weights(self):
         from types import SimpleNamespace

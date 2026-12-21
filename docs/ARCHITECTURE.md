@@ -269,7 +269,7 @@ streaming, CT2 and generation-time reranking still require one process.
 : Import `TranslationPipeline`, `TranslationResult`, `TranslatedDocument`
   and `translate_subtitles` from `eole.api`. See the [translation recipe](../recipes/translation/python.md).
   `TrainingPipeline` validates independent recipe copies and delegates to
-  `eole.training.train`. The training runtime delivers progress from rank zero
+  `eole.training.train`. The training runtime delivers progress from the lowest local rank
   to the parent process. The top-level `eole` package lazily exposes both
   pipelines, their results and `TrainingProgress`. See the
   [training recipe](../recipes/wmt17/python.md).

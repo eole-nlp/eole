@@ -6,9 +6,12 @@ from pathlib import Path
 import threading
 import unittest
 
+import pytest
+
 from eole.server.ui_knowledge import Knowledge, Upload
 
 
+@pytest.mark.integration
 @unittest.skipUnless(os.environ.get("EOLE_TEST_RAG_MODEL"), "Set EOLE_TEST_RAG_MODEL to run real embedding integration")
 class TestRealKnowledgeEmbedding(unittest.TestCase):
     def test_index_retrieve_delete_with_eole_attention_settings(self):

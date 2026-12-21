@@ -46,7 +46,7 @@ def spawned_train(device_id, config, sender=None, report_progress=False):
         # Only the local leader writes to the pipe. Keep the user's
         # callback in the launching process, outside the pickled arguments.
         leader = min(config.training.gpu_ranks)
-        notify = sender.send if rank == 0 and report_progress else None
+        notify = sender.send if rank == leader and sender is not None and report_progress else None
         result = train_worker(config, device_id=device_id, on_progress=notify)
         if rank == leader and sender is not None:
             sender.send(result)
@@ -60,7 +60,7 @@ def spawned_train(device_id, config, sender=None, report_progress=False):
 
 
 def launch_distributed(config, *, on_progress=None):
-    """Supervise workers while delivering rank-zero events in the parent."""
+    """Supervise workers while delivering local leader events in the parent."""
     reader, sender = torch.multiprocessing.get_context("spawn").Pipe(duplex=False)
     with reader, sender:
         context = torch.multiprocessing.spawn(

@@ -20,7 +20,7 @@ class EmbeddingsConfig(Config):
     word_vec_size: int = Field(default=-1, description="Word embedding size for src and tgt.")
     # Freeze word vectors
     freeze_word_vecs_enc: bool = Field(default=False, description="Freeze word embeddings on the encoder side.")
-    freeze_word_vecs_dec: bool = Field(default=False, description="Freeze word embeddings on the encoder side.")
+    freeze_word_vecs_dec: bool = Field(default=False, description="Freeze word embeddings on the decoder side.")
     position_encoding: bool = Field(
         default=False,
         description="Absolute position encoding, see position_encoding_type. " "Necessary for non-RNN style models.",
@@ -115,10 +115,6 @@ class DecoderConfig(Config):
     global_attention_function: Literal["softmax", "sparsemax"] = Field(
         default="softmax", description="Global attention function to use."
     )
-
-    @model_validator(mode="after")
-    def _validate_decoder_config(self):
-        return self
 
 
 class RnnConfig(Config):
@@ -579,26 +575,6 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
 
     @model_validator(mode="after")
     def _validate_transformer_decoder_config(self):
-        # move to specific decoder config ?
-        # this is not working right now if enc_layers is overridden by model level config
-        # if self.lambda_align > 0.0:
-        #     assert (
-        #         self.decoder_type == "transformer"
-        #     ), "Only transformer is supported to joint learn alignment."
-        #     assert (
-        #         self.alignment_layer < self.dec_layers
-        #         and self.alignment_layer >= -self.dec_layers
-        #     ), f"N° alignment_layer ({self.alignment_layer}) should be smaller "\
-        #         "than number of layers ({self.dec_layers})."
-        #     logger.info(
-        #         "Joint learn alignment at layer [{}] "
-        #         "with {} heads in full_context '{}'.".format(
-        #             self.alignment_layer,
-        #             self.alignment_heads,
-        #             self.full_context_alignment,
-        #         )
-        #     )
-
         # When head_dim is explicitly set (e.g. Qwen3.5 MoE: head_dim=256,
         # heads=24, hidden_size=5120), the projection size is heads*head_dim
         # which may differ from hidden_size, so skip the divisibility check.
@@ -905,12 +881,6 @@ class BaseModelConfig(Config):
         description="Eole version used to convert/train/save the model.",
     )
 
-    # @computed_field()
-    # @property
-    # def brnn(self) -> bool:
-    #     if self.encoder is not None:
-    #         return self.encoder.encoder_type == "brnn"
-
     @field_validator("spatial_merge_size")
     @classmethod
     def validate_merge_size(cls, v: int | None) -> int:
@@ -971,6 +941,9 @@ class BaseModelConfig(Config):
         for section, section_type in zip(("encoder", "decoder"), cls._encoder_decoder_types):
             if section_type is None:
                 continue
+            # Assignment validation passes already constructed sections back through this validator.
+            if isinstance(data.get(section), Config):
+                continue
             if section in data:
                 data[section][section + "_type"] = section_type
             else:
@@ -979,17 +952,6 @@ class BaseModelConfig(Config):
 
     def update_model_opts(self):
         update_dict = {}
-        """
-        if self.embeddings.position_encoding_type == PositionEncodingType.Rotary:
-            if not self.rope_config:
-                update_dict["rope_config"] = RotaryPositionConfig()
-                rope_config = update_dict["rope_config"]
-            else:
-                rope_config = self.rope_config
-        else:
-            rope_config = None
-        """
-
         if self.embeddings is not None and self.embeddings.word_vec_size > 0:
             update_dict["embeddings"] = {
                 "src_word_vec_size": self.embeddings.word_vec_size,
@@ -1010,7 +972,6 @@ class BaseModelConfig(Config):
                     {
                         "position_encoding_type": self.embeddings.position_encoding_type,
                         "n_positions": self.embeddings.n_positions,
-                        # "rope_config": rope_config,
                     }
                 )
                 update_dict["position_encoding_type"] = self.embeddings.position_encoding_type
@@ -1026,7 +987,6 @@ class BaseModelConfig(Config):
                     {
                         "position_encoding_type": self.embeddings.position_encoding_type,
                         "n_positions": self.embeddings.n_positions,
-                        # "rope_config": rope_config,
                     }
                 )
                 update_dict["position_encoding_type"] = self.embeddings.position_encoding_type
@@ -1122,10 +1082,6 @@ class TransformerModelConfig(TransformerConfig, BaseModelConfig):
     _architecture_name: ClassVar[str] = "transformer"
     _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", "transformer")
 
-    @model_validator(mode="after")
-    def _validate_transformer(self):
-        return self
-
 
 class TransformerLMModelConfig(TransformerConfig, BaseModelConfig):
     """
@@ -1142,11 +1098,6 @@ class TransformerLMModelConfig(TransformerConfig, BaseModelConfig):
     _architecture_name: ClassVar[str] = "transformer_lm"
     _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = (None, "transformer")
 
-    @model_validator(mode="after")
-    def _validate_transformer(self):
-        # duplicate with TransformerModelConfig, might merge at some point
-        return self
-
 
 class VisionTransformerLMModelConfig(TransformerConfig, BaseModelConfig):
     architecture: Literal["vision_transformer_lm"] = Field(
@@ -1158,11 +1109,6 @@ class VisionTransformerLMModelConfig(TransformerConfig, BaseModelConfig):
 
     _architecture_name: ClassVar[str] = "vision_transformer_lm"
     _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("vision", "transformer")
-
-    @model_validator(mode="after")
-    def _validate_vision_transformer(self):
-        # assert not (self.add_estimator), "Estimator layer not supported in Vision Transformer"
-        return self
 
     @property
     def image_size(self):
@@ -1252,19 +1198,6 @@ class TransformerEncoderModelConfig(TransformerConfig, BaseModelConfig):
 
     _architecture_name: ClassVar[str] = "transformer_encoder"
     _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("transformer", None)
-
-    @model_validator(mode="after")
-    def _validate_transformer(self):
-        # duplicate with TransformerModelConfig, might merge at some point
-        if getattr(self.embeddings, "position_encoding", False) and self.max_relative_positions != 0:
-            raise ValueError(
-                "Cannot use absolute and relative position encoding at the"
-                "same time. Use either --position_encoding=true for legacy"
-                "absolute position encoding or --max_realtive_positions with"
-                " -1 for Rotary, or > 0 for Relative Position Representations"
-                "as in https://arxiv.org/pdf/1803.02155.pdf"
-            )
-        return self
 
 
 class TransformerEncoderScorerModelConfig(BaseModelConfig):

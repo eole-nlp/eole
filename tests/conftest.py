@@ -6,37 +6,6 @@ import pytest
 
 REQUIRED = os.environ.get("EOLE_REQUIRE_GPU_TESTS") == "1"
 DISTRIBUTED = os.environ.get("EOLE_REQUIRE_DISTRIBUTED_TESTS") == "1"
-# Architecture-specific and optional fixture skips retain their own messages.
-GPU_PREREQUISITE_SKIPS = {
-    "Arbitrary-block graphs require CUDA",
-    "Batched drafter RoPE requires CUDA",
-    "CUDA DFlash2 continuous test",
-    "CUDA MTP integration",
-    "CUDA graph tests require CUDA",
-    "CUDA integration test",
-    "CUDA required for Marlin kernels",
-    "CUDA required",
-    "CUDA unavailable",
-    "Drafter target lifetime checks require CUDA",
-    "Eole CUDA extension required",
-    "FLA convolution adapter unavailable",
-    "FLA is optional",
-    "FLA norm adapter unavailable",
-    "FLA norm dispatch requires CUDA inputs",
-    "FLA norm unavailable",
-    "FLA unavailable",
-    "Fixed-buffer replay requires CUDA",
-    "Fused Q/K normalization requires CUDA",
-    "Hybrid overlap requires CUDA",
-    "Marlin execution requires CUDA",
-    "Marlin packing requires CUDA",
-    "Ring writes require CUDA",
-    "requires CUDA",
-    "requires Eole CUDA extension",
-    "requires Eole MoE routing extension",
-    "requires Eole routing extension",
-    "requires NVIDIA CUDA",
-}
 
 
 def pytest_sessionstart(session):
@@ -64,13 +33,9 @@ def pytest_sessionstart(session):
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_makereport(item, call):
     report = yield
-    if DISTRIBUTED and report.skipped:
+    required_gpu = REQUIRED and item.get_closest_marker("gpu") and not item.get_closest_marker("gpu_optional")
+    if report.skipped and (DISTRIBUTED or required_gpu):
         report.outcome = "failed"
-        report.longrepr = f"Required distributed test was skipped: {report.longrepr}"
-    if REQUIRED and report.skipped and isinstance(report.longrepr, tuple):
-        _, _, reason = report.longrepr
-        reason = reason.removeprefix("Skipped: ")
-        if reason in GPU_PREREQUISITE_SKIPS:
-            report.outcome = "failed"
-            report.longrepr = f"Required GPU coverage was skipped: {reason}"
+        suite = "distributed" if DISTRIBUTED else "GPU"
+        report.longrepr = f"Required {suite} test was skipped: {report.longrepr}"
     return report

@@ -14,7 +14,7 @@ import torch.nn as nn
 
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.constants import LayerNorm
-from eole.decoders.transformer import TransformerDecoderLayer
+from eole.decoders.transformer_layer import TransformerDecoderLayer
 
 
 class MTPHead(nn.Module):

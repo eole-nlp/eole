@@ -2,9 +2,11 @@
 
 import unittest
 
+import pytest
 import torch
 
 
+@pytest.mark.gpu
 class TestRouterFusions(unittest.TestCase):
     def setUp(self):
         if not torch.cuda.is_available():

@@ -46,6 +46,10 @@ on:
         default: true
         type: boolean
   workflow_call:
+    outputs:
+      validated:
+        description: Whether the installed wheel passed the GPU smoke test
+        value: ${{ jobs.validate-gpu.outputs.validated }}
     inputs:
       source_ref:
         description: "Source branch, tag or commit to build"
@@ -95,10 +99,15 @@ jobs:
       TORCH_CUDA_ARCH_LIST: ${{ inputs.cuda_arch_list || '8.0 8.6 8.9 9.0 10.0 10.3 12.0' }}
       MAX_JOBS: ${{ inputs.max_jobs || '2' }}
     steps:
+      - name: Require an enabled GPU runner when validation is requested
+        if: inputs.validate_gpu && vars.EOLE_GPU_CI != 'true'
+        run: |
+          echo "::error::GPU validation requires EOLE_GPU_CI=true"
+          exit 1
       - name: Checkout requested source
         uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.source_ref || github.event.release.tag_name || 'main' }}
+          ref: ${{ inputs.source_ref }}
       - name: Resolve variant tag
         run: |
           torch_version="${{ inputs.torch_version || '2.15.0' }}"
@@ -155,6 +164,7 @@ jobs:
       - name: Report
         run: |
           wheel="$(ls dist/*.whl)"
+          # shellcheck disable=SC2016
           printf '### CUDA wheel\n\n`%s` (%s)\n\nEmbedded architectures: `%s`\n\n' \
             "$(basename "$wheel")" \
             "$(du -h "$wheel" | cut -f1)" \
@@ -168,12 +178,17 @@ jobs:
 
   validate-gpu:
     needs: build
-    # The wheel install replaces the runner's editable Eole, and the runner's
-    # own workflows reinstall their checkout, so the shared environment heals.
-    if: inputs.validate_gpu != false && vars.EOLE_GPU_CI == 'true'
+    if: inputs.validate_gpu && vars.EOLE_GPU_CI == 'true'
+    outputs:
+      validated: ${{ steps.smoke.outputs.validated }}
+    concurrency:
+      group: eole-gpu-runner
+      cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, gpu]
     timeout-minutes: 45
     env:
+      TRITON_CACHE_DIR: ${{ github.workspace }}/.cache/triton-${{ github.run_id }}-${{ github.run_attempt }}
+      TORCHINDUCTOR_CACHE_DIR: ${{ github.workspace }}/.cache/inductor-${{ github.run_id }}-${{ github.run_attempt }}
       GPU_PYTHON: python3
       EOLE_REQUIRE_GPU_TESTS: '1'
     steps:
@@ -188,8 +203,11 @@ jobs:
           path: dist
       - name: Install the wheel into the prepared environment
         run: |
-          "$GPU_PYTHON" -m pip install -q pytest pytest-timeout
-          "$GPU_PYTHON" -m pip install --no-deps --force-reinstall dist/*.whl
+          venv="$(mktemp -d "$RUNNER_TEMP/eole-wheel.XXXXXX")"
+          "$GPU_PYTHON" -m venv --system-site-packages "$venv"
+          echo "GPU_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
+          "$venv/bin/python" -m pip install -q pytest pytest-timeout
+          "$venv/bin/python" -m pip install --no-deps --ignore-installed dist/*.whl
       - name: Confirm the compiled extension loads
         run: |
           cd "$RUNNER_TEMP"
@@ -205,10 +223,12 @@ jobs:
           print("visible capability:", torch.cuda.get_device_capability())
           PY
       - name: Run the Marlin launch smoke against the wheel
+        id: smoke
         # Run the tests from a copy outside the checkout so `import eole`
         # resolves to the installed wheel instead of the repository tree.
         run: |
-          rm -rf "$RUNNER_TEMP/eole-wheel-tests"
-          cp -r tests "$RUNNER_TEMP/eole-wheel-tests"
-          cd "$RUNNER_TEMP"
-          "$GPU_PYTHON" -m pytest eole-wheel-tests/test_marlin_launch.py -q
+          smoke="$(mktemp -d "$RUNNER_TEMP/eole-wheel-tests.XXXXXX")"
+          cp tests/{conftest,test_marlin_launch}.py "$smoke/"
+          cd "$smoke"
+          "$GPU_PYTHON" -m pytest test_marlin_launch.py -q
+          echo "validated=true" >> "$GITHUB_OUTPUT"

@@ -77,3 +77,8 @@ class ArchitectureValidatorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_encoder_accepts_legacy_absolute_positions():
+    config = models.TransformerEncoderModelConfig(embeddings={"position_encoding": True})
+    assert config.embeddings.position_encoding_type == "SinusoidalInterleaved"

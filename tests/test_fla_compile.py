@@ -3,6 +3,7 @@
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 
 from eole.modules.gdn import gated_delta_net as gdn
@@ -10,6 +11,7 @@ from eole.modules.gdn import kernels as gdn_kernels
 from eole.ops import fla as fla_ops
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(hasattr(gdn, "_compiled_fla_causal_conv1d_update"), "FLA convolution adapter unavailable")
 class TestFLACompile(unittest.TestCase):
     def test_fullgraph_compile_preserves_declared_cache_mutation(self):
@@ -50,8 +52,10 @@ class TestFLACompile(unittest.TestCase):
         self.assertEqual(calls, ["silu", "silu", None, None])
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(hasattr(gdn, "_compiled_fla_rms_norm_gated"), "FLA norm adapter unavailable")
 class TestFLANormCompile(unittest.TestCase):
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "FLA norm dispatch requires CUDA inputs")
     def test_fullgraph_norm_preserves_fla_inputs(self):
         calls = []

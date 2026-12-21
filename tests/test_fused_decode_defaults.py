@@ -33,6 +33,7 @@ def test_indexer_packing_preserves_qkv_bias():
     torch.testing.assert_close(attention.linear_kvq(x), expected)
 
 
+@pytest.mark.gpu
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_scoped_gemv_keeps_autograd():
     from eole.predict.inference import _decode_gemv_forward
@@ -46,6 +47,7 @@ def test_scoped_gemv_keeps_autograd():
         torch.testing.assert_close(layer(x), F.linear(x, layer.weight), atol=0.005, rtol=0.005)
 
 
+@pytest.mark.gpu
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_fused_decode_edge_cases():
     from eole.triton.gdn_fused import gdn_gates

@@ -2,12 +2,14 @@
 
 import unittest
 
+import pytest
 import torch
 
 from eole.ops import _CPP_OPS_AVAILABLE
 from eole.modules.quant.marlin_linear import MarlinQuantLinear
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available() and _CPP_OPS_AVAILABLE, "Eole CUDA extension required")
 class TestMarlinLaunch(unittest.TestCase):
     def projection(self, bits, group_size, dtype, n, desc_act=False, seed=476):

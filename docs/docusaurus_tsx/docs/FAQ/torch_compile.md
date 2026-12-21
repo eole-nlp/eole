@@ -17,7 +17,7 @@ eole predict -c inference.yaml
 
 Compilation and warmup latency vary with model, backend, shapes, and hardware.
 Measure cold setup separately from warm generation; compilation is not a
-universal speedup. See the [compilation guide](https://github.com/eole-nlp/eole/blob/main/TORCHCOMPILE_README.md)
+universal speedup. See the [compilation guide](https://github.com/eole-nlp/eole/blob/main/docs/TORCHCOMPILE_README.md)
 for supported paths and diagnostic settings.
 
 ## First-run cost and the compile cache

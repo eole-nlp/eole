@@ -105,11 +105,6 @@ class ModelSaverBase(object):
         raise NotImplementedError()
 
 
-# TODO: move saving and sharding logic from convert tools here
-# class ConvertModelSaver(ModelSaverBase):
-#     pass
-
-
 class TrainingModelSaver(ModelSaverBase):
     """Simple model saver to filesystem"""
 

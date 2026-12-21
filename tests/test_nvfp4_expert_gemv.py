@@ -2,6 +2,8 @@ import pytest
 import torch
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 12,
     reason="requires Blackwell CUDA",
@@ -45,6 +47,8 @@ def test_packed_prefill_caps_tokens_and_routes():
     assert not packed.supports_token_count(1024, 16)
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 12,
     reason="requires Blackwell CUDA",
@@ -73,6 +77,8 @@ def test_packed_prefill_preserves_independent_token_routes():
     torch.testing.assert_close(packed(inputs, weights, indices), expected, atol=0.005, rtol=0.005)
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.cuda.get_device_capability()[0] != 12,
     reason="requires Blackwell CUDA",

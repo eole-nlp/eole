@@ -8,6 +8,7 @@ import os
 from types import SimpleNamespace
 import unittest
 
+import pytest
 import torch
 from torch import nn
 
@@ -31,6 +32,7 @@ if REQUIRED and (not torch.cuda.is_available() or not EOLE_TORCH_COMPILE or EOLE
     raise RuntimeError("GPU CI requires CUDA, EOLE_TORCH_COMPILE=1 and EOLE_COMPILE_MODE=0")
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA integration test")
 class ContinuousDecoderGpuTests(unittest.TestCase):
     @classmethod

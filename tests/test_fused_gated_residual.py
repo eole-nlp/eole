@@ -17,6 +17,7 @@ def test_folded_injection_is_excluded_from_checkpoint():
     torch.testing.assert_close(layer._mix_gate(x), expected)
 
 
+@pytest.mark.gpu
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.version.cuda is None,
     reason="requires NVIDIA CUDA",
@@ -46,6 +47,7 @@ def test_fused_gated_residual_matches_eager(streams, inject, dtype):
         )
 
 
+@pytest.mark.gpu
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.version.cuda is None or not torch.cuda.is_bf16_supported(),
     reason="requires NVIDIA BF16 CUDA",
@@ -65,6 +67,7 @@ def test_packed_residual_projection_epilogue_matches_separate_activations():
     torch.testing.assert_close(bf16_gemv(x, weight, mix_rank=256, inv_streams=0.25), expected, atol=0, rtol=0)
 
 
+@pytest.mark.gpu
 @pytest.mark.skipif(
     not torch.cuda.is_available() or torch.version.cuda is None or not torch.cuda.is_bf16_supported(),
     reason="requires NVIDIA BF16 CUDA",

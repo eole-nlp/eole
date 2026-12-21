@@ -1,8 +1,8 @@
 """Inference engine journeys over the checked-in test models.
 
 This module replaces the argparse script the PR workflow used to invoke
-three times (py and ctranslate2 engines, decoder-only and encoder-decoder
-models): each journey builds an engine from the shared inference config
+three times (Eole decoder-only and encoder-decoder models, plus a CT2 decoder-only
+model): each journey builds an engine from the shared inference config
 and generates from a 10-sentence sample of the test set, through both the
 file and the list entry points, asserting one ``n_best``-sized prediction
 per input sentence. The ctranslate2 model is the converted checkpoint

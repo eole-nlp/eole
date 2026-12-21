@@ -113,6 +113,7 @@ def run_task(task, spec, assets, root):
         subprocess.run(
             [sys.executable, *command, "--output", output],
             check=True,
+            timeout=900,
             env={**os.environ, "EOLE_TORCH_COMPILE": "0", "HF_HUB_OFFLINE": "1"},
         )
         report = json.loads(output.read_text())

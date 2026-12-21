@@ -120,11 +120,13 @@ class TestEoleMetricXScorers(unittest.TestCase):
         scorer = EoleMetricXScorer(SimpleNamespace(metricx_model="dummy", metricx_batch_size=8))
 
         with (
+            patch("eole.scorers.eole_metricx.clear_gpu_cache") as clear_cache,
             patch("eole.scorers.eole_metricx._resolve_model_dir", return_value="dummy"),
             patch.object(EoleMetricXScorer, "_load_model", return_value=runtime),
         ):
             with self.assertRaisesRegex(ValueError, "requires references"):
                 scorer.compute_score(["h1"], None, ["s1"])
+        clear_cache.assert_called_once_with()
 
     def test_rejects_incompatible_mode(self):
         runtime = FakeRuntime(scores=[0.2], supported_input_modes=["reference"])

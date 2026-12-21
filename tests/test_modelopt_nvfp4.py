@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import tempfile
 import unittest
 
+import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
@@ -175,6 +176,8 @@ class TestModelOptNVFP4(unittest.TestCase):
                     build_config_dict(hf)
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.get_device_capability() == (12, 0), "SM120 required")
 class TestModelOptGPU(unittest.TestCase):
     def test_modelopt_scale_convention_matches_dequantized_reference(self):

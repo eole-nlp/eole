@@ -11,8 +11,9 @@ from eole.modules.legacy.sparse_losses import SparsemaxLoss
 from eole.modules.legacy.sparse_activations import LogSparsemax
 from eole.constants import DefaultTokens
 from eole.models.model import DecoderModel
+from eole.utils.logging import logger
 from eole.utils.misc import get_device, optional_dependency_error
-from eole.utils.attention_entropy import compute_batch_attention_entropy
+from eole.utils.attention_entropy import UnsupportedAggregationError, compute_batch_attention_entropy
 
 try:
     import ctranslate2
@@ -366,7 +367,7 @@ class LossCompute(nn.Module):
             attns: attention weights dict
 
         Returns:
-            Float attention entropy value (0.0 if disabled or on error).
+            Float attention entropy value (0.0 if disabled or the aggregation is unsupported).
         """
         attention_available = (
             attns is not None and isinstance(attns, dict) and any(attn is not None for attn in attns.values())
@@ -380,7 +381,8 @@ class LossCompute(nn.Module):
                 layer_indices=getattr(self, "attention_entropy_layers", None),
                 aggregation_method=getattr(self, "attention_entropy_aggregation", "mean"),
             )
-        except Exception:
+        except UnsupportedAggregationError as exc:
+            logger.warning("Cannot compute attention entropy, reporting 0.0: %s", exc)
             return 0.0
 
     def _compute_mtp_loss(self, mtp_outputs, batch, flat_tgt_shift):

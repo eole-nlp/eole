@@ -4,6 +4,7 @@ import unittest
 from types import MethodType, SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
 import torch
 
 from eole.modules.moe.hybrid_graph import GraphPool, GPUStage, HybridCacheStorage, HybridLayerGraph
@@ -34,6 +35,7 @@ class TestHybridStorage(unittest.TestCase):
         self.assertEqual(storage.tensors, {})
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class TestHybridGPUStage(unittest.TestCase):
     def test_replay_changes_inputs_and_invalidates_replaced_state(self):
@@ -114,6 +116,7 @@ class TestGraphPoolOrder(unittest.TestCase):
             self.assertFalse(pool.enter(a))
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class TestSharedHybridPool(unittest.TestCase):
     def stages(self):

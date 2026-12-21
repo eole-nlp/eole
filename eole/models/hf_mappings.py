@@ -1944,12 +1944,6 @@ class _LazyKeyMaps(dict):
         return arch in MODEL_OVERRIDES
 
 
-"""
-    def __getitem__(self, arch):
-        # Always return a fresh copy so callers can't corrupt the cache
-        return deepcopy(super().__getitem__(arch) if arch in self else self.__missing__(arch))
-"""
-
 KEY_MAPS = _LazyKeyMaps()
 
 
@@ -2004,14 +1998,6 @@ ACT_TABLE = defaultdict(
         "WhisperForConditionalGeneration": "gelu",
     },
 )
-
-# Not used anymore since Gemma3 PR, not sure if needed
-# VISION_ACT_TABLE = defaultdict(
-#     lambda: "gated-silu",
-#     {
-#         "Mistral3ForConditionalGeneration": "gated-gelu",
-#     },
-# )
 
 # Eole config class
 ARCH_TABLE = defaultdict(

@@ -21,14 +21,14 @@
     }
   },
   "src_vocab": "dummy",
-  "tgt_vocab": "dummmy",
+  "tgt_vocab": "dummy",
   "data": {
     "dummy": {
       "name": null,
       "weight": 1,
       "transforms": [],
-      "path_src": "/work/eole/tests/data/src-train.txt",
-      "path_tgt": "/work/eole/tests/data/tgt-train.txt",
+      "path_src": "tests/data/src-train.txt",
+      "path_tgt": "tests/data/tgt-train.txt",
       "path_align": null,
       "src_prefix": null,
       "tgt_prefix": null,

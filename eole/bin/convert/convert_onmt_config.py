@@ -1,13 +1,15 @@
 import ast
-from eole.bin import BaseBin
-import yaml
-from eole.config.run import TrainConfig
-from eole.config.training import TrainingConfig
-from eole.config.run import NestedAllTransformsConfig
 from collections import defaultdict, OrderedDict
-from eole.config.models import BaseModelConfig
+from copy import deepcopy
+
+import yaml
 from rich import print
+
+from eole.bin import BaseBin
 from eole.config import reorder_fields
+from eole.config.models import BaseModelConfig
+from eole.config.run import NestedAllTransformsConfig, TrainConfig
+from eole.config.training import TrainingConfig
 
 # to be extended
 KEY_MAP = {
@@ -22,23 +24,10 @@ KEY_MAP = {
     "dec_layers": ["model", "decoder", "layers"],
     "heads": ["model", "heads"],
     "model_dtype": ["training", "compute_dtype"],
-    "max_relative_positions": ["model", "embeddins", "n_positions"],
+    "position_encoding": ["model", "embeddings", "position_encoding"],
     "num_kv": ["model", "heads_kv"],
     "pos_ffn_activation_fn": ["model", "mlp_activation_fn"],
 }
-
-
-def custom_mapping(k, v, config):
-    # to be extended
-    match k, v:
-        case "max_relative_positions", -1:
-            config["model"]["embeddings"]["position_encoding_type"] = "Rotary"
-        case "max_relative_positions", -2:
-            config["model"]["embeddings"]["position_encoding_type"] = "Alibi"
-        case "max_relative_positions", _ if v > 0:
-            config["model"]["embeddings"]["positions_encoding_type"] = "Relative"
-        case "max_relative_positions", 0:
-            config["model"]["embeddings"]["position_encoding_type"] = "Absolute"
 
 
 def set_nested_value(d, keys, value):
@@ -84,7 +73,17 @@ class OnmtConfigConverter(BaseBin):
         for _, corpus in data_in.get("data", {}).items():
             all_transforms |= set(corpus.get("transforms", []))
         for k, v in data_in.items():
-            if k in KEY_MAP.keys():
+            if k == "max_relative_positions":
+                embeddings = new_config["model"]["embeddings"]
+                if v > 0:
+                    embeddings["position_encoding_type"] = "Relative"
+                    embeddings["n_positions"] = v
+                elif v in (-1, -2, 0):
+                    embeddings["position_encoding_type"] = {-1: "Rotary", -2: "Alibi", 0: "SinusoidalInterleaved"}[v]
+                else:
+                    raise ValueError(f"Unsupported max_relative_positions: {v}")
+                mapped.add(k)
+            elif k in KEY_MAP:
                 set_nested_value(new_config, KEY_MAP[k], v)
                 mapped.add(k)
             if k not in mapped:
@@ -102,13 +101,13 @@ class OnmtConfigConverter(BaseBin):
                         t_name,
                         t_field,
                     ) in NestedAllTransformsConfig.model_fields.items():
-                        if k in t_field.default.model_fields:
+                        if k in t_field.annotation.model_fields:
                             if t_name in all_transforms:
                                 try:
                                     # handle edge cases like {src,tgt}_onmttok_kwargs
                                     # str to dict conversion
                                     v = ast.literal_eval(v)
-                                except Exception:
+                                except (ValueError, SyntaxError):
                                     pass
                                 new_config["transforms_configs"][t_name][k] = v
                                 mapped.add(k)
@@ -117,16 +116,9 @@ class OnmtConfigConverter(BaseBin):
         new_config = reorder_fields(new_config)
         # convert to standard dict for proper yaml dump
         new_config = _to_dict(new_config)
+        TrainConfig.model_validate(deepcopy(new_config))
         print(new_config)
         print("Saving converted config to:", args.output)
         with open(args.output, "w") as f:
-            yaml.dump(new_config, f, default_flow_style=False, sort_keys=False)
+            yaml.safe_dump(new_config, f, default_flow_style=False, sort_keys=False)
         print("Remaining unmapped items:", unmapped)
-        # test config validity
-        new_config["data"] = {}
-        try:
-            TrainConfig(**new_config)
-        except Exception as e:
-            print(e)
-        else:
-            print("Converted config seems ok!")
