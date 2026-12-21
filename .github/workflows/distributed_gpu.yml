@@ -27,9 +27,14 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (vars.EOLE_DISTRIBUTED_CI == 'true' && github.event.pull_request.head.repo.full_name == github.repository)
+    concurrency:
+      group: eole-gpu-runner
+      cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, gpu, multi-gpu]
     timeout-minutes: 45
     env:
+      TRITON_CACHE_DIR: ${{ github.workspace }}/.cache/triton-${{ github.run_id }}-${{ github.run_attempt }}
+      TORCHINDUCTOR_CACHE_DIR: ${{ github.workspace }}/.cache/inductor-${{ github.run_id }}-${{ github.run_attempt }}
       GPU_PYTHON: ${{ inputs.python || 'python3' }}
       EOLE_SKIP_CUDA_BUILD: '0'
       MAX_JOBS: '2'

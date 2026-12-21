@@ -19,6 +19,12 @@ testpaths = ["tests"]
 # A hanging test used to hold the runner for the default 6 h job limit.
 timeout = 600
 markers = [
+    "gpu: GPU runner coverage, required unless explicitly hardware-specific",
+    "gpu_optional: hardware-specific or optional GPU backend",
+    "distributed: requires two GPUs and distributed backends",
+    "network: accesses external services",
+    "integration: requires a configured external fixture or service",
+    "slow: long-running test",
     "cpu_journey: end-to-end CPU journeys through the eole console script (quickstart, training, prediction, tools); part of the CPU suite, the GPU suite excludes them",
 ]
 

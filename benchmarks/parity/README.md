@@ -104,10 +104,10 @@ matches. These are investigation prompts. Recheck on an idle GPU before
 attributing a change to the code. Use `--strict` to fail on flagged changes
 and keep them out of history.
 
-The [optional workflow](../../.github/workflows/parity.yml) runs on main only,
+The [workflow](../../.github/workflows/parity.yml) uses `--strict` on main,
 on Wednesday or manual dispatch. Set the repository variable `EOLE_PARITY_ASSETS`
 to the absolute path of the assets JSON on a prepared self-hosted GPU runner
-to opt in. The runner needs the dependencies above, a CUDA toolkit and its
+or the job fails. The runner needs the dependencies above, a CUDA toolkit and its
 models already installed. It builds this checkout, runs translation, scoring
 and audio, then restores history from a successful run. If no retained artifact
 is available, a new series starts. Only aggregate summaries and history are

@@ -1,6 +1,6 @@
 """The test directory is a regular package, but never part of the distribution.
 
-The GPU workflow selects tests the way `unittest` names modules
+Local checks may select tests by their module names
 (`python -m unittest tests.test_continuous_gpu`). That only resolves to this
 directory while `tests` is a regular package: as a namespace package, an
 installed `tests` package earlier on `sys.path` wins and the selector fails with
@@ -27,3 +27,18 @@ def test_the_distribution_excludes_the_tests():
 
     assert 'find_packages(exclude=["tests", "tests.*"])' in setup_py
     assert "prune tests" in manifest
+
+
+def test_fixture_paths_are_portable():
+    import json
+
+    for name in ("test_model", "test_model2", "test_model_lm"):
+        directory = TESTS_DIR / name
+        for filename in ("vocab.json", "model.00.safetensors"):
+            assert (directory / filename).is_file()
+        config = json.loads((directory / "config.json").read_text())
+        for corpus in config["data"].values():
+            for field in ("path_src", "path_tgt"):
+                path = pathlib.Path(corpus[field])
+                assert not path.is_absolute()
+                assert (REPO_ROOT / path).is_file()

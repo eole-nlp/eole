@@ -10,6 +10,10 @@ import torch
 from typing import Dict, Optional, Union, List
 
 
+class UnsupportedAggregationError(ValueError):
+    """The requested attention entropy aggregation is unknown."""
+
+
 def compute_attention_entropy(
     attention_weights: torch.Tensor, mask: Optional[torch.Tensor] = None, eps: float = 1e-8
 ) -> torch.Tensor:
@@ -144,7 +148,7 @@ def aggregate_attention_entropy(
     elif aggregation_method == "min":
         return entropy_stack.min()
     else:
-        raise ValueError(f"Unknown aggregation method: {aggregation_method}")
+        raise UnsupportedAggregationError(f"Unknown aggregation method: {aggregation_method}")
 
 
 def compute_batch_attention_entropy(

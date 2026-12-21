@@ -2,15 +2,14 @@
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+python="${TEST_PYTHON:-python}"
+export CUDA_VISIBLE_DEVICES="" EOLE_REQUIRE_GPU_TESTS=0 EOLE_REQUIRE_DISTRIBUTED_TESTS=0
 
 echo "Checking formatting with Black"
-python -m black --check .
+git ls-files -z -- '*.py' | xargs -0 "$python" -m black --check
 
 echo "Checking lint with flake8"
-python -m flake8 --extend-exclude=.venv .
+git ls-files -z -- '*.py' | xargs -0 "$python" -m flake8
 
-echo "Running the CPU pytest suite"
-CUDA_VISIBLE_DEVICES="" python -m pytest tests --ignore=tests/test_recipes.py
-
-echo "Validating recipe configurations"
-CUDA_VISIBLE_DEVICES="" python tests/test_recipes.py recipes
+echo "Running CPU tests and validating recipe configurations"
+"$python" -m pytest --strict-markers tests

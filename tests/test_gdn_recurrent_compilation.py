@@ -5,6 +5,7 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 
 from eole.modules.gdn import gated_delta_net as gdn
@@ -12,6 +13,7 @@ from eole.modules.gdn import kernels as gdn_kernels
 from eole.ops import fla as fla_ops
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(gdn.fused_recurrent_gated_delta_rule is not None, "FLA is optional")
 class TestRecurrentBoundary(unittest.TestCase):
     def test_compiled_inference_dispatch_and_fallback(self):
@@ -55,6 +57,7 @@ class TestRecurrentBoundary(unittest.TestCase):
         targets = [node.target for node in graphs[0].graph.nodes if node.op == "call_function"]
         self.assertIn(torch.ops.eole._fla_recurrent_gated_delta_rule.default, targets)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     def test_compiled_matches_native_and_replays_changed_inputs(self):
         torch.manual_seed(123)
@@ -86,6 +89,7 @@ class TestRecurrentBoundary(unittest.TestCase):
                     for result, reference in zip(captured, expected):
                         torch.testing.assert_close(result, reference, rtol=0, atol=0)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     @unittest.skipUnless(hasattr(torch.compiler, "load_compiled_function"), "AOT save/load unavailable")
     def test_saved_verifier_rebinds_recurrent_state(self):

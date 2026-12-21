@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from eole.config.models import TransformerDecoderConfig
@@ -255,6 +256,8 @@ class TestLoopedDecoder(unittest.TestCase):
             projector(ragged, [(12, 10)])
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(
     torch.version.cuda is not None and torch.cuda.is_available() and torch.cuda.get_device_capability() >= (8, 9),
     "requires NVIDIA SM89 or newer",
@@ -292,6 +295,8 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
                         assert divergence.item() < 5e-4
                     assert decoder._decode_graph.graph is not None
 
+    @pytest.mark.gpu
+    @pytest.mark.gpu_optional
     @unittest.skipUnless(
         torch.cuda.is_available() and torch.cuda.get_device_capability()[0] == 12,
         "fused relative decode requires Blackwell",
@@ -357,6 +362,8 @@ class TestLoopedDecoderCUDA(unittest.TestCase):
             with self.subTest(verify_width=width):
                 self._check_verifier_graph_commits(width)
 
+    @pytest.mark.gpu
+    @pytest.mark.gpu_optional
     @unittest.skipUnless(
         torch.cuda.is_available() and torch.cuda.get_device_capability()[0] == 12,
         "native FP4 requires SM120/121",

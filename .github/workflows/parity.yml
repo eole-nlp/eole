@@ -15,10 +15,15 @@ concurrency:
 
 jobs:
   compare:
-    if: github.ref == 'refs/heads/main' && vars.EOLE_PARITY_ASSETS != ''
+    if: github.ref == 'refs/heads/main'
+    concurrency:
+      group: eole-gpu-runner
+      cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, gpu]
     timeout-minutes: 75
     env:
+      TRITON_CACHE_DIR: ${{ github.workspace }}/.cache/triton-${{ github.run_id }}-${{ github.run_attempt }}
+      TORCHINDUCTOR_CACHE_DIR: ${{ github.workspace }}/.cache/inductor-${{ github.run_id }}-${{ github.run_attempt }}
       ASSETS: ${{ vars.EOLE_PARITY_ASSETS }}
       MAX_JOBS: "2"
       EOLE_SKIP_CUDA_BUILD: "0"
@@ -30,11 +35,12 @@ jobs:
           persist-credentials: false
       - name: Build this checkout with the runner's GPU dependencies
         run: |
-          test -f "$ASSETS"
+          test -f "$ASSETS" || { echo "::error::Set EOLE_PARITY_ASSETS to a local asset file"; exit 1; }
           venv="$(mktemp -d "$RUNNER_TEMP/parity.XXXXXX")"
           python3 -m venv --system-site-packages "$venv"
           echo "$venv/bin" >> "$GITHUB_PATH"
-          export TORCH_CUDA_ARCH_LIST="$(python3 -c 'import torch; print("%d.%d" % torch.cuda.get_device_capability())')"
+          export TORCH_CUDA_ARCH_LIST
+          TORCH_CUDA_ARCH_LIST="$(python3 -c 'import torch; print("%d.%d" % torch.cuda.get_device_capability())')"
           "$venv/bin/python" -m pip install --no-deps --no-build-isolation -e .
       - name: Measure fixed translation, scoring and audio profiles
         run: python -m benchmarks.parity.suite --assets "$ASSETS" --output results
@@ -64,15 +70,16 @@ jobs:
           run-id: ${{ steps.previous.outputs.run }}
           github-token: ${{ github.token }}
       - name: Compare with previous observations
+        shell: bash
         run: |
-          python -m benchmarks.parity.history results/summary.json history/observations.json > results/summary.md
-          cat results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          python -m benchmarks.parity.history --strict results/summary.json history/observations.json | tee results/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v5
         with:
           name: inference-history
           path: history/observations.json
           retention-days: 90
       - uses: actions/upload-artifact@v5
+        if: always()
         with:
           name: inference-${{ github.sha }}
           path: |

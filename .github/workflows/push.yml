@@ -6,9 +6,10 @@ jobs:
   lint-and-tests:
 
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       matrix:
-        python-version: ['3.12']
+        python-version: ['3.11', '3.12']
 
     steps:
     - uses: actions/checkout@v7
@@ -17,13 +18,27 @@ jobs:
       with:
         python-version: ${{ matrix.python-version }}
     - name: Install FFmpeg
-      run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      run: bash .github/scripts/install_ffmpeg.sh
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
+        python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16" torchcodec
         EOLE_SKIP_CUDA_BUILD=1 python -m pip install --no-cache-dir -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
+        python -c "from torchcodec.decoders import AudioDecoder"
+    - name: Lint workflows
+      if: matrix.python-version == '3.12'
+      run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12
+    - name: Lint test scripts
+      run: shellcheck .github/scripts/install_ffmpeg.sh tests/{check,rebuild_test_models,run_distributed_gpu}.sh
     - name: Run contributor checks
+      env:
+        PYTEST_ADDOPTS: --junitxml=tests_outputs/results.xml --durations=15 -rs --cov=eole --cov-branch --cov-report=xml:tests_outputs/coverage.xml
       run: bash tests/check.sh
+    - uses: actions/upload-artifact@v5
+      if: always()
+      with:
+        name: cpu-tests-${{ matrix.python-version }}
+        path: tests_outputs/*.xml
 
 
   minimal-install:
@@ -31,6 +46,7 @@ jobs:
     # CPU-complete, must not pull the optional dependency stacks, and must
     # still run the full CPU quickstart without any of them.
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
     - uses: actions/checkout@v7
     - name: Set up Python 3.12
@@ -38,7 +54,7 @@ jobs:
       with:
         python-version: '3.12'
     - name: Install FFmpeg
-      run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      run: bash .github/scripts/install_ffmpeg.sh
     - name: Build a clean core install
       run: |
         python -m venv "$RUNNER_TEMP/eole-minimal"
@@ -73,6 +89,7 @@ jobs:
 
   build-docs:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
     - uses: actions/checkout@v7
     - name: Set up Python 3.12

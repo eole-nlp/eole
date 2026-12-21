@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import pytest
 import torch
 from torch import nn
 import torch.nn.functional as F
@@ -124,6 +125,7 @@ class TestExpertCache(unittest.TestCase):
             self.assertEqual(placement.device_for(f"mlp.experts.{i}.gate_up_proj"), torch.device("cpu"))
         self.assertEqual(placement.device_for("mlp.gate"), torch.device("cuda"))
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Marlin execution requires CUDA")
     def test_int8_gpu_and_cpu_represent_identical_quantized_weights(self):
         torch.manual_seed(88)
@@ -219,6 +221,7 @@ class TestExpertCache(unittest.TestCase):
         self.assertEqual(executor.policy.resident, {0})
         self.assertEqual(executor.spare, 1)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Marlin packing requires CUDA")
     def test_failed_disk_preallocation_cleans_temporary_store(self):
         from eole.modules.moe.host_experts import MarlinExpertStore
@@ -229,6 +232,7 @@ class TestExpertCache(unittest.TestCase):
                     MarlinExpertStore(experts(), torch.device("cuda"), directory)
             self.assertEqual(list(Path(directory).iterdir()), [])
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Marlin execution requires CUDA")
     def test_decode_replay_prefill_and_cache_replacement(self):
         for floating in (False, True):

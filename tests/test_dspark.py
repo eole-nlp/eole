@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 import unittest
 
+import pytest
 import torch
 from torch import nn
 
@@ -37,6 +38,7 @@ class TestDraftHead(unittest.TestCase):
                 )
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
 class TestDraftGraph(unittest.TestCase):
     @torch.inference_mode()

@@ -100,6 +100,7 @@ def test_quality_runs_once_on_complete_ordered_cues(cuda):
     engine.terminate.assert_called_once_with(release_weights=True)
 
 
+@pytest.mark.distributed
 @pytest.mark.skipif(
     torch.cuda.device_count() < 2 or not torch.distributed.is_available() or not torch.distributed.is_nccl_available(),
     reason="requires two GPUs and NCCL",

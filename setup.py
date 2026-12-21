@@ -103,6 +103,24 @@ OPTIONAL_STACKS = {
     "transforms": ["spacy", "pyahocorasick", "fasttext-wheel", "rapidfuzz"],
     "ct2": ["ctranslate2>=4,<5"],
     "audio": ["torchcodec"],
+    "nvfp4": ["flashinfer-python>=0.7.2,<0.8"],
+    "ui": ["nvidia-ml-py>=12.0.0", "psutil>=5.9.0"],
+    "translation": ["pypdf>=5.0.0"],
+    "ocr": ["PyMuPDF>=1.24.0"],
+    "rag": [
+        "sentence-transformers[image]>=6.1,<7",
+        "transformers>=5.20,<6",
+        "langchain-community>=0.4,<0.5",
+        "langchain-text-splitters>=1.1,<2",
+        "langchain-chroma>=1.1,<2",
+        "pypdf>=5.0.0",
+    ],
+    "wer": ["jiwer>=3.0", "whisper-normalizer>=0.1"],
+    "trackio": [
+        "trackio>=0.38.1,<0.48.0",
+        "nvidia-ml-py>=12.0.0; sys_platform != 'darwin'",
+        "psutil>=5.9.0",
+    ],
 }
 OPTIONAL_ALL = sorted({dependency for stack in OPTIONAL_STACKS.values() for dependency in stack})
 
@@ -145,24 +163,6 @@ setup(
         "pydantic",
     ],
     extras_require={
-        "nvfp4": ["flashinfer-python>=0.7.2,<0.8"],
-        "ui": ["nvidia-ml-py>=12.0.0", "psutil>=5.9.0"],
-        "translation": ["pypdf>=5.0.0"],
-        "ocr": ["PyMuPDF>=1.24.0"],
-        "rag": [
-            "sentence-transformers[image]>=6.1,<7",
-            "transformers>=5.20,<6",
-            "langchain-community>=0.4,<0.5",
-            "langchain-text-splitters>=1.1,<2",
-            "langchain-chroma>=1.1,<2",
-            "pypdf>=5.0.0",
-        ],
-        "wer": ["jiwer>=3.0", "whisper-normalizer>=0.1"],
-        "trackio": [
-            "trackio>=0.38.1,<0.48.0",
-            "nvidia-ml-py>=12.0.0; sys_platform != 'darwin'",
-            "psutil>=5.9.0",
-        ],
         # The optional stacks defined above, plus their union as "all".
         **OPTIONAL_STACKS,
         "all": OPTIONAL_ALL,

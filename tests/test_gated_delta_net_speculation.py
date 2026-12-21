@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 
 from eole.config.models import TransformerDecoderConfig
@@ -178,6 +179,7 @@ class TestGatedDeltaNetSpeculation(unittest.TestCase):
                         tolerance = 1e-6 if dtype == torch.float32 else 0.008
                         torch.testing.assert_close(actual, expected, atol=tolerance, rtol=tolerance)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     @torch.inference_mode()
     def test_verifier_conv_matches_decode_without_mutating_history(self):
@@ -220,6 +222,7 @@ class TestGatedDeltaNetSpeculation(unittest.TestCase):
             torch.testing.assert_close(layer.conv_state, reference.conv_state, atol=0, rtol=0)
             torch.testing.assert_close(layer.recurrent_state, reference.recurrent_state, atol=0, rtol=0)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(
         torch.cuda.is_available() and kernels.fused_recurrent_gated_delta_rule, "CUDA and FLA required"
     )

@@ -17,31 +17,14 @@ on:
         default: python3
         required: true
         type: string
+  push:
+    branches: [main]
   pull_request:
     paths:
-      - eole/decoders/**
-      - eole/modules/**
-      - eole/ops/**
-      - eole/inference_engine.py
-      - eole/predict/*engine.py
-      - eole/predict/parallel.py
-      - eole/predict/streamer.py
-      - eole/server/*.py
+      - eole/**
+      - tests/**
+      - requirements*.txt
       - recipes/server/serve.example.yaml
-      - tests/smoke_chat_server.py
-      - eole/config/**
-      - eole/predict/continuous*.py
-      - eole/predict/generator.py
-      - eole/predict/greedy_search.py
-      - eole/predict/inference.py
-      - eole/utils/request_cache.py
-      - eole/utils/decoder_graph.py
-      - eole/utils/verifier_cache.py
-      - eole/utils/inference_backends.py
-      - eole/utils/tensor_parallel.py
-      - eole/triton/**
-      - tests/test_*.py
-      - tests/conftest.py
       - csrc/**
       - setup.py
       - pyproject.toml
@@ -56,10 +39,16 @@ jobs:
     # Enable automatic same-repository PR runs only after configuring the runner.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (vars.EOLE_GPU_CI == 'true' && github.event.pull_request.head.repo.full_name == github.repository)
+      (vars.EOLE_GPU_CI == 'true' &&
+       (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository))
+    concurrency:
+      group: eole-gpu-runner
+      cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, gpu]
     timeout-minutes: 45
     env:
+      TRITON_CACHE_DIR: ${{ github.workspace }}/.cache/triton-${{ github.run_id }}-${{ github.run_attempt }}
+      TORCHINDUCTOR_CACHE_DIR: ${{ github.workspace }}/.cache/inductor-${{ github.run_id }}-${{ github.run_attempt }}
       GPU_PYTHON: ${{ inputs.python || 'python3' }}
       EOLE_TORCH_COMPILE: '1'
       EOLE_COMPILE_MODE: '0'
@@ -72,7 +61,7 @@ jobs:
         id: source
         env:
           EVENT_PR_SHA: ${{ github.event.pull_request.head.sha }}
-          SOURCE_REF: ${{ inputs.source_ref }}
+          SOURCE_REF: ${{ inputs.source_ref || github.sha }}
           REVIEWED_PR: ${{ inputs.pull_request_number }}
         run: |
           ref="${EVENT_PR_SHA:-$SOURCE_REF}"
@@ -134,11 +123,11 @@ jobs:
         id: install
         run: |
           "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e .
-          "$TEST_PYTHON" -m pip install pytest pytest-timeout
+          "$TEST_PYTHON" -m pip install pytest pytest-timeout "jiwer>=4,<5"
       - name: Run CUDA, kernel parity, and integration tests
         id: gpu_tests
         run: |
-          "$TEST_PYTHON" -m pytest -q -rs tests/test_*.py -m "not cpu_journey"
+          "$TEST_PYTHON" -m pytest -q -rs tests -m "gpu and not distributed" --strict-markers --durations=15
       - name: Smoke-test the README chat server over HTTP
         id: chat_smoke
         timeout-minutes: 10
@@ -161,7 +150,9 @@ jobs:
           {
             echo "## Continuous decoder GPU validation"
             echo
+            # shellcheck disable=SC2016
             printf -- '- Requested SHA: `%s`\n' "${REQUESTED_SHA:-not specified}"
+            # shellcheck disable=SC2016
             printf -- '- Checked-out SHA: `%s`\n' "${CHECKED_OUT_SHA:-unavailable}"
             printf -- '- Visible GPUs: %s\n' "${GPUS:-unavailable}"
             printf -- '- PyTorch: %s\n' "${TORCH_VERSION:-unavailable}"

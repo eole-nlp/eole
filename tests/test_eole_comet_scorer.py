@@ -50,6 +50,7 @@ class TestEoleCometScorers(unittest.TestCase):
         scorer = EoleCometScorer(SimpleNamespace(comet_model="dummy", comet_batch_size=4))
         fake_runtime = FakeRuntime(requires_reference=True, scores=[0.5, 0.6])
         with (
+            patch("eole.scorers.eole_comet.clear_gpu_cache") as clear_cache,
             patch("eole.scorers.eole_comet._resolve_model_dir", return_value="dummy"),
             patch("eole.scorers.eole_comet.EncoderScoringModel.from_model_dir", return_value=fake_runtime),
             patch.object(EoleCometScorer, "_build_sp_transform", return_value=object()),
@@ -59,6 +60,7 @@ class TestEoleCometScorers(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 scorer.compute_score(["a", "b"], None, ["s1", "s2"])
+        clear_cache.assert_called_once_with()
 
     def test_eole_comet_kiwi_rejects_reference_model_family(self):
         scorer = EoleCometKiwiScorer(SimpleNamespace(comet_model="dummy", comet_batch_size=4))

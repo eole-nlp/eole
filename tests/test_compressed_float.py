@@ -6,6 +6,7 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 from safetensors.torch import save_file, load_file
+import pytest
 import torch
 
 from eole.bin.convert.compressed_tensors import FloatCheckpoint
@@ -203,6 +204,8 @@ class TestCompressedFloat(unittest.TestCase):
         self.assertEqual(layer.scales.dtype, torch.float32)
         self.assertEqual(layer.bias.dtype, torch.bfloat16)
 
+    @pytest.mark.gpu
+    @pytest.mark.gpu_optional
     @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.get_device_capability() == (12, 0), "SM120 required")
     def test_fp8_fusion_and_compilation(self):
         torch.manual_seed(2)
@@ -222,6 +225,8 @@ class TestCompressedFloat(unittest.TestCase):
         compiled = torch.compile(fused, fullgraph=True)
         torch.testing.assert_close(compiled(x), expected, rtol=0.01, atol=0.125)
 
+    @pytest.mark.gpu
+    @pytest.mark.gpu_optional
     @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.get_device_capability() == (12, 0), "SM120 required")
     def test_nvfp4_reference_and_graph(self):
         from flashinfer.fp4_quantization import fp4_quantize, e2m1_and_ufp8sf_scale_to_float
@@ -269,6 +274,8 @@ class TestCompressedFloat(unittest.TestCase):
         torch.testing.assert_close(layer.half()(x.half()).float(), ref, rtol=0.02, atol=0.25)
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.get_device_capability() >= (8, 9), "SM89+ required")
 class TestFP8MMAKernel(unittest.TestCase):
     def test_reference_tail_rows_and_graph(self):
@@ -304,6 +311,8 @@ class TestFP8MMAKernel(unittest.TestCase):
             fp8_mm(x, w, torch.ones(1, device="cuda"), torch.ones(64, device="cuda"), True)
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(torch.cuda.is_available() and torch.cuda.get_device_capability() == (12, 0), "SM120 required")
 class TestSmallRowFP8(unittest.TestCase):
     def test_unsupported_compiled_image_uses_scaled_mm(self):
@@ -329,6 +338,8 @@ class TestSmallRowFP8(unittest.TestCase):
         self.assertFalse(layer.use_cuda_fp8)
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(
     torch.cuda.is_available() and torch.cuda.get_device_capability() == (12, 0),
     "SM120 required",

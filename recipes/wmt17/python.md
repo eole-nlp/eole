@@ -85,7 +85,7 @@ its recipe. Omit `devices` to preserve those assignments.
 
 The optional callback receives one immutable `TrainingProgress` per completed
 optimizer step. Validation perplexity is available on text validation steps.
-In distributed runs only rank zero emits events. Its parent calls the callback,
+In distributed runs the lowest rank on each host emits events. Its parent calls the callback,
 so the callback can close over local state. Keep it short. A callback exception
 propagates to the caller and stops local workers. An event does not guarantee
 that a checkpoint has been published yet.

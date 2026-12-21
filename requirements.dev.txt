@@ -4,6 +4,7 @@ flake8>=7.5,<7.6
 Flake8-pyproject
 pytest
 pytest-timeout
+pytest-cov
 # Word and character error rates in the audio benchmark tests.
 jiwer>=4,<5
 # Continuous DFlash2 tests import Triton even when no GPU is visible.

@@ -62,6 +62,7 @@ def run_eole(environment, *args):
         cwd=ROOT,
         env=environment,
         capture_output=True,
+        timeout=300,
         text=True,
     )
     if result.returncode != 0:

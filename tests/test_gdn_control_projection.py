@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 from torch import nn
 
@@ -54,6 +55,7 @@ class TestGDNControlProjection(unittest.TestCase):
         layer._control_gemv_enabled = True
         self.assertFalse(layer._should_split_control_rows(torch.randn(1, 4, 16)))
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     def test_cuda_dispatch_guards(self):
         layer = self.new_layer().cuda().bfloat16()
@@ -74,6 +76,7 @@ class TestGDNControlProjection(unittest.TestCase):
         layer.in_proj_a = nn.Identity()
         self.assertFalse(layer._should_split_control_rows(inputs))
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     def test_real_shape_compiles_and_replays_in_cuda_graph(self):
         layer = self.new_layer(hidden_size=5120, heads=48).cuda().bfloat16()

@@ -83,10 +83,12 @@ class RMSNorm(torch.nn.Module):
         eps: variance epsilon.
     """
 
+    initial_weight = 1.0
+
     def __init__(self, hidden_size: int, eps: float = 1e-5):
         super().__init__()
         self.eps = eps
-        self.weight = nn.Parameter(torch.empty(hidden_size))
+        self.weight = nn.Parameter(torch.full((hidden_size,), self.initial_weight))
 
     def forward(self, hidden_states):
         if hidden_states.is_cuda and _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
@@ -129,6 +131,7 @@ class RMSNormNoScale(torch.nn.Module):
 
 
 class GemmaRMSNorm(RMSNorm):
+    initial_weight = 0.0  # Gemma applies 1 + weight.
 
     def forward(self, hidden_states):
         if hidden_states.is_cuda and _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():

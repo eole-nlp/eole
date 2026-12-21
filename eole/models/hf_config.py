@@ -1,10 +1,10 @@
 """Translate Hugging Face model and quantization metadata into Eole configs."""
 
-import logging
 import re
 
 from eole.config import recursive_update_dict
 from eole.constants import PositionEncodingType
+from eole.utils.logging import logger
 from eole.models.hf_mappings import ACT_TABLE, KEY_MAPS, LN_TABLE, MODEL_OVERRIDES
 
 
@@ -523,7 +523,7 @@ def _compressed_tensors_training_config(quant_config, hf, model_config):
         "quant_layers": modules,
     }
     if quant_config.get("kv_cache_scheme"):
-        logging.warning("Checkpoint KV-cache scales are not applied; Eole uses its own KV-cache settings")
+        logger.warning("Checkpoint KV-cache scales are not applied; Eole uses its own KV-cache settings")
     params = (
         ["qweight", "scales", "weight_global_scale", "input_global_scale", "weight", "bias"]
         if floating
@@ -563,7 +563,7 @@ def build_config_dict(hf):
     """
     other_config = hf.config  # keep what is not text/vision for later use
     arch = hf.arch
-    print("Architecture: ", arch)
+    logger.info("Architecture: %s", arch)
     vision_config = other_config.get("vision_config", None)
     config = other_config.get("text_config", other_config.get("language_config", other_config))
 

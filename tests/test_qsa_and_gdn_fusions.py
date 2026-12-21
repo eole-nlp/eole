@@ -1,17 +1,14 @@
-"""GPU regressions for the fused kernels that Qwen4 decode relies on.
-
-Unittest style on purpose: ``continuous_gpu.yml`` runs these modules with
-``python -m unittest``, so the fused GDN gates, the fused gated norm and the
-sparse-attention kernel stay covered on every decoder PR.
-"""
+"""GPU regressions for the fused kernels that Qwen4 decode relies on."""
 
 import unittest
 
+import pytest
 import torch
 
 CUDA = unittest.skipUnless(torch.cuda.is_available(), "requires CUDA")
 
 
+@pytest.mark.gpu
 @CUDA
 class TestGdnFusions(unittest.TestCase):
     @torch.inference_mode()
@@ -139,6 +136,7 @@ class TestGdnFusions(unittest.TestCase):
                 torch.testing.assert_close(actual, expected, rtol=2e-2, atol=2e-2)
 
 
+@pytest.mark.gpu
 @CUDA
 class TestQSADecode(unittest.TestCase):
     @torch.inference_mode()

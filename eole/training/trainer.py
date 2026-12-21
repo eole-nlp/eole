@@ -4,7 +4,6 @@ trainer library.
 
 import time
 import torch
-import traceback
 from typing import List, Optional, Tuple, Dict, Any
 
 import eole.utils
@@ -96,10 +95,9 @@ class BatchProcessor:
             return True
 
         except Exception as exc:
-            # <-- Inline error handling instead of calling method
-            trace_content = traceback.format_exc()
-
-            if "CUDA out of memory" in trace_content:
+            if isinstance(exc, torch.cuda.OutOfMemoryError) or (
+                isinstance(exc, RuntimeError) and "cuda out of memory" in str(exc).lower()
+            ):
                 logger.warning(
                     "Step %d, CUDA OOM - batch removed (src shape: %s, tgt shape: %s)",
                     self.optim.training_step,
@@ -113,10 +111,8 @@ class BatchProcessor:
                     raise
 
                 return False  # OOM occurred
-            else:
-                logger.error("Training error at step %d: %s", self.optim.training_step, str(exc))
-                traceback.print_exc()
-                raise exc
+            logger.exception("Training error at step %d", self.optim.training_step)
+            raise
 
     def _compute_loss(
         self, src, tgt, src_len, batch: Dict[str, Any], normalization: int, accum_count: int, kwargs: Dict[str, Any]
@@ -323,7 +319,7 @@ class Trainer:
                 # Check early stopping
                 stop = self._should_stop_early(valid_stats, step)
 
-            if on_progress is not None and self.gpu_rank <= 0:
+            if on_progress is not None:
                 ppl = (
                     valid_stats.ppl()
                     if valid_stats is not None and valid_stats.n_tokens and self.batch_objective is None

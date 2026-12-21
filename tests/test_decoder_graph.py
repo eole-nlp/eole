@@ -3,11 +3,13 @@
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 
 from eole.utils.decoder_graph import DecoderGraph
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA graph tests require CUDA")
 class TestDecoderGraph(unittest.TestCase):
     def setUp(self):

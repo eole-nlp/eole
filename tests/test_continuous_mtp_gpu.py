@@ -2,12 +2,14 @@
 
 import unittest
 
+import pytest
 import torch
 
 from eole.modules.gdn.gated_delta_net import GatedDeltaNet
 from tests import test_continuous_gpu as gpu_helpers
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA MTP integration")
 class ContinuousMTPGpuTests(unittest.TestCase):
     @classmethod

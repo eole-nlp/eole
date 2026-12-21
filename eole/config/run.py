@@ -89,8 +89,6 @@ class TrainConfig(LoggingConfig, MiscConfig, DataConfig, VocabConfig):  # ModelC
             )
         if self.n_sample != 0 and not self.save_data:
             raise ValueError("-save_data should be set if you want to save samples.")
-        # if torch.cuda.is_available() and len(self.training.gpu_ranks) == 0:
-        #     logger.warn("You have a CUDA device, should run with -gpu_ranks")
         return self
 
 
@@ -221,7 +219,7 @@ class PredictConfig(
         if self._all_transform is None:
             self._all_transform = self.transforms
         if torch.cuda.is_available() and len(self.gpu_ranks) == 0:
-            logger.warn("You have a CUDA device, should run with -gpu_ranks")
+            logger.warning("You have a CUDA device, should run with -gpu_ranks")
         return self
 
     def _resolve_model_compute_dtype(self, config_dict, model_config=None, training_config=None):

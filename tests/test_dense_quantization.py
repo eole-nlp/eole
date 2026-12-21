@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 from torch import nn
 
@@ -82,6 +83,7 @@ class TestDenseQuantization(unittest.TestCase):
                 )
             prepare.assert_not_called()
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     def test_cuda_selection_fusion_replay_and_prefill(self):
         from eole.modules.quant.autoround_linear import finalize_deferred_autoround_linear
@@ -146,6 +148,7 @@ class TestDenseQuantization(unittest.TestCase):
             graph.replay()
             torch.testing.assert_close(output, nn.functional.linear(x, weight), atol=0.04, rtol=0.04)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     def test_deferred_matches_immediate(self):
         from eole.modules.quant.autoround_linear import finalize_deferred_autoround_linear

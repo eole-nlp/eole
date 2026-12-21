@@ -1,8 +1,13 @@
 name: Deploy Docs & Publish to PyPi
 
 on:
+  workflow_dispatch: {}  # Build and validate the selected ref without publishing.
   release:
     types: [published]
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   cuda-wheels:
@@ -14,23 +19,32 @@ jobs:
       contents: read
     uses: ./.github/workflows/build_wheels.yml
     with:
-      source_ref: ${{ github.event.release.tag_name }}
+      source_ref: ${{ github.event.release.tag_name || github.sha }}
+      validate_gpu: true
   publish-wheels:
     # Runs only after the wheel build and its GPU validation succeeded; the
     # called jobs write to the release, hence the contents: write ceiling.
     needs: cuda-wheels
+    if: github.event_name == 'release' && needs.cuda-wheels.outputs.validated == 'true'
     permissions:
       contents: write
     uses: ./.github/workflows/publish_wheels.yml
   deploy-docs:
-    permissions: write-all
+    needs: cuda-wheels
+    if: github.event_name == 'release' && needs.cuda-wheels.outputs.validated == 'true'
+    permissions:
+      contents: write
     uses: ./.github/workflows/deploy_docs.yml
   publish-pypi:
+    needs: cuda-wheels
+    if: github.event_name == 'release' && needs.cuda-wheels.outputs.validated == 'true'
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/p/eole
-    permissions: write-all
+    permissions:
+      contents: read
     steps:
     - uses: actions/checkout@v7
       with:

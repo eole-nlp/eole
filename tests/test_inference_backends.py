@@ -2,6 +2,7 @@ from contextlib import ExitStack
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 import torch.nn as nn
 
@@ -51,6 +52,7 @@ class TestInferenceBackends(unittest.TestCase):
             self.assertIn("(PyTorch fallback)", output)
             self.assertNotIn("(FLA; inference compile adapter)", output)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA unavailable")
     def test_constructed_layer_summary_follows_device_moves_and_availability(self):
         model = self._model()

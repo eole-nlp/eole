@@ -3,6 +3,7 @@
 import unittest
 from types import SimpleNamespace
 
+import pytest
 import torch
 
 from eole import EOLE_TORCH_COMPILE
@@ -41,6 +42,7 @@ def tiny_drafter(hidden=128, block_size=8, sliding_window=16):
     return cfg
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA DFlash2 continuous test")
 class ContinuousDFlash2GpuTests(unittest.TestCase):
     @classmethod

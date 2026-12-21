@@ -628,7 +628,9 @@ class Inference(object):
         if self.logger:
             self.logger.info(msg)
         else:
-            print(msg)
+            from eole.utils.logging import logger
+
+            logger.info(msg)
 
     def _gold_score(self, batch, enc_out, src_len, enc_final_hs, batch_size, src):
         if "tgt" in batch.keys() and not self.tgt_file_prefix:

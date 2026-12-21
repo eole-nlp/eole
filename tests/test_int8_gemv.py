@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import pytest
 import torch
 from torch import nn
 
@@ -67,6 +68,7 @@ class TestW8A8Policy(unittest.TestCase):
             self.assertEqual(y.dtype, x.dtype)
 
 
+@pytest.mark.gpu
 @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
 class TestW8A8CUDA(unittest.TestCase):
     def make_module(self, k=2048, dtype=torch.bfloat16):

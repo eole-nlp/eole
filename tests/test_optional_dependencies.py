@@ -67,3 +67,14 @@ def test_guard_extras_exist_in_setup():
     assert used, "no optional_dependency_error call sites found"
     missing = used - declared
     assert not missing, f"guards name extras that setup.py does not declare: {sorted(missing)}"
+
+
+def test_all_includes_every_extra(monkeypatch):
+    import runpy
+    from unittest.mock import patch
+
+    monkeypatch.setenv("EOLE_SKIP_CUDA_BUILD", "1")
+    with patch("setuptools.setup") as setup:
+        runpy.run_path(str(REPO_ROOT / "setup.py"))
+    extras = setup.call_args.kwargs["extras_require"]
+    assert set(extras["all"]) == {dep for name, stack in extras.items() if name != "all" for dep in stack}

@@ -5,6 +5,7 @@ import numpy as np
 import torch
 
 from typing import Sequence, Callable, Literal
+from eole.utils.logging import logger
 from eole.constants import DefaultTokens, SubwordMarker
 from eole.transforms import register_transform
 from .transform import Transform, TransformConfig
@@ -49,7 +50,7 @@ def _subword_start_by_joiner(tokens: Sequence[str]) -> Sequence[bool]:
             try:
                 flag[i + 1] = False
             except IndexError:
-                print("Sentence `{}` not correct!".format(" ".join(token)))
+                logger.warning("Invalid sentence: %s", " ".join(tokens))
                 raise
     return flag
 

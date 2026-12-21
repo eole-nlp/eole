@@ -11,7 +11,7 @@ from eole.decoders.attn_masks import AttnMaskMixin
 from eole.decoders.chunked_prefill import ChunkedPrefillMixin, _prefill_chunk_length
 from eole.decoders.decoder import DecoderBase
 from eole.decoders.kv_cache import KVCacheMixin
-from eole.decoders.transformer_layer import TransformerDecoderLayer  # noqa: F401 (re-exported for mtp.py and tests)
+from eole.decoders.transformer_layer import TransformerDecoderLayer
 from eole.modules.ngram_embedding import NgramStager
 from eole.modules.attention.rope import build_rope
 from eole.modules.attention.prefill_cache import PrefillCache

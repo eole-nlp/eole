@@ -19,7 +19,7 @@ the Eole version, command or config, and error output.
 
 ### Run the contributor checks
 
-The shared check uses the same Linux x86-64 and Python 3.12 setup as CI.
+CI runs the shared check on Linux x86-64 with Python 3.11 and 3.12.
 Install FFmpeg first (for example, `sudo apt-get install ffmpeg` on Ubuntu).
 For a fresh CPU environment, run these commands from the repository root:
 
@@ -54,7 +54,7 @@ The [Continuous decoder GPU tests workflow](.github/workflows/continuous_gpu.yml
 requires a self-hosted Linux x64 runner labelled `gpu`, a CUDA toolkit, and a
 Python environment with matching PyTorch, FlashAttention and FLA. Set the
 repository variable `EOLE_GPU_CI=true` to enable automatic runs for eligible
-same-repository PRs. Fork PRs use manual dispatch after maintainer review.
+same-repository PRs and pushes to main. Fork PRs use manual dispatch after maintainer review.
 
 From the upstream repository's **Actions** tab, choose **Continuous decoder GPU
 tests**, select **Run workflow** on the default branch, and enter the upstream
@@ -69,9 +69,11 @@ gh workflow run continuous_gpu.yml --repo eole-nlp/eole --ref main \
 The workflow checks the PR head against the reviewed SHA before building native
 ops or running tests. If the PR head changed, review the new commit before
 dispatching again. The run summary records the checked-out SHA, visible GPUs,
-PyTorch and CUDA build versions, and the GPU suite outcome. The workflow collects
-`tests/test_*.py` and uses `EOLE_REQUIRE_GPU_TESTS=1` to enforce required GPU
-prerequisites. See the [Triton parity matrix](eole/triton/README.md) for what
+PyTorch and CUDA build versions, and the GPU suite outcome. Mark single-GPU
+tests with `pytest.mark.gpu`. With `EOLE_REQUIRE_GPU_TESTS=1`, skips fail
+unless explicitly marked `gpu_optional` for hardware or backend constraints.
+Mark two-GPU tests with `pytest.mark.distributed` and add their node IDs
+to `tests/run_distributed_gpu.sh`. See the [Triton parity matrix](eole/triton/README.md) for what
 the kernel checks exercise and which cases require Blackwell.
 
 ### Run distributed GPU regressions

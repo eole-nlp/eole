@@ -2,6 +2,7 @@
 
 import unittest
 
+import pytest
 import torch
 import torch.nn.functional as F
 
@@ -52,6 +53,8 @@ class TestNativeFP4Config(unittest.TestCase):
             _tiny_decoder(expert_backend="native_fp4")
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(
     torch.version.cuda is not None and torch.cuda.is_available() and torch.cuda.get_device_capability()[0] == 12,
     "requires Blackwell CUDA native FP4 instructions",

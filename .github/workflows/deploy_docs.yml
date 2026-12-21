@@ -6,7 +6,9 @@ on: ["workflow_dispatch", "workflow_call"]
 jobs:
   build_and_deploy_docs:
     runs-on: ubuntu-22.04
-    permissions: write-all
+    timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
     - name: Checkout repo
       uses: actions/checkout@v7

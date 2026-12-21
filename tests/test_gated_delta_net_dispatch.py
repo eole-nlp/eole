@@ -5,6 +5,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 import torch.nn.functional as F
 
@@ -50,6 +51,7 @@ def non_cuda_devices():
 
 
 class TestGatedDeltaNetDispatch(unittest.TestCase):
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA unavailable")
     def test_cuda_prefill_passes_activation_by_keyword(self):
         # Mirror the standalone causal-conv1d API, whose fourth argument is seq_idx.
@@ -180,6 +182,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
                 actual = torch.cat([prefix] + [cached(x[:, i : i + 1]) for i in range(3, 7)], dim=1)
             torch.testing.assert_close(actual, expected, atol=2e-6, rtol=2e-5)
 
+    @pytest.mark.gpu
     def test_cpu_compile_does_not_launch_fla_norm(self):
         if not gdn._fla_rmsnorm_gated:
             self.skipTest("FLA norm unavailable")
@@ -199,6 +202,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
             self.assertTrue(torch.isfinite(x.grad).all())
             kernel.assert_not_called()
 
+    @pytest.mark.gpu
     def test_cpu_fla_norm_preserves_residual_and_prenorm_contract(self):
         if not gdn._fla_rmsnorm_gated:
             self.skipTest("FLA norm unavailable")
@@ -238,6 +242,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
                         self.assertTrue(torch.isfinite(x.grad).all())
                         self.assertTrue(torch.isfinite(gate.grad).all())
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA unavailable")
     def test_dispatch_follows_inputs_after_cpu_cuda_cpu_moves(self):
         with ExitStack() as stack:
@@ -284,6 +289,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
                     self.assertEqual(kernel.call_count, int(device == "cuda"))
                 self.assertEqual(set(layer.state_dict()), keys)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA unavailable")
     def test_real_cuda_fla_fullgraph_decode_preserves_caches(self):
         if not gdn._fla_rmsnorm_gated or gdn.chunk_gated_delta_rule is None:
@@ -307,6 +313,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
         torch.testing.assert_close(layer.conv_state, expected_conv)
         torch.testing.assert_close(layer.recurrent_state, expected_state, atol=1e-5, rtol=1e-4)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA unavailable")
     def test_real_cuda_fla_forward_backward_matches_cpu(self):
         if not gdn._fla_rmsnorm_gated or gdn.chunk_gated_delta_rule is None:

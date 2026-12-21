@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
@@ -94,6 +95,7 @@ def _check_tensor_parallel_graph(rank, port, scenario, directory):
         dist.destroy_process_group()
 
 
+@pytest.mark.distributed
 @unittest.skipUnless(
     torch.cuda.device_count() >= 2 and dist.is_available() and dist.is_nccl_available() and dist.is_gloo_available(),
     "requires two GPUs, NCCL and Gloo",

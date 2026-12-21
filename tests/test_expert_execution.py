@@ -4,6 +4,7 @@ import copy
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
+import pytest
 import torch
 from torch import nn
 from eole.modules.moe.moe import MoE
@@ -222,6 +223,7 @@ class TestExpertExecution(unittest.TestCase):
         finally:
             runtime.close()
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Hybrid overlap requires CUDA")
     def test_gpu_cpu_partition_matches_independent_expert_execution(self):
         model = tiny_moe()

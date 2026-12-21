@@ -114,20 +114,22 @@ class _EoleCometBase(Scorer):
 
         model_dir = _resolve_model_dir(self.model_name)
         model = self._load_model(model_dir)
-        self._validate_family(model)
+        try:
+            self._validate_family(model)
 
-        if model.requires_reference and (texts_refs is None or len(texts_refs) != len(preds)):
-            raise ValueError("This EOLE-COMET model requires references, but they were missing or malformed.")
+            if model.requires_reference and (texts_refs is None or len(texts_refs) != len(preds)):
+                raise ValueError("This EOLE-COMET model requires references, but they were missing or malformed.")
 
-        tokenizer = self._build_sp_transform(model, model_dir)
-        rows = build_segment_rows(preds, texts_srcs, texts_refs, tokenizer, model, encode_texts_fn=self._encode_texts)
+            tokenizer = self._build_sp_transform(model, model_dir)
+            rows = build_segment_rows(
+                preds, texts_srcs, texts_refs, tokenizer, model, encode_texts_fn=self._encode_texts
+            )
 
-        batch_size = max(1, int(getattr(self.config, "comet_batch_size", 64)))
-        all_scores = predict_scores_with_oom_retry(model, rows, batch_size)
-
-        del model
-        clear_gpu_cache()
-        return all_scores
+            batch_size = max(1, int(getattr(self.config, "comet_batch_size", 64)))
+            return predict_scores_with_oom_retry(model, rows, batch_size)
+        finally:
+            del model
+            clear_gpu_cache()
 
 
 @register_scorer(metric="EOLE-COMET")

@@ -133,6 +133,7 @@ def test_failure_on_later_rank_aborts_pending_request(crash):
         failing.close()
 
 
+@pytest.mark.distributed
 @pytest.mark.skipif(
     torch.cuda.device_count() < 2 or not torch.distributed.is_available() or not torch.distributed.is_nccl_available(),
     reason="requires two GPUs and NCCL",

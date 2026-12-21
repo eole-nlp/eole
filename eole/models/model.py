@@ -705,6 +705,7 @@ class EncoderDecoderModel(BaseModel):
             src_emb=src_emb,
             tgt_emb=tgt_emb,
             add_estimator=model_config.add_estimator,
+            estimator_type=model_config.estimator_type,
             hidden_size=model_config.decoder.hidden_size,
         )
         # from there, the base blocks exist, and the rest is done in the from_opt from base class
@@ -740,9 +741,11 @@ class EncoderDecoderModel(BaseModel):
                 in_estim2 = (dec_out * pad_mask2.unsqueeze(-1).float()).sum(dim=1) / pad_mask2.sum(
                     dim=1, keepdim=True
                 ).float()
-            elif self.estimator == "last_token":
+            elif self.estimator_type == "last_token":
                 # assumes left padding so -1 is the real last token (not eos)
                 in_estim2 = dec_out[:, -1, :]
+            else:
+                raise ValueError("Estimator type should be average or last token")
             estim = self.estimator(in_estim2.to(dec_out.dtype)).squeeze(-1)
         else:
             estim = None
@@ -1228,6 +1231,7 @@ class DecoderModel(MTPDraftingMixin, BaseModel):
             decoder=decoder,
             tgt_emb=tgt_emb,
             add_estimator=model_config.add_estimator,
+            estimator_type=model_config.estimator_type,
             hidden_size=model_config.decoder.hidden_size,
             mtp_heads=mtp_heads,
         )

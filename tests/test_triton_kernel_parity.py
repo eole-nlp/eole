@@ -7,6 +7,8 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+pytestmark = pytest.mark.gpu
+
 
 @pytest.fixture(autouse=True)
 def cuda_triton():
@@ -270,6 +272,7 @@ def require_blackwell():
         pytest.skip("requires Blackwell SM12x")
 
 
+@pytest.mark.gpu_optional
 def test_nvfp4_expert_gemv():
     from eole.triton.nvfp4_expert_gemv import project
 
@@ -286,6 +289,7 @@ def test_nvfp4_expert_gemv():
     check(project(x, (packed, scale, outer), ids, True), expected, atol=0.016)
 
 
+@pytest.mark.gpu_optional
 def test_nvfp4_moe():
     from eole.triton.nvfp4_moe import quantize_rows
     from tests.test_native_fp4_moe import reference_quantize

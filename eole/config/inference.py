@@ -34,7 +34,7 @@ class DecodingConfig(Config):
         "Restrict tokens to the most likely until the cumulated probability "
         "is over p. In range [0,1]. (https://arxiv.org/abs/1904.09751)",
         ge=0.0,
-        lte=1.0,
+        le=1.0,
     )
     temperature: float = Field(
         default=1.0,

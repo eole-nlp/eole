@@ -116,17 +116,23 @@ def test_convert_gated_residual_indexed_decoder(tmp_path, quantized):
         pytest.param(
             True,
             False,
-            marks=pytest.mark.skipif(
-                not torch.cuda.is_available() or not torch.cuda.is_bf16_supported(), reason="requires BF16 CUDA"
-            ),
+            marks=[
+                pytest.mark.gpu,
+                pytest.mark.skipif(
+                    not torch.cuda.is_available() or not torch.cuda.is_bf16_supported(), reason="requires BF16 CUDA"
+                ),
+            ],
         ),
         pytest.param(
             True,
             True,
-            marks=pytest.mark.skipif(
-                not torch.cuda.is_available() or torch.version.cuda is None or not torch.cuda.is_bf16_supported(),
-                reason="requires NVIDIA BF16 CUDA",
-            ),
+            marks=[
+                pytest.mark.gpu,
+                pytest.mark.skipif(
+                    not torch.cuda.is_available() or torch.version.cuda is None or not torch.cuda.is_bf16_supported(),
+                    reason="requires NVIDIA BF16 CUDA",
+                ),
+            ],
         ),
     ],
 )
@@ -266,7 +272,9 @@ def test_compact_indexed_positions_match_dense_mask():
     "device",
     [
         "cpu",
-        pytest.param("cuda", marks=pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")),
+        pytest.param(
+            "cuda", marks=[pytest.mark.gpu, pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")]
+        ),
     ],
 )
 @torch.inference_mode()

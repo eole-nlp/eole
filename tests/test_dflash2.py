@@ -5,6 +5,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import pytest
 import torch
 
 from eole.modules.speculation.dflash2 import (
@@ -50,6 +51,7 @@ class TestDFlash2(unittest.TestCase):
         expected = x * angle.cos() + torch.tensor([[[[-3.0, -4.0, 1.0, 2.0]]]]) * angle.sin()
         torch.testing.assert_close(apply_rotary(x, rotary_tables(torch.tensor([1]), 4, 10000.0, x.dtype)), expected)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Fused Q/K normalization requires CUDA")
     def test_fused_normalization_rope_preserves_fp32_math_and_rounding(self):
         for dtype in (torch.bfloat16, torch.float16):
@@ -158,6 +160,7 @@ class TestDFlash2(unittest.TestCase):
                 for actual, reference in zip(layer.self_attn.cache, expected):
                     torch.testing.assert_close(actual, reference, atol=0, rtol=0)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Drafter target lifetime checks require CUDA")
     def test_graph_rejects_changed_or_expired_target_before_replay(self):
         import gc
@@ -185,6 +188,7 @@ class TestDFlash2(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "target is no longer available"):
                 model.draft(torch.nn.Module(), torch.tensor([[4]], device="cuda"), 5, 7)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Fixed-buffer replay requires CUDA")
     def test_draft_graph_wraparound_partial_append_and_request_reset(self):
         import weakref
@@ -237,6 +241,7 @@ class TestDFlash2(unittest.TestCase):
                 self.assertIs(model._graph.graph, graph)
                 self.assertEqual(pointers, [buffer.data_ptr() for pair in model._context_kv for buffer in pair])
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Batched drafter RoPE requires CUDA")
     def test_batched_rope_matches_independent_rows(self):
         from eole.modules.speculation.dflash2 import Norm, normalize_rotary, rotary_tables
@@ -254,6 +259,7 @@ class TestDFlash2(unittest.TestCase):
                 ]
                 torch.testing.assert_close(actual, torch.cat(separate), atol=0, rtol=0)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Ring writes require CUDA")
     def test_arbitrary_block_ring_writes_preserve_uncommitted_slots(self):
         from eole.triton.dflash2 import put_kv, put_positions
@@ -287,6 +293,7 @@ class TestDFlash2(unittest.TestCase):
                     torch.testing.assert_close(kc, expected_k, atol=0, rtol=0)
                     torch.testing.assert_close(vc, expected_v, atol=0, rtol=0)
 
+    @pytest.mark.gpu
     @unittest.skipUnless(torch.cuda.is_available(), "Arbitrary-block graphs require CUDA")
     def test_arbitrary_block_graph_capture_and_replay(self):
         import weakref

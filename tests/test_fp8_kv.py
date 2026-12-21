@@ -4,11 +4,14 @@ import importlib.util
 import unittest
 from unittest.mock import patch
 
+import pytest
 import torch
 
 from eole.modules.attention.fp8_kv import configure_fp8_cache, fp8_kv_attention
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(
     torch.cuda.is_available() and importlib.util.find_spec("triton") and torch.cuda.get_device_capability() >= (8, 9),
     "requires FP8 CUDA and Triton",
@@ -71,6 +74,8 @@ class TestFP8KV(unittest.TestCase):
                         torch.testing.assert_close(result[row], ref[0].transpose(0, 1), atol=0.005, rtol=0.02)
 
 
+@pytest.mark.gpu
+@pytest.mark.gpu_optional
 @unittest.skipUnless(
     torch.cuda.is_available()
     and importlib.util.find_spec("flashinfer")

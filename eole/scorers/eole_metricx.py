@@ -88,32 +88,32 @@ class _EoleMetricXBase(Scorer):
 
         model_dir = _resolve_model_dir(self.model_name)
         model = self._load_model(model_dir)
-        self._validate_family(model)
+        try:
+            self._validate_family(model)
 
-        if self.input_mode == "reference" and (texts_refs is None or len(texts_refs) != len(preds)):
-            raise ValueError(f"{self.metric_name} requires references, but they were missing or malformed.")
+            if self.input_mode == "reference" and (texts_refs is None or len(texts_refs) != len(preds)):
+                raise ValueError(f"{self.metric_name} requires references, but they were missing or malformed.")
 
-        tokenizer = build_scorer_sentencepiece_transform(
-            model,
-            model_dir,
-            replace_newline_sentinel=getattr(self.config, "metricx_replace_newline_sentinel", True),
-        )
-        inputs = build_template_inputs(
-            texts_srcs,
-            preds,
-            texts_refs,
-            model.input_templates,
-            input_mode=self.input_mode,
-        )
-        input_ids = encode_scorer_inputs(inputs, tokenizer, model)
-        rows = [{"input_ids": ids} for ids in input_ids]
+            tokenizer = build_scorer_sentencepiece_transform(
+                model,
+                model_dir,
+                replace_newline_sentinel=getattr(self.config, "metricx_replace_newline_sentinel", True),
+            )
+            inputs = build_template_inputs(
+                texts_srcs,
+                preds,
+                texts_refs,
+                model.input_templates,
+                input_mode=self.input_mode,
+            )
+            input_ids = encode_scorer_inputs(inputs, tokenizer, model)
+            rows = [{"input_ids": ids} for ids in input_ids]
 
-        batch_size = max(1, int(getattr(self.config, "metricx_batch_size", 8)))
-        all_scores = predict_scores_with_oom_retry(model, rows, batch_size)
-
-        del model
-        clear_gpu_cache()
-        return all_scores
+            batch_size = max(1, int(getattr(self.config, "metricx_batch_size", 8)))
+            return predict_scores_with_oom_retry(model, rows, batch_size)
+        finally:
+            del model
+            clear_gpu_cache()
 
 
 @register_scorer(metric="EOLE-METRICX")
