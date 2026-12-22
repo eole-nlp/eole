@@ -82,6 +82,8 @@ The training stream uses the main process to avoid an extra worker-level
 stride over Hugging Face shards. Review dataset terms and check for benchmark
 overlap before using the model for evaluation.
 
+For supervised fine-tuning from a completed checkpoint, see [SFT.md](SFT.md).
+
 ## Resume a saved run
 
 From the same directory, choose a completed checkpoint and keep its adjacent

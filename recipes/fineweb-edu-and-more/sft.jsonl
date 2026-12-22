@@ -1,0 +1,4 @@
+{"messages":[{"role":"user","content":"What is two plus three?"},{"role":"assistant","content":"Five."},{"role":"user","content":"Double that."},{"role":"assistant","content":"Ten."}]}
+{"messages":[{"role":"system","content":"Answer briefly."},{"role":"user","content":"Which planet do we live on?"},{"role":"assistant","content":"Earth."}]}
+{"messages":[{"role":"user","content":"Name two primary colors of light."},{"role":"assistant","content":"Red and blue."}]}
+{"messages":[{"role":"user","content":"What is the capital of Japan?"},{"role":"assistant","content":"Tokyo."}]}
