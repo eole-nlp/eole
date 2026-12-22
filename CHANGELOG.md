@@ -2,7 +2,7 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
-## Unreleased
+## 0.7.3
 
 ### Upgrading from 0.7.2
 
@@ -18,6 +18,43 @@ This is just a centralised version of the Github automatically generated Release
   training. Earlier runs could compute gradients from incorrectly aligned
   token probabilities without the original prompt. Encoder-decoder REINFORCE
   and supervised decoder-only training are unaffected.
+
+### Python API
+
+- Use [TranslationPipeline](recipes/translation/python.md) for batch and
+  document translation, quality estimation and timed subtitles. Translation
+  supports data and tensor parallelism across GPUs.
+- Use [TrainingPipeline](recipes/wmt17/python.md) to start or resume training
+  and receive progress updates from local or distributed workers.
+
+### Training
+
+- Fixed RMSNorm initialization, estimator selection, SparseAdam parameter
+  selection for tied embeddings, CUDA gradient handling and MoE optimizer
+  bindings. OpenNMT config conversion now validates the generated YAML.
+- Distributed training synchronizes gradients even when ranks use different
+  experts. It preserves mixed gradient dtypes and reports worker failures.
+  Distributed gradient synchronization rejects sparse gradients.
+
+### Inference and serving
+
+- Predictions and scores retain input order across variable-size buckets and
+  distributed workers. Reusing an engine after scoring, cancellation or an error
+  no longer leaks request overrides into subsequent predictions.
+- [Configure traffic limits, timeouts and metrics](recipes/server/operations.md).
+  Native inference preserves model defaults when requests omit decoding options.
+- Gated DeltaNet multi-token verification follows single-token rounding more
+  closely. The [Qwen3.8 parity benchmark](benchmarks/parity/RESULTS.md#qwen38-mtp)
+  matched greedy token IDs on eight prompts. Some log probabilities still differ.
+
+### Installation and documentation
+
+- `eole[all]` now includes every optional dependency group. Use individual
+  extras for a smaller installation.
+- Work through the [annotated Transformer and Eole courses](docs/courses/README.md)
+  with executable examples and links to the implementation.
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.7.2...0.7.3)
 
 ## 0.7.2
 
