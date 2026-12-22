@@ -1,43 +1,65 @@
-# Pretrain a 350M hybrid language model on FineWeb-Edu and more
+# Pretrain a 350M hybrid language model on one GPU
 
-[pretrain.yaml](pretrain.yaml) trains a decoder from scratch on one BF16-capable
-CUDA GPU. Every fourth layer uses full attention. The other 12 layers use
-Gated DeltaNet. The model shares input and output embeddings and has
-349,710,296 trainable parameters. Only the tokenizer comes from Qwen3.8-27B.
+[pretrain.yaml](pretrain.yaml) trains a decoder from scratch on FineWeb-Edu,
+DCLM and Cosmopedia. Every fourth layer uses full attention. The other 12
+layers use Gated DeltaNet. Only the tokenizer comes from Qwen3.8-27B.
 
-## Run a short check first
+This is an experimental pretraining recipe. The short checks below exercise
+training, validation and checkpoint recovery. The full 106,812-step schedule
+has not been validated.
 
-Start at the repository root with CUDA PyTorch. Install the training extras
-and FLA kernels for Gated DeltaNet.
+## Prepare the tokenizer
+
+Start at the repository root with CUDA PyTorch and a BF16-capable GPU. Run
+the remaining commands from the recipe directory so the relative paths resolve.
 
 ```bash
 python -m pip install -e '.[train]' 'fla-core==0.6.0'
 cd recipes/fineweb-edu-and-more
-python prep_tokenizer_vocab.py --vocab-size 248320
-python smoke.py
+python prep_tokenizer_vocab.py
 ```
 
-The smoke test uses the full model and a few lines of local text. It runs two
-optimizer steps, checks all 32 residual RMSNorm weights in the checkpoint,
-and removes its temporary directory. Allow 4 GB of temporary disk space.
-Run `python smoke.py --full-length` to check memory on long local documents
-with the same token limit and gradient accumulation as pretraining. Both
-modes report peak PyTorch GPU allocations. On a single RTX 5090 with
-PyTorch 2.15 and fla-core 0.6.0, the full-length check peaked at 17.74 GiB
-allocated by PyTorch. Total device memory use can be higher.
+The [setup script](prep_tokenizer_vocab.py) downloads only the
+[pinned tokenizer](https://huggingface.co/Qwen/Qwen3.8-27B/blob/37561816e66b5b9153b1b64c10968c18c1e6f4a0/tokenizer.json),
+checks its SHA-256 digest and writes `tokenizer.json` and `vocab.txt`.
+For offline setup, supply the same file with `--tokenizer-json /path/to/tokenizer.json`.
 
-For offline use, add `--tokenizer-json /path/to/tokenizer.json` to the vocabulary
-command and replace `huggingface_model` with `path: /path/to/tokenizer.json`
-under `transforms_configs.huggingface_tokenize`. Use the same file for both.
-The transform supplies integer IDs directly. The vocabulary preserves 248,077
-tokenizer entries and fills unused slots up to 248,320. Keep EOS (248044)
-separate from padding (248063) so the loss includes the end of each document.
+The transform emits integer IDs directly. The vocabulary preserves all 248,077
+tokenizer IDs and pads to 248,320 entries. EOS (248044) differs from padding
+(248063) so the training loss includes the end of each document. Keep both
+files with the recipe when resuming or moving a checkpoint.
 
-## Stream the training mix
+The shared embedding and output projection account for 190,709,760 of the
+349,710,296 parameters. This configuration is a baseline for comparing
+tokenizers and backbone sizes.
 
-Run `eole train -c pretrain.yaml` from this directory. The datasets library
-streams the train split of each source and may cache metadata. Check source
-terms and filter benchmark overlaps before using the model for evaluation.
+## Check the setup
+
+Each command uses the full model, writes to a temporary directory and removes
+the checkpoints on exit. Allow at least 6 GiB of temporary disk space plus
+space for dataset and kernel caches.
+
+| Command | What it checks |
+| --- | --- |
+| `python smoke.py` | Train two steps on short local text, restore the model and optimizer, run steps 3 and 4 and check all 32 residual RMSNorm weights. |
+| `python smoke.py --full-length` | Repeat the local test with 16 microbatches of 4,096 tokens per update to check memory use. |
+| `python smoke.py --stream` | Run 20 updates on the three real training streams with one microbatch per step, save at steps 10 and 20 and validate on WikiText. Requires network access. |
+
+The local tests need no network after setup. The streamed test reduces the
+bucket sizes and warmup and reads the entire validation corpus, which can take
+longer than the training steps. Its perplexity checks the validation path and
+is too early to assess model quality.
+
+## Run pretraining
+
+```bash
+eole train -c pretrain.yaml
+```
+
+Use a fresh `training.model_path`. The recipe uses BF16 parameters, AdamW,
+cosine decay and 1,500 warmup steps. It validates every 1,000 updates and saves
+every 5,000 updates, retaining the latest three checkpoints. Monitor training
+in `tensorboard/fineweb_edu_and_more`.
 
 | Source | Configuration | Document sampling weight |
 | --- | --- | ---: |
@@ -46,47 +68,33 @@ terms and filter benchmark overlaps before using the model for evaluation.
 | SmolLM corpus | cosmopedia-v2 | 2 |
 | WikiText | wikitext-2-raw-v1 | Validation only |
 
-For a shorter streaming trial, copy the YAML, choose a fresh `model_path`,
-change FineWeb-Edu to `sample-10BT`, and set `train_steps: 20`,
-`warmup_steps: 2`, `accum_count: [1]` and top-level `report_every: 1`.
-Reduce the initial bucket size for a faster first batch. Validation reads the
-WikiText train split at every validation interval.
+Eole streams the train split of each source, including WikiText for validation.
+The training stream uses the main process to avoid an extra worker-level
+stride over Hugging Face shards. Review dataset terms and check for benchmark
+overlap before using the model for evaluation.
 
-The full schedule uses BF16 parameters, AdamW, cosine decay and 1,500 warmup
-steps. At 4,096 tokens per microbatch and 16 microbatches per update, 106,812
-steps give a nominal budget of 7 billion tokens. Documents are truncated
-without packing. Monitor actual token counts because batch sizes vary.
-If memory runs short, lower tokenizer `max_length`, `batch_size` and
-`valid_batch_size` together. Keep `batch_size_multiple: 1`. The default
-retention is three checkpoints. Use a fresh directory for this model because
-weights from the earlier 941M architecture have different shapes.
+At 4,096 tokens per microbatch and 16 microbatches per update, the schedule
+has a nominal budget of 7 billion tokens. Documents are truncated without
+packing. Actual token counts depend on document lengths and batch utilization.
+If memory runs short, reduce tokenizer `max_length`, `batch_size` and
+`valid_batch_size` together. Keep `batch_size_multiple: 1`.
 
-## Initialization and resume
+## Resume a saved run
 
-The model uses Gemma RMSNorm, including query and key normalization.
-Its stored weight starts at zero because the forward pass multiplies by
-`1 + weight`. Ordinary RMSNorm starts at one. Both give a unit scale.
-Eole's normal and Xavier initializers leave these one-dimensional weights
-alone. Loading a checkpoint restores the learned scales. A checkpoint that
-already contains invalid weights needs a fresh start or an earlier good save.
+From the same directory, choose an existing step and use the original config.
 
-## Experimental math stage
+```python
+from eole import TrainingPipeline
 
-Keep [rl_math.yaml](rl_math.yaml) and [the reward scorer](math_verify_scorer.py)
-as a draft. **Do not use this stage for training yet.** The proposed experiment
-uses REINFORCE on OpenR1 math problems with a frozen reference model. It
-requires a fresh optimizer and both checkpoint paths set to the same pretraining step.
+pipeline = TrainingPipeline.from_yaml("pretrain.yaml")
+pipeline.resume("model_fineweb_edu_and_more_350m/step_5000")
+```
 
-Three issues need verification or changes in decoder-only RL before running it.
+The step target is absolute. Resume restores the model and optimizer. The
+stream can replay examples because the checkpoint does not record an exact
+position in the remote datasets. Checkpoints from the earlier 941M architecture
+have incompatible shapes.
 
-- The paired training batch includes the answer in the decoder input. Rollouts
-  must see only the prompt, with the reference kept separately for scoring.
-- Policy and reference log probabilities must condition on the prompt and
-  preceding generated tokens. The current trainer passes the sampled sequence
-  alone for decoder-only models.
-- The configured HF tokenizer does not apply `src_suffix`. Include the answer
-  instruction before tokenization and check decoded examples.
-
-The scorer compares extracted answer strings and decimal values. It cannot
-establish symbolic equivalence, and its last-number fallback can reward an
-intermediate calculation.
+Gemma RMSNorm stores its initial scale as zero and applies `1 + weight`.
+Ordinary RMSNorm stores one. Both start with unit effective scale. Initialization
+does not repair invalid weights in an existing checkpoint.

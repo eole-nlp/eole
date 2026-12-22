@@ -22,8 +22,7 @@ decoder_start_token: "" # no BOS prepended (matches the Qwen3.8 converted config
 transforms: [huggingface_tokenize]
 transforms_configs:
   huggingface_tokenize:
-    # downloads only the tokenizer (~20 MB); or use path: /local/tokenizer.json
-    huggingface_model: "Qwen/Qwen3.8-27B"
+    path: tokenizer.json # prepared alongside vocab.txt by prep_tokenizer_vocab.py
     max_length: 4096 # truncate long documents to the training sequence length
 
 # --- streamed data mix ------------------------------------------------------
@@ -68,8 +67,7 @@ training:
   bucket_size: 10000
   bucket_size_init: 2000
   bucket_size_increment: 2000
-  num_workers: 2 # HF streaming shards are split across workers
-  prefetch_factor: 4
+  num_workers: 0 # Let HF iterate each stream once without additional worker striding.
 
   # --- compute ---
   compute_dtype: "bf16"
