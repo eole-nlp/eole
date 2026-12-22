@@ -178,7 +178,7 @@ uses PyTorch 2.15.0 with CUDA 13.2.1. See the [changelog](CHANGELOG.md#072) for 
   greedy text serving with optional MTP, DFlash2, and FP8 target KV.
 - **Evaluation:** BLEU, chrF, TER, perplexity, native COMET/KIWI/XCOMET and MetricX
   scorers, custom scorer modules, and scorer-based early stopping.
-- **Reinforcement learning:** On-policy REINFORCE with registered scorer rewards,
+- **Reinforcement learning:** [REINFORCE](recipes/rl/README.md) for encoder-decoder models with registered scorer rewards,
   batch-mean baselines, and an optional frozen reference-model KL penalty.
   DPO, GRPO, and PPO are planned, not implemented.
 

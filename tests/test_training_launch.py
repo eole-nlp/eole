@@ -18,6 +18,29 @@ def job(world_size, ranks, mode="data_parallel"):
     )
 
 
+def test_decoder_only_reinforce_rejected_before_training():
+    from eole.training.trainer_rl import RLTrainer
+
+    with pytest.raises(NotImplementedError, match="Decoder-only REINFORCE"):
+        RLTrainer(
+            model=SimpleNamespace(is_decoder_only=True),
+            train_loss=None,
+            valid_loss=None,
+            scoring_preparator=None,
+            valid_scorers={},
+            optim=None,
+            config=None,
+            n_gpu=0,
+            gpu_rank=0,
+            with_align=False,
+            rl_loss_compute=None,
+            reward_scorers={},
+            rl_reward_metric="BLEU",
+            vocabs={},
+            model_config=None,
+        )
+
+
 def test_trainer_compatibility():
     from eole.trainer import Trainer
     from eole.training.trainer import Trainer as Implementation

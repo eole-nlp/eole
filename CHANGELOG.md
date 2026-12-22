@@ -2,6 +2,23 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
+## Unreleased
+
+### Upgrading from 0.7.2
+
+- Full checkpoints now include frozen weights, so saves can grow when you
+  freeze layers. LoRA adapter-only saves are unchanged.
+- Strict loading reports missing required tensors and unexpected keys across
+  all shards. If an older checkpoint omitted frozen weights, restore those
+  tensors from the exact base checkpoint used for training before resuming.
+  Keep the trained tensors from your fine-tune and verify the reconstructed
+  checkpoint with strict loading. Passing `strict=False` to the loader skips
+  key checks but cannot recover missing weights.
+- [REINFORCE](recipes/rl/README.md) now rejects decoder-only models before
+  training. Earlier runs could compute gradients from incorrectly aligned
+  token probabilities without the original prompt. Encoder-decoder REINFORCE
+  and supervised decoder-only training are unaffected.
+
 ## 0.7.2
 
 ### Speech recognition

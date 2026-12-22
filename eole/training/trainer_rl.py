@@ -64,6 +64,11 @@ class RLTrainer(Trainer):
         model_saver=None,
         earlystopper=None,
     ):
+        if model.is_decoder_only:
+            raise NotImplementedError(
+                "Decoder-only REINFORCE is disabled because rollout log probabilities omit the prompt "
+                "and can score the wrong token. Use an encoder-decoder model or unset training.rl_algorithm."
+            )
         super().__init__(
             model=model,
             train_loss=train_loss,
