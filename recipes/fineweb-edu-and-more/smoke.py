@@ -39,7 +39,7 @@ def residual_scales(checkpoint):
             for name in f.keys()
             if name.endswith(("input_layernorm.weight", "post_attention_layernorm.weight"))
         }
-    if len(scales) != 32:
+    if len(scales) != 40:
         raise RuntimeError(f"Expected two residual norms per layer, found {len(scales)} in total")
     for name, weight in scales.items():
         if not torch.isfinite(weight).all() or not weight.count_nonzero():
@@ -72,7 +72,7 @@ def local_trial(config, corpus, full_length):
     after = residual_scales(result.checkpoint)
     if all(torch.equal(before[name], after[name]) for name in before):
         raise RuntimeError("No residual scales changed after resuming")
-    print("Resumed at step 3, completed step 4 and verified all 32 residual RMSNorm weights.")
+    print("Resumed at step 3, completed step 4 and verified all 40 residual RMSNorm weights.")
 
 
 def main():

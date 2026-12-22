@@ -1,7 +1,7 @@
 # Single-GPU pretraining on streamed text. See README.md for setup and smoke testing.
-# 350M parameters, 12 Gated DeltaNet layers and 4 full-attention layers.
+# 350M parameters, 15 Gated DeltaNet layers and 5 full-attention layers.
 seed: 42
-report_every: 100
+report_every: 10
 skip_empty_level: silent
 tensorboard: true
 tensorboard_log_dir: tensorboard/fineweb_edu_and_more
@@ -10,28 +10,25 @@ tensorboard_log_dir: tensorboard/fineweb_edu_and_more
 # Preserve tokenizer IDs. Padding must differ from EOS because loss ignores padding.
 share_vocab: true
 src_vocab: vocab.txt
-src_vocab_size: 248320
-tgt_vocab_size: 248320
+src_vocab_size: 49152
+tgt_vocab_size: 49152
 vocab_size_multiple: 8
-unk_token: "<|endoftext|>"
-pad_token: "<|fim_pad|>"
-bos_token: "<|endoftext|>"
-eos_token: "<|endoftext|>" # document separator, like Qwen3.5-0.8B/2B/4B base models
-decoder_start_token: "" # no BOS prepended (matches the Qwen3.8 converted config)
+unk_token: "<|unk|>"
+pad_token: "<|pad|>"
+bos_token: "<|bos|>"
+eos_token: "<|endoftext|>" # document separator
+decoder_start_token: "" # no BOS
 
 transforms: [huggingface_tokenize]
 transforms_configs:
   huggingface_tokenize:
     path: tokenizer.json # prepared alongside vocab.txt by prep_tokenizer_vocab.py
-    max_length: 4096 # truncate long documents to the training sequence length
+    max_length: 4096 # validation and smoke tests
 
 # --- streamed data mix ------------------------------------------------------
 # hf:// syntax: hf://<org>/<dataset>[/<config>]/<field> — split is always "train".
 data:
   fineweb_edu:
-    # ~100B tokens of educational web text (score >= 3). For a quick smoke run
-    # use sample-10BT; for a long run use the default (full) config or
-    # HuggingFaceFW/fineweb-edu-score-2.
     path_src: "hf://HuggingFaceFW/fineweb-edu/sample-100BT/text"
     weight: 8
   dclm:
@@ -39,8 +36,6 @@ data:
     path_src: "hf://mlfoundations/dclm-baseline-1.0-parquet/text"
     weight: 4
   cosmopedia:
-    # synthetic textbook-style data (Phi-style). Alternatives:
-    # hf://HuggingFaceTB/cosmopedia/auto_math_text/text (math textbooks)
     path_src: "hf://HuggingFaceTB/smollm-corpus/cosmopedia-v2/text"
     weight: 2
   valid:
@@ -49,10 +44,10 @@ data:
     path_src: "hf://Salesforce/wikitext/wikitext-2-raw-v1/text"
 
 training:
-  model_path: model_fineweb_edu_and_more_350m
-  # Nominal budget of 7B tokens. Monitor actual token counts for variable-length batches.
+  model_path: model_fineweb_350m_49k
+  # train.py packs 7B targets and shortens the final update.
   train_steps: 106812
-  save_checkpoint_steps: 5000
+  save_checkpoint_steps: 500
   keep_checkpoint: 3
   valid_steps: 1000
 
@@ -94,12 +89,12 @@ training:
 
 model:
   architecture: "transformer_lm"
-  layers: 16
-  hidden_size: 768
+  layers: 20
+  hidden_size: 1024
   heads: 8
   heads_kv: 2
   head_dim: 128
-  transformer_ff: 2944
+  transformer_ff: 3584
   mlp_activation_fn: "gated-silu"
   layer_norm: "gemma-rms"
   norm_eps: 1e-6
@@ -118,19 +113,20 @@ model:
     # inert for text-only input (VL position ids); kept for Qwen3.8 parity
     xdrope_section: [11, 11, 10]
   embeddings:
-    word_vec_size: 768
+    word_vec_size: 1024
     position_encoding_type: "Rotary"
   decoder:
     decoder_type: "transformer"
-    # [linear, linear, linear, full] x 4 — Qwen3.8-27B uses the same pattern x 16
+    # [linear, linear, linear, full] x 5
     layer_types:
       [linear_attention, linear_attention, linear_attention, full_attention,
        linear_attention, linear_attention, linear_attention, full_attention,
        linear_attention, linear_attention, linear_attention, full_attention,
+       linear_attention, linear_attention, linear_attention, full_attention,
        linear_attention, linear_attention, linear_attention, full_attention]
-    # Three value heads per key head.
-    linear_num_key_heads: 3
-    linear_num_value_heads: 9
+    # Two value heads per key head.
+    linear_num_key_heads: 4
+    linear_num_value_heads: 8
     linear_key_head_dim: 128
     linear_value_head_dim: 128
     linear_conv_kernel_dim: 4
