@@ -139,8 +139,8 @@ Stopping preserves completed downloads, verified models and compatible compiler
 caches, so resuming avoids preparing everything again. Inference may still warm
 up again. It is useful for another session, but unnecessary for a finished test.
 
-For reference, the 250 GB test Volume disk was quoted at **$0.069/hour while
-stopped (about $1.67/day)**. Prices can change: check RunPod's current price and
+For reference, the 250 GB test Volume disk was quoted at **USD 0.069/hour while
+stopped (about USD 1.67/day)**. Prices can change: check RunPod's current price and
 the final confirmation dialog. Termination cannot be undone. Separately created
 network volumes have their own lifecycle and remain billable until deleted
 separately; the quick start above uses an attached **Volume disk**.
