@@ -132,16 +132,16 @@ class TestStreamingSettingsRestoration(unittest.IsolatedAsyncioTestCase):
         for disconnect in (False, True):
             with self.subTest(disconnect=disconnect), ThreadPoolExecutor(1) as pool:
                 engine = InferenceEnginePY.__new__(InferenceEnginePY)
-                engine.config = SimpleNamespace(world_size=1)
+                engine.config = SimpleNamespace(world_size=1, attn_debug=False, align_debug=False)
                 engine.vocabs = {"tgt": SimpleNamespace(ids_to_tokens=["hello", "<eos>"])}
                 engine.transform_pipe = None
                 engine.logger = Mock()
                 engine._thread_pool = pool
                 engine.predictor = SimpleNamespace(model=Mock(), _tgt_eos_idx=[1], max_length=50)
-                engine._build_inference_iterator = lambda **kwargs: iter([])
+                engine._build_inference_iterator = lambda **kwargs: SimpleNamespace(transforms={})
 
-                def predict(_iterator, settings, streamer):
-                    engine.predictor.max_length = settings["max_length"]
+                def predict(*args, streamer):
+                    self.assertEqual(engine.predictor.max_length, 7)
                     streamer.put([0])
                     if disconnect:
                         if not streamer.cancel_event.wait(2):
@@ -149,7 +149,8 @@ class TestStreamingSettingsRestoration(unittest.IsolatedAsyncioTestCase):
                         raise GenerationCancelled()
                     streamer.end()
 
-                engine._predict = predict
+                engine.predictor.update_settings = vars(engine.predictor).update
+                engine.predictor._predict = predict
                 async with inference_stream(engine, "hello", {"max_length": 7}) as chunks:
                     if disconnect:
                         async for _ in chunks:

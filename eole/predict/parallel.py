@@ -10,6 +10,7 @@ import torch
 from eole.constants import CorpusTask, InferenceConstants as Command
 from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
 from eole.predict import build_predictor
+from eole.predict.inference import request_settings
 from eole.transforms import get_transforms_cls, make_transforms
 from eole.utils.distributed import cleanup_distributed, multi_init
 from eole.utils.logging import init_logger, logger
@@ -213,7 +214,6 @@ class InferenceWorker:
         scoring = command in (Command.SCORE_LIST, Command.SCORE_FILE)
         if not scoring and command not in (Command.INFER_LIST, Command.INFER_FILE):
             raise RuntimeError(f"Unknown inference command: {command}")
-        self.predictor.update_settings(**(settings or {}))
         if isinstance(source, list) and not source:
             return ([] if scoring else ([], [], [])), False
         infer_iter = build_dynamic_dataset_iter(
@@ -227,17 +227,16 @@ class InferenceWorker:
             offset=self.offset,
             stride=self.stride,
         )
-        if scoring:
-            self.predictor.with_scores = True
-            self.predictor.return_gold_log_probs = True
-            return self.predictor._score(infer_iter), False
-        result = self.predictor._predict(
-            infer_iter,
-            infer_iter.transforms,
-            self.config.attn_debug,
-            self.config.align_debug,
-        )
-        return result, getattr(self.predictor, "output_limit_reached", False)
+        with request_settings(self.predictor, settings, scoring=scoring):
+            if scoring:
+                return self.predictor._score(infer_iter), False
+            result = self.predictor._predict(
+                infer_iter,
+                infer_iter.transforms,
+                self.config.attn_debug,
+                self.config.align_debug,
+            )
+            return result, getattr(self.predictor, "output_limit_reached", False)
 
 
 def spawned_infer(config, device_id: int, connection):

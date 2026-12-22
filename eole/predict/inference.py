@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 import torch
@@ -314,6 +315,32 @@ class _RunTotals:
         self.words += bucket.words
         self.gold_score += bucket.gold_score
         self.gold_words += bucket.gold_words
+
+
+@contextmanager
+def request_settings(predictor, settings, *, scoring=False):
+    """Scope overrides to one call on the engine's serialized inference worker."""
+    # Audio predictors also derive prefixes and search options from overrides.
+    # Record only attributes rebound during setup, keeping decode metrics and caches.
+    state = vars(predictor)
+    before = state.copy()
+    missing = object()
+    try:
+        try:
+            predictor.update_settings(**(settings or {}))
+            if scoring:
+                predictor.with_scores = True
+                predictor.return_gold_log_probs = True
+        finally:
+            previous = {k: before.get(k, missing) for k, v in state.items() if before.get(k, missing) is not v}
+            del before
+        yield
+    finally:
+        for key, value in previous.items():
+            if value is missing:
+                state.pop(key, None)
+            else:
+                state[key] = value
 
 
 class Inference(object):
