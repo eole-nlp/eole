@@ -91,3 +91,14 @@ def test_sft_rejects_mismatched_vocab_and_legacy_mask(tmp_path):
     transform.full_config.training = SimpleNamespace(zero_out_prompt_loss=True)
     with pytest.raises(ValueError, match="zero_out_prompt_loss"):
         transform.warm_up(VOCABS)
+
+
+def test_sft_inherits_unlimited_context_unless_configured(tmp_path):
+    transform = make_transform(tmp_path, max_completion_length=1)
+    assert transform.config.max_length is None
+    messages = [dict(role="user", content="question " * 4100), dict(role="assistant", content="answer other")]
+    item = example(transform, messages=messages)
+    assert len(item["src"]["src_ids"]) > 4096
+    assert item["tgt"]["tgt_ids"][-1] == VOCAB["answer"]
+    with pytest.raises(ValueError, match="at least 2"):
+        SFTConfig(max_length=1)

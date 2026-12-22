@@ -3,7 +3,7 @@
 import json
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 
 from eole.transforms import register_transform
 from eole.transforms.tokenize_id import HuggingfaceTokenizer, HuggingfaceTokenizerConfig
@@ -11,8 +11,14 @@ from eole.transforms.tokenize_id import HuggingfaceTokenizer, HuggingfaceTokeniz
 
 class SFTConfig(HuggingfaceTokenizerConfig):
     loss_on: Literal["full", "completion", "assistant"] = "assistant"
-    max_length: int = Field(default=4096, ge=2)
     max_completion_length: int | None = Field(default=None, ge=1)
+
+    @field_validator("max_length")
+    @classmethod
+    def validate_context_length(cls, value):
+        if value is not None and value < 2:
+            raise ValueError("SFT max_length must be at least 2")
+        return value
 
 
 @register_transform(name="sft_tokenize")
@@ -84,7 +90,7 @@ class SFTTokenizer(HuggingfaceTokenizer):
                     header.extend(self.encode("assistant:"))
                 ids.extend(header)
                 mask.extend([full] * len(header))
-        limit = self.config.max_length
+        limit = self.config.max_length or len(ids)
         if infer:
             if expected != "assistant":
                 raise ValueError("Inference requires a final user message")
