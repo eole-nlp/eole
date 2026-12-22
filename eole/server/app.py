@@ -203,10 +203,7 @@ class AppRoutes:
             inputs = request.messages
         model_id = request.model
         require_model(self.server, model_id)
-        # automatically grab anything that is not model/inputs
-        # (we could probably rely on pydantic model once properly implemented)
-        non_settings_keys = ["inputs", "messages", "model"]
-        settings = {k: v for k, v in request.model_dump().items() if k not in non_settings_keys}
+        settings = request.model_dump(exclude_unset=True, exclude={"model", "inputs", "messages"})
 
         await self.server.maybe_load_model(model_id)
         scores, preds = await self.server.models[model_id].infer_async(

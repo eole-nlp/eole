@@ -13,6 +13,7 @@ from eole.utils.logging import init_logger
 from eole.utils.misc import configure_cuda_backends
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe
 from eole.predict import build_predictor
+from eole.predict.inference import request_settings
 
 
 class InferenceEngine:
@@ -302,32 +303,23 @@ class InferenceEnginePY(InferenceEngine):
         self, infer_iter, settings: Optional[Dict[str, Any]] = None, streamer=None
     ) -> Tuple[List[List[float]], Optional[List[List[float]]], List[List[str]]]:
         """Run prediction on inference iterator."""
-        settings = settings or {}
         if getattr(self, "continuous", None) is not None:
             raise ValueError("This engine is reserved for continuous Responses serving")
-        self.predictor.update_settings(**settings)
-
-        scores, estims, preds = self.predictor._predict(
-            infer_iter,
-            infer_iter.transforms,
-            self.config.attn_debug,
-            self.config.align_debug,
-            streamer=streamer,
-        )
-
-        return scores, estims, preds
+        with request_settings(self.predictor, settings):
+            return self.predictor._predict(
+                infer_iter,
+                infer_iter.transforms,
+                self.config.attn_debug,
+                self.config.align_debug,
+                streamer=streamer,
+            )
 
     def _score(self, infer_iter, settings: Optional[Dict[str, Any]] = None):
         """Run scoring on inference iterator."""
         if getattr(self, "continuous", None) is not None:
             raise ValueError("This engine is reserved for continuous Responses serving")
-        settings = settings or {}
-        self.predictor.update_settings(**settings)
-
-        self.predictor.with_scores = True
-        self.predictor.return_gold_log_probs = True
-
-        return self.predictor._score(infer_iter)
+        with request_settings(self.predictor, settings, scoring=True):
+            return self.predictor._score(infer_iter)
 
     def infer_list_stream(
         self,
@@ -397,11 +389,6 @@ class InferenceEnginePY(InferenceEngine):
 
         def _run_inference():
             started = perf_counter()
-            previous_settings = (
-                {key: getattr(self.predictor, key) for key in (settings or {}) if hasattr(self.predictor, key)}
-                if cancel_event is not None
-                else {}
-            )
             self.predictor.decode_timings = []
             self.predictor.warmup_time = []
             self.predictor._speculative_drafted_tokens = 0
@@ -460,9 +447,6 @@ class InferenceEnginePY(InferenceEngine):
                             getattr(self.predictor, "_speculative_accepted_tokens", 0) / drafted if drafted else None
                         ),
                     )
-
-                for key, value in previous_settings.items():
-                    setattr(self.predictor, key, value)
 
         future = self._thread_pool.submit(_run_inference)
 

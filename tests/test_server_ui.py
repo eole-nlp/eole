@@ -192,15 +192,15 @@ class TestWorkerMetrics(unittest.TestCase):
         from eole.inference_engine import InferenceEnginePY
 
         engine = InferenceEnginePY.__new__(InferenceEnginePY)
-        engine.config = SimpleNamespace(world_size=1)
+        engine.config = SimpleNamespace(world_size=1, attn_debug=False, align_debug=False)
         engine.predictor = SimpleNamespace(top_k=1, _tgt_eos_idx=[99])
         engine.vocabs = {"tgt": SimpleNamespace(ids_to_tokens={1: "hello", 2: " world"})}
         engine.transform_pipe = None
-        engine._build_inference_iterator = lambda src: None
+        engine._build_inference_iterator = lambda src: SimpleNamespace(transforms={})
         engine.logger = Mock()
 
-        def predict(iterator, settings, streamer):
-            engine.predictor.top_k = settings["top_k"]
+        def predict(*args, streamer):
+            self.assertEqual(engine.predictor.top_k, 40)
             streamer.put([1])
             streamer.put([2])
             engine.predictor.decode_timings = [(1, 0.01)]
@@ -209,7 +209,8 @@ class TestWorkerMetrics(unittest.TestCase):
             engine.predictor._speculative_accepted_tokens = 4 if method != "off" else 0
             streamer.end()
 
-        engine._predict = predict
+        engine.predictor.update_settings = vars(engine.predictor).update
+        engine.predictor._predict = predict
         with ThreadPoolExecutor(max_workers=1) as pool:
             engine._thread_pool = pool
             for method in ("mtp", "dflash2", "off"):

@@ -74,16 +74,25 @@ def test_worker_partition_and_settings(command, monkeypatch):
     build = Mock()
     monkeypatch.setattr("eole.predict.parallel.build_dynamic_dataset_iter", build)
     worker = InferenceWorker(SimpleNamespace(attn_debug=False, align_debug=False), 1)
-    worker.predictor = Mock()
+    worker.predictor = Mock(max_length=50, return_gold_log_probs=False)
+    worker.predictor.update_settings.side_effect = vars(worker.predictor).update
+
+    def score(iterator):
+        assert worker.predictor.return_gold_log_probs and worker.predictor.with_scores
+        assert worker.predictor.max_length == 11
+        return []
+
+    worker.predictor._score.side_effect = score
     worker.offset, worker.stride = 1, 2
     source = ["a", "b", "c"] if command in (Command.SCORE_LIST, Command.INFER_LIST) else "file"
     worker.run(command, source, {"max_length": 11})
     worker.predictor.update_settings.assert_called_once_with(max_length=11)
+    assert worker.predictor.max_length == 50
     kwargs = build.call_args.kwargs
     assert (kwargs["src"], kwargs["offset"], kwargs["stride"]) == (source, 1, 2)
     if command in (Command.SCORE_LIST, Command.SCORE_FILE):
         assert kwargs["tgt"] == source
-        assert worker.predictor.return_gold_log_probs is True
+        assert worker.predictor.return_gold_log_probs is False
     else:
         assert kwargs["tgt"] is None
 
@@ -185,6 +194,7 @@ def test_two_gpu_inference(mode, tmp_path):
                 assert engine.infer_list([]) == ([], [], [])
                 assert not engine.output_limit_reached
                 assert engine.score_list([]) == []
+                assert engine.infer_list(rows)[2] == predictions
                 processes = list(engine._parallel.processes)
                 processes[1].kill()
                 processes[1].join(5)
