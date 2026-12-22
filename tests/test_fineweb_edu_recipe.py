@@ -40,7 +40,8 @@ def test_packed_target_budget(monkeypatch):
     training = config["training"]
     assert config["src_vocab_size"] == config["tgt_vocab_size"] == 49152
     assert config["model"]["layers"] == len(config["model"]["decoder"]["layer_types"]) == 20
-    step_size = training["batch_size"] * training["accum_count"][0]
+    step_size = 65536
+    assert (step_size + training["batch_size"] - 1) // training["batch_size"] == training["accum_count"][0]
     assert divmod(recipe["TARGETS"], step_size) == (training["train_steps"] - 1, 34304)
     stream = recipe["PackedStream"].__new__(recipe["PackedStream"])
     stream.pending = list(range(1, 11))
@@ -68,3 +69,23 @@ def test_resume_preserves_unread_cursors(monkeypatch, tmp_path):
     assert state["sources"] == stream.restored_cursors
     assert state["pending"] == [3, 4]
     assert state["position"] == 12
+
+
+@pytest.mark.parametrize("sequences", [1, 2, 3, 4])
+def test_microbatch_windows_and_final_update(monkeypatch, sequences):
+    monkeypatch.syspath_prepend(str(RECIPE))
+    recipe = runpy.run_path(str(RECIPE / "train.py"))
+    stream = recipe["PackedStream"].__new__(recipe["PackedStream"])
+    stream.position = 0
+    stream.pending = list(range(1, 103))
+    batches = [b for b, _ in stream.batches(4, 101, 4 * sequences, 64, device="cpu")]
+    first = (16 + sequences - 1) // sequences
+    assert sum(b["tgt"].numel() for b in batches[:first]) == 64
+    assert [t for b in batches for t in b["tgt"].flatten().tolist()] == list(range(2, 103))
+    for batch in batches:
+        rows, length = batch["src"].shape
+        assert rows <= sequences and length <= 4
+        assert batch["srclen"].tolist() == [length] * rows
+        assert (batch["src"] + 1).equal(batch["tgt"])
+    assert batches[-1]["tgt"].shape == (1, 1)
+    assert stream.position == 101

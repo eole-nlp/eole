@@ -23,7 +23,7 @@ transforms: [huggingface_tokenize]
 transforms_configs:
   huggingface_tokenize:
     path: tokenizer.json # prepared alongside vocab.txt by prep_tokenizer_vocab.py
-    max_length: 4096 # validation and smoke tests
+    max_length: 4096 # context length for each independent sequence
 
 # --- streamed data mix ------------------------------------------------------
 # hf:// syntax: hf://<org>/<dataset>[/<config>]/<field> — split is always "train".
@@ -51,12 +51,12 @@ training:
   keep_checkpoint: 3
   valid_steps: 1000
 
-  # Reduce batch_size, valid_batch_size and tokenizer max_length together if memory is tight.
+  # Up to three 4096-token sequences per microbatch. The sixth has one sequence.
   # Keep batch_size_multiple at 1 to avoid inflating the number of sequences.
   batch_type: tokens
-  batch_size: 4096
+  batch_size: 12288
   valid_batch_size: 4096
-  accum_count: [16]
+  accum_count: [6]
   accum_steps: [0]
   batch_size_multiple: 1
   bucket_size: 10000

@@ -71,21 +71,26 @@ class PackedStream:
         self.position += length
         return ids
 
-    def batches(self, length, budget):
+    def batches(self, length, budget, batch_size, per_step, device="cuda"):
+        if batch_size < length or batch_size % length or per_step % length:
+            raise ValueError("Batch and update sizes must be multiples of the context length")
         while self.position < budget:
             start = self.position
-            ids = self.window(min(length, budget - start))
-            if 0 in ids:
+            remaining = min(budget - start, per_step - start % per_step)
+            rows = max(1, min(batch_size, remaining) // length)
+            width = min(length, remaining)
+            ids = [self.window(width) for _ in range(rows)]
+            if any(0 in row for row in ids):
                 raise ValueError("Unexpected padding in packed stream")
-            tokens = torch.tensor([ids], device="cuda", dtype=torch.long)
+            tokens = torch.tensor(ids, device=device, dtype=torch.long)
             yield dict(
-                src=tokens[:, :-1],
-                tgt=tokens[:, 1:],
-                srclen=torch.tensor([len(ids) - 1], device="cuda"),
+                src=tokens[:, :-1].contiguous(),
+                tgt=tokens[:, 1:].contiguous(),
+                srclen=torch.full((rows,), width, device=device, dtype=torch.long),
                 images=None,
                 prefix_len=None,
-                cid=["mix"],
-                cid_line_number=[start],
+                cid=["mix"] * rows,
+                cid_line_number=[start + i * width for i in range(rows)],
             ), 0
 
 
@@ -102,7 +107,10 @@ def main():
     elif root.exists():
         raise FileExistsError(f"Use --resume or choose a fresh model directory: {root}")
     validate_training(config)
-    per_step = training.batch_size * training.accum_count[0]
+    length = raw["transforms_configs"]["huggingface_tokenize"]["max_length"]
+    per_step = 65536
+    if training.accum_count != [math.ceil(per_step / training.batch_size)]:
+        raise ValueError("Set accum_count to cover 65,536 targets per update")
     if math.ceil(TARGETS / per_step) != training.train_steps:
         raise ValueError("Set train_steps to match the packed target budget")
     stream = PackedStream(raw, args.resume)
@@ -111,14 +119,20 @@ def main():
         if stream.position != min(event.step * per_step, TARGETS):
             raise RuntimeError("Stream and optimizer are out of sync. Resume from a completed checkpoint.")
         if event.step == 1 or event.step % config.report_every == 0 or stream.position == TARGETS:
-            print(f"Step {event.step} completed {stream.position:,} / {TARGETS:,} targets", flush=True)
+            print(
+                f"Step {event.step} completed {stream.position:,} / {TARGETS:,} targets",
+                flush=True,
+            )
         if event.step % training.save_checkpoint_steps == 0 or stream.position == TARGETS:
             root.mkdir(parents=True, exist_ok=True)
             stream.save(root / f"step_{event.step}.stream.json")
 
     try:
         result = train_worker(
-            config, device_id=0, on_progress=progress, train_iter=stream.batches(training.batch_size, TARGETS)
+            config,
+            device_id=0,
+            on_progress=progress,
+            train_iter=stream.batches(length, TARGETS, training.batch_size, per_step),
         )
     finally:
         for rows, _, _ in stream.rows:

@@ -35,7 +35,7 @@ space for dataset and kernel caches.
 | Command | What it checks |
 | --- | --- |
 | `python smoke.py` | Train two steps on short local text, restore the model and optimizer, run steps 3 and 4 and check all 40 residual RMSNorm weights. |
-| `python smoke.py --full-length` | Repeat the local test with 16 microbatches of 4,096 tokens per update to check memory use. |
+| `python smoke.py --full-length` | Repeat the local test with six microbatches of up to three 4,096-token sequences to check memory use. |
 | `python smoke.py --stream` | Run 20 updates on the three real training streams with one microbatch per step, save at steps 10 and 20 and validate on WikiText. Requires network access. |
 
 The local tests need no network after setup. The streamed test reduces the
@@ -55,7 +55,13 @@ tokenization. Documents can span windows, and attention can cross EOS within
 a window. The final target of each window becomes the next input. This avoids
 losing or double-counting predictions at window boundaries.
 
-There are 106,811 updates of 16 × 4,096 targets, then eight full microbatches
+Each microbatch holds up to three independent 4,096-token sequences. A full
+update accumulates five groups of three sequences and a final single sequence.
+That keeps the effective batch at 65,536 targets even though three does not
+divide sixteen. If memory is tight, set `batch_size` to 8,192 and `accum_count`
+to `[8]` while keeping the context length at 4,096.
+
+There are 106,811 full updates. The last update uses eight 4,096-token windows
 and one of 1,536 targets. This gives exactly 7,000,000,000 training targets,
 excluding validation. The plain Eole CLI does not use this packing iterator.
 
