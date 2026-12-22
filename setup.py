@@ -20,7 +20,7 @@ EOLE_CSRC = path.join(this_directory, "csrc")
 # example "0.7.1+cu132torch215". PyPI and source installs leave it empty. The
 # same build can pin the torch requirement to the ABI it compiled against;
 # the default keeps the documented torch window.
-_VERSION = "0.7.2" + environ.get("EOLE_WHEEL_LOCAL_VERSION", "")
+_VERSION = "0.7.3" + environ.get("EOLE_WHEEL_LOCAL_VERSION", "")
 _TORCH_REQUIREMENT = environ.get("EOLE_WHEEL_TORCH_REQUIREMENT", ">=2.14.1,<2.16")
 
 
@@ -91,6 +91,19 @@ def get_ext_modules_and_cmdclass():
             extra_compile_args={"cxx": cxx_args, "nvcc": nvcc_args},
         )
     ]
+    # Release builds can supply the verified extension from an identical
+    # native build. Keep CUDAExtension so the wheel retains its ABI/platform tags.
+    prebuilt = environ.get("EOLE_PREBUILT_OPS")
+    if prebuilt:
+        import shutil
+
+        class CopyExtension(BuildExtension):
+            def build_extensions(self):
+                destination = self.get_ext_fullpath("eole._ops")
+                self.mkpath(path.dirname(destination))
+                shutil.copyfile(prebuilt, destination)
+
+        return ext_modules, {"build_ext": CopyExtension}
     return ext_modules, {"build_ext": BuildExtension}
 
 

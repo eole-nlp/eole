@@ -6,11 +6,17 @@ scorer reward. Run commands from the repository root on a source checkout after
 checkpoint, tokenizer/vocabulary, and aligned prompt/reference files before
 launching. It does not download a model or dataset.
 
+> **Use an encoder-decoder checkpoint for REINFORCE.** Eole blocks decoder-only
+> REINFORCE before training. Earlier versions could omit the prompt when
+> recomputing policy and reference log probabilities and score tokens at the
+> wrong positions. Treat results from those runs as unreliable. For supervised
+> decoder-only training, leave `training.rl_algorithm` unset.
+
 ## Status
 
 | Algorithm | Status |
 |-----------|--------|
-| REINFORCE | Implemented (`reinforce.yaml`) |
+| REINFORCE | Encoder-decoder only (`reinforce.yaml`) |
 | DPO       | Planned (needs a paired chosen/rejected preference data pipeline) |
 | GRPO      | Planned (group-relative baseline over several rollouts per prompt) |
 | PPO       | Planned (clipped surrogate objective + value model) |

@@ -137,6 +137,13 @@ for the comparison of six through ten draft tokens. The recipe includes
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
+## Highlights in 0.7.3
+
+- [Translate and score documents](recipes/translation/python.md) or [train and resume a model](recipes/wmt17/python.md) directly from Python, including on multiple GPUs.
+- [Set serving limits and deadlines](recipes/server/operations.md) and monitor traffic. Decoding overrides now apply only to the current request.
+- Follow the [annotated Transformer and Eole courses](docs/courses/README.md) with runnable examples.
+- Before resuming training, read the [checkpoint and REINFORCE upgrade notes](CHANGELOG.md#upgrading-from-072).
+
 ## Highlights in 0.7.2
 
 - Transcribe audio with [Cohere Transcribe 2 and Nano](recipes/cohere_asr_v2/README.md) or [align an existing transcript](recipes/cohere_asr_v2/README.md#align-an-existing-transcript) to get word timestamps.
@@ -178,7 +185,7 @@ uses PyTorch 2.15.0 with CUDA 13.2.1. See the [changelog](CHANGELOG.md#072) for 
   greedy text serving with optional MTP, DFlash2, and FP8 target KV.
 - **Evaluation:** BLEU, chrF, TER, perplexity, native COMET/KIWI/XCOMET and MetricX
   scorers, custom scorer modules, and scorer-based early stopping.
-- **Reinforcement learning:** On-policy REINFORCE with registered scorer rewards,
+- **Reinforcement learning:** [REINFORCE](recipes/rl/README.md) for encoder-decoder models with registered scorer rewards,
   batch-mean baselines, and an optional frozen reference-model KL penalty.
   DPO, GRPO, and PPO are planned, not implemented.
 
@@ -253,7 +260,7 @@ build. On Linux x86-64, download the index first because GitHub serves
 release assets as binary downloads and pip requires HTML for a remote index.
 
 ```bash
-version=0.7.2
+version=0.7.3
 index=$(mktemp --suffix=.html) && \
   curl -fsSL "https://github.com/eole-nlp/eole/releases/download/${version}/wheel-index.html" -o "$index" && \
   python -m pip install "eole[all]==${version}+cu132torch215" --find-links "$index"

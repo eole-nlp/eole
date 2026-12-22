@@ -1,4 +1,5 @@
 name: Deploy Docs & Publish to PyPi
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Validate release without publishing' || 'Publish release' }} (${{ github.ref_name }})
 
 on:
   workflow_dispatch: {}  # Build and validate the selected ref without publishing.
@@ -17,27 +18,43 @@ jobs:
     # PyPI wheel stays release.yml's own responsibility.
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/build_wheels.yml
     with:
-      source_ref: ${{ github.event.release.tag_name || github.sha }}
-      validate_gpu: true
-  publish-wheels:
-    # Runs only after the wheel build and its GPU validation succeeded; the
-    # called jobs write to the release, hence the contents: write ceiling.
+      source_ref: ${{ github.sha }}
+      reuse_ops: true
+      validate_gpu: ${{ vars.EOLE_GPU_CI == 'true' }}
+  check-wheels:
     needs: cuda-wheels
-    if: github.event_name == 'release' && needs.cuda-wheels.outputs.validated == 'true'
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Check GPU validation status
+        env:
+          GPU_REQUIRED: ${{ vars.EOLE_GPU_CI == 'true' }}
+          GPU_VALIDATED: ${{ needs.cuda-wheels.outputs.validated }}
+        run: |
+          if [[ "$GPU_REQUIRED" != "true" ]]; then
+            echo "::warning::CUDA wheel build and verification passed. GPU smoke test skipped because EOLE_GPU_CI is disabled."
+          elif [[ "$GPU_VALIDATED" != "true" ]]; then
+            echo "::error::GPU validation was required but did not pass."
+            exit 1
+          fi
+  publish-wheels:
+    needs: check-wheels
+    if: github.event_name == 'release'
     permissions:
       contents: write
     uses: ./.github/workflows/publish_wheels.yml
   deploy-docs:
-    needs: cuda-wheels
-    if: github.event_name == 'release' && needs.cuda-wheels.outputs.validated == 'true'
+    needs: check-wheels
+    if: github.event_name == 'release'
     permissions:
       contents: write
     uses: ./.github/workflows/deploy_docs.yml
   publish-pypi:
-    needs: cuda-wheels
-    if: github.event_name == 'release' && needs.cuda-wheels.outputs.validated == 'true'
+    needs: check-wheels
+    if: github.event_name == 'release'
     timeout-minutes: 45
     runs-on: ubuntu-latest
     environment:

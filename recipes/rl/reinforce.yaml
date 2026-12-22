@@ -1,4 +1,4 @@
-## Example: REINFORCE fine-tuning of an existing (already fine-tuned) model.
+## REINFORCE requires an encoder-decoder checkpoint. Decoder-only RL is disabled.
 ##
 ## This starts from a supervised checkpoint (`train_from`) and continues
 ## training with on-policy REINFORCE: for each prompt the current policy
