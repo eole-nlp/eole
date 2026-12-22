@@ -468,9 +468,14 @@ class Trainer:
             if self.batch_objective is not None:
                 normalization += self.batch_objective.batch_size(batch)
             elif self.config.normalization == "tokens":
-                num_tokens = batch["tgt"][:, 1:].ne(self.train_loss.padding_idx).sum()
-                normalization += num_tokens.item()
-                normalization -= len(batch["tgt"])
+                if self.train_loss.tgt_shift_index == 0 and not self.config.zero_out_prompt_loss:
+                    # LM targets are already shifted. Both the first prediction
+                    # and the final EOS contribute to cross-entropy.
+                    normalization += batch["tgt"].ne(self.train_loss.padding_idx).sum().item()
+                else:
+                    num_tokens = batch["tgt"][:, 1:].ne(self.train_loss.padding_idx).sum()
+                    normalization += num_tokens.item()
+                    normalization -= len(batch["tgt"])
             else:
                 normalization += len(batch["tgt"])
 
