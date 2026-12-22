@@ -95,3 +95,12 @@ The step target is absolute. Resume restores model and optimizer state, the
 dataset cursors, buffered tokens and target count. Use the original tokenizer,
 configuration and library versions. Changes to upstream shards can affect
 reproducibility. Earlier architectures have incompatible checkpoint shapes.
+
+New stream checkpoints also store the Python, NumPy, PyTorch CPU and active
+CUDA random states. The first batch restores them after model initialization.
+Older sidecars still load but cannot restore missing random states. The loader
+checks source order, weights and seed for new sidecars. Repeatability requires
+unchanged source shards and deterministic kernels on the same hardware.
+Run `python -m pytest tests/test_packed_resume.py` from the repository root
+with the training dependencies installed to compare uninterrupted and resumed
+CPU training with dropout across local Parquet shards.
