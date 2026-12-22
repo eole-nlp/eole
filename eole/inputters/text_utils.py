@@ -145,6 +145,19 @@ class Numericalizer:
 
         example["src"]["src_ids"] = self._get_src_ids(example)
 
+        if "loss_mask" in example:
+            if self.model_type != ModelType.DECODER or self.task == CorpusTask.INFER:
+                raise ValueError("Explicit loss masks require decoder-only training or validation")
+            ids = example["src"]["src_ids"]
+            mask = example.pop("loss_mask")
+            pad = self.vocabs["src"][self.vocabs["specials"].get("pad_token", DefaultTokens.PAD)]
+            if len(mask) != len(ids) or not any(mask[1:]) or pad in ids:
+                raise ValueError("Expected aligned SFT tokens with at least one supervised target and no padding")
+            # Shift labels and supervision together. Ignore positions only on the target side.
+            example["src"]["src_ids"] = ids[:-1]
+            example["tgt"] = {"tgt_ids": [token if keep else pad for token, keep in zip(ids[1:], mask[1:])]}
+            return example
+
         example = self._handle(example)
 
         return example
