@@ -177,7 +177,7 @@ def configure_process(config: TrainConfig, device_id: int):
     set_random_seed(config.seed, device_id >= 0)
 
 
-def train_worker(config: TrainConfig, device_id: int, on_progress=None):
+def train_worker(config: TrainConfig, device_id: int, on_progress=None, train_iter=None):
     """Start training on `device_id`."""
     configure_process(config, device_id)
     if device_id == -1 or config.training.gpu_ranks[device_id] == 0:
@@ -229,17 +229,18 @@ def train_worker(config: TrainConfig, device_id: int, on_progress=None):
     trainer = _build_model_trainer(context, device_id, model)
 
     # Build data iterators
-    offset, stride = data_partition(context.config.training, device_id)
+    if train_iter is None:
+        offset, stride = data_partition(context.config.training, device_id)
 
-    train_iter = build_dynamic_dataset_iter(
-        context.config,
-        context.transforms,
-        context.vocabs,
-        task=CorpusTask.TRAIN,
-        stride=stride,
-        offset=offset,
-        device_id=device_id,
-    )
+        train_iter = build_dynamic_dataset_iter(
+            context.config,
+            context.transforms,
+            context.vocabs,
+            task=CorpusTask.TRAIN,
+            stride=stride,
+            offset=offset,
+            device_id=device_id,
+        )
 
     valid_iter = build_dynamic_dataset_iter(
         context.config,
