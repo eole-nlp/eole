@@ -1,8 +1,9 @@
 # Build and maintain the documentation
 
-The website combines three sources:
+The website combines these sources:
 
 - `docusaurus_tsx/docs`: handwritten quickstart, concepts, and FAQs.
+- `courses/`: tutorials with runnable examples, source links and figures.
 - `source`: Sphinx configuration/API references generated from Python objects.
 - Repository README, contributing guide, recipes, and `docs/*.md` guides. The
   historical recipe audit and MTP implementation review stay in the repository.
@@ -45,3 +46,25 @@ exposure. Docusaurus packages must stay on the same version. The `resolutions`
 entries select patched Babel 7, Tinypool, and serialization dependencies; review
 whether upstream releases allow these overrides to be removed. After dependency
 changes, use `corepack yarn install --immutable` and run the full build above.
+
+## Maintain the courses
+
+The [courses](courses/README.md) live in `docs/courses/`. Add new pages and
+figures to Git before building the site. List each lesson under Courses in
+`docusaurus_tsx/sidebars.ts`. Link to the source file with a relative path
+and name the class or function so readers can find it as the file changes.
+
+The Transformer course doubles as its own test. Use top-level Python fences
+for runnable cells and blockquotes for excerpts from Eole. With PyTorch and
+Matplotlib installed, run these commands from the repository root.
+
+```bash
+python docs/check_courses.py
+# To refresh the published plots after editing the course
+python docs/check_courses.py --update-figures
+```
+
+The check verifies linked `file.py::Class.method` references in both courses.
+It runs the cells in a temporary directory, verifies the copy task
+and checks that the program produced each referenced plot. Review the
+figures and example output together when changing the training code.

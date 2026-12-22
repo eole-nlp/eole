@@ -51,6 +51,10 @@ on:
         description: Whether the installed wheel passed the GPU smoke test
         value: ${{ jobs.validate-gpu.outputs.validated }}
     inputs:
+      reuse_ops:
+        description: "Look up compatible native binaries from successful release workflows"
+        type: boolean
+        default: false
       source_ref:
         description: "Source branch, tag or commit to build"
         required: true
@@ -85,7 +89,24 @@ permissions:
   contents: read
 
 jobs:
+  image:
+    runs-on: ubuntu-24.04
+    outputs:
+      ref: ${{ steps.resolve.outputs.ref }}
+    steps:
+      - name: Pin the build environment for compilation and cache lookup
+        id: resolve
+        env:
+          IMAGE: ghcr.io/eole-nlp/eole-base:torch${{ inputs.torch_version }}-ubuntu24.04-cuda${{ inputs.cuda_version }}
+        run: |
+          digest="$(docker buildx imagetools inspect "$IMAGE" | awk '/^Digest:/ {print $2}')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "ref=ghcr.io/eole-nlp/eole-base@$digest" >> "$GITHUB_OUTPUT"
   build:
+    needs: image
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
     # Measured on 24 cores with MAX_JOBS=6: 33 min wall, 4.3 GB peak RSS for
     # the 7-arch list. A 4-core hosted runner serializes the Marlin kernels,
@@ -94,7 +115,7 @@ jobs:
     # GPU-less cross-compile inside the published base image, which provides
     # the matching torch build, the CUDA toolkit and ninja.
     container:
-      image: ghcr.io/eole-nlp/eole-base:torch${{ inputs.torch_version || '2.15.0' }}-ubuntu24.04-cuda${{ inputs.cuda_version || '13.2.1' }}
+      image: ${{ needs.image.outputs.ref }}
     env:
       TORCH_CUDA_ARCH_LIST: ${{ inputs.cuda_arch_list || '8.0 8.6 8.9 9.0 10.0 10.3 12.0' }}
       MAX_JOBS: ${{ inputs.max_jobs || '2' }}
@@ -118,6 +139,13 @@ jobs:
           echo "LOCAL_VERSION=+cu${cu_tag}torch${torch_tag}" >> "$GITHUB_ENV"
           torch_pin="==${torch_line}.*"
           echo "TORCH_PIN=$torch_pin" >> "$GITHUB_ENV"
+      - name: Look for a compatible compiled extension
+        if: inputs.reuse_ops
+        id: native
+        env:
+          BUILD_IMAGE: ${{ needs.image.outputs.ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: python tools/wheel_ops.py
       - name: Build the wheel
         run: |
           python -m pip install build
@@ -172,7 +200,7 @@ jobs:
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v5
         with:
-          name: cuda-wheel
+          name: cuda-wheel-${{ steps.native.outputs.key || 'uncached' }}
           path: dist/*.whl
           if-no-files-found: error
 
@@ -199,7 +227,8 @@ jobs:
       - name: Download the wheel
         uses: actions/download-artifact@v8
         with:
-          name: cuda-wheel
+          pattern: cuda-wheel-*
+          merge-multiple: true
           path: dist
       - name: Install the wheel into the prepared environment
         run: |

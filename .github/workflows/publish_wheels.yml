@@ -26,7 +26,8 @@ jobs:
       - name: Download the wheel
         uses: actions/download-artifact@v8
         with:
-          name: cuda-wheel
+          pattern: cuda-wheel-*
+          merge-multiple: true
           path: dist
       - name: Attach the wheel to the release
         env:

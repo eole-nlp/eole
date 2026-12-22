@@ -22,9 +22,12 @@
     "@mdx-js/react": "^3.1.1",
     "clsx": "^2.0.0",
     "docusaurus-lunr-search": "^3.4.2",
+    "katex": "^0.16.47",
     "prism-react-renderer": "^2.3.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "rehype-katex": "^7.0.1",
+    "remark-math": "^6.0.0"
   },
   "resolutions": {
     "fast-uri": "^3.1.5",
