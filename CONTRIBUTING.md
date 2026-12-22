@@ -98,6 +98,22 @@ Training compares resumed and uninterrupted checkpoints with dropout disabled
 and repeated samples so the check isolates weight and optimizer restoration.
 It does not check the position of the data iterator after resume.
 
+### Validate a release without publishing
+
+Run [the release workflow](.github/workflows/release.yml) manually on the candidate
+branch. Only a published release triggers uploads to PyPI, deployment of docs and
+attachment of wheels to the release. The CUDA wheel must always pass metadata and
+architecture checks. With `EOLE_GPU_CI=true`, its installed GPU smoke test must
+also pass. Otherwise the workflow emits a warning and skips the GPU test.
+
+Each release packages the current Python sources. To save compilation time,
+the workflow can copy `eole._ops` from a successful release in this repository
+or a successful manual release check with the same Git tree. The artifact digest,
+native sources, extension build recipe, Python ABI, GPU targets and pinned build
+image must match. An expired or missing artifact triggers a source build.
+The standalone [CUDA wheel workflow](.github/workflows/build_wheels.yml) and
+weekly checks always build from source.
+
 ### Code changes
 
 - When adding/modifying class constructor, please make the arguments as same naming style as its superclass in PyTorch.

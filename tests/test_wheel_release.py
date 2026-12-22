@@ -45,3 +45,98 @@ def test_wheel_index():
     with patch.object(wheel_index, "list_releases", return_value=releases):
         assert wheel_index.collect_wheels("owner/repo") == [asset]
     assert "eole-1.whl#sha256=abc" in wheel_index.wheel_fragment(dict(asset, digest="sha256:abc"))
+
+
+def test_native_key_tracks_build_inputs_only(tmp_path):
+    from tools.wheel_ops import native_key
+
+    source = tmp_path / "csrc"
+    source.mkdir()
+    header = source / "kernel.h"
+    header.write_text("first")
+    setup = tmp_path / "setup.py"
+    setup.write_text("version = '1'\ndef get_ext_modules_and_cmdclass(): return '-O3'")
+    key = native_key(tmp_path, "image", "8.0 12.0")
+    setup.write_text(setup.read_text().replace("'1'", "'2'"))
+    assert native_key(tmp_path, "image", "8.0 12.0") == key
+    assert native_key(tmp_path, "new-image", "8.0 12.0") != key
+    assert native_key(tmp_path, "image", "8.0") != key
+    header.write_text("second")
+    assert native_key(tmp_path, "image", "8.0 12.0") != key
+    header.write_text("first")
+    setup.write_text(setup.read_text().replace("-O3", "-O2"))
+    assert native_key(tmp_path, "image", "8.0 12.0") != key
+
+
+def test_native_reuse_requires_trusted_run(monkeypatch):
+    from tools import wheel_ops
+
+    monkeypatch.setenv("GITHUB_REPOSITORY", "owner/repo")
+    monkeypatch.setenv("GITHUB_SHA", "current")
+    item = dict(name="cuda-wheel-key", expired=False, digest="sha256:abc", workflow_run={"id": 1})
+    run = dict(
+        path=".github/workflows/release.yml",
+        conclusion="success",
+        head_repository={"full_name": "owner/repo"},
+        head_sha="prior",
+        event="workflow_dispatch",
+    )
+    tree = {"tree": {"sha": "same"}}
+    responses = {
+        "actions/artifacts?name=cuda-wheel-key&per_page=20": {"artifacts": [item]},
+        "actions/runs/1": run,
+        "git/commits/current": tree,
+        "git/commits/prior": tree,
+    }
+    monkeypatch.setattr(wheel_ops, "api", responses.__getitem__)
+    assert wheel_ops.find_artifact(item["name"]) == item
+    responses["git/commits/prior"] = {"tree": {"sha": "different"}}
+    assert wheel_ops.find_artifact(item["name"]) is None
+    run["event"] = "pull_request"
+    assert wheel_ops.find_artifact(item["name"]) is None
+    run["event"] = "release"
+    assert wheel_ops.find_artifact(item["name"]) == item
+    for field, value in [("conclusion", "failure"), ("path", "other.yml"), ("head_repository", {"full_name": "fork"})]:
+        with patch.dict(run, {field: value}):
+            assert wheel_ops.find_artifact(item["name"]) is None
+    item["expired"] = True
+    assert wheel_ops.find_artifact(item["name"]) is None
+
+
+def test_native_restore_checks_digest_and_only_copies_extension(tmp_path, monkeypatch):
+    import hashlib
+    import io
+
+    import pytest
+    from tools import wheel_ops
+
+    wheel = io.BytesIO()
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("eole/_ops.so", b"native")
+        archive.writestr("eole/__init__.py", b"old version")
+    artifact = io.BytesIO()
+    with zipfile.ZipFile(artifact, "w") as archive:
+        archive.writestr("eole-1.whl", wheel.getvalue())
+    data = artifact.getvalue()
+    monkeypatch.setattr(wheel_ops, "api", lambda path, binary: data)
+    target = tmp_path / "_ops.so"
+    with pytest.raises(ValueError, match="digest"):
+        wheel_ops.restore({"id": 1, "digest": "wrong"}, target)
+    assert not target.exists()
+    wheel_ops.restore({"id": 1, "digest": "sha256:" + hashlib.sha256(data).hexdigest()}, target)
+    assert list(tmp_path.iterdir()) == [target]
+    assert target.read_bytes() == b"native"
+
+
+def test_cache_failure_falls_back_to_compilation(tmp_path, monkeypatch):
+    from tools import wheel_ops
+
+    monkeypatch.chdir(ROOT)
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "output"))
+    monkeypatch.setenv("GITHUB_ENV", str(tmp_path / "env"))
+    monkeypatch.setenv("TORCH_CUDA_ARCH_LIST", "8.0 12.0")
+    monkeypatch.setenv("BUILD_IMAGE", "image")
+    with patch.object(wheel_ops, "api", side_effect=subprocess.CalledProcessError(22, "curl")):
+        wheel_ops.main()
+    assert (tmp_path / "output").read_text().startswith("key=")
+    assert not (tmp_path / "env").exists()

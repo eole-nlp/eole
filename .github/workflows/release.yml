@@ -1,4 +1,5 @@
 name: Deploy Docs & Publish to PyPi
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'Validate release without publishing' || 'Publish release' }} (${{ github.ref_name }})
 
 on:
   workflow_dispatch: {}  # Build and validate the selected ref without publishing.
@@ -17,9 +18,11 @@ jobs:
     # PyPI wheel stays release.yml's own responsibility.
     permissions:
       contents: read
+      actions: read
     uses: ./.github/workflows/build_wheels.yml
     with:
-      source_ref: ${{ github.event.release.tag_name || github.sha }}
+      source_ref: ${{ github.sha }}
+      reuse_ops: true
       validate_gpu: ${{ vars.EOLE_GPU_CI == 'true' }}
   check-wheels:
     needs: cuda-wheels

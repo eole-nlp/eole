@@ -91,6 +91,19 @@ def get_ext_modules_and_cmdclass():
             extra_compile_args={"cxx": cxx_args, "nvcc": nvcc_args},
         )
     ]
+    # Release builds can supply the verified extension from an identical
+    # native build. Keep CUDAExtension so the wheel retains its ABI/platform tags.
+    prebuilt = environ.get("EOLE_PREBUILT_OPS")
+    if prebuilt:
+        import shutil
+
+        class CopyExtension(BuildExtension):
+            def build_extensions(self):
+                destination = self.get_ext_fullpath("eole._ops")
+                self.mkpath(path.dirname(destination))
+                shutil.copyfile(prebuilt, destination)
+
+        return ext_modules, {"build_ext": CopyExtension}
     return ext_modules, {"build_ext": BuildExtension}
 
 
