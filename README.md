@@ -21,6 +21,7 @@ Browse the [documentation website](https://eole-nlp.github.io/eole/) or pick a w
 | Use Eole in a browser | [Run the workspace locally or on RunPod](#a-local-workspace-included) |
 | Run a model from the CLI or serve an API | [Direct Hugging Face inference](recipes/hf/README.md) · [Small chat API](#quickstart-serve-a-small-chat-model) |
 | Train or fine-tune a model | [Python training and resume](recipes/wmt17/python.md) · [CPU translation tutorial](#try-eole-on-cpu) · [Qwen LoRA](recipes/finetuning/README.md) |
+| Build a 350M language model on one GPU | [Pretrain and evaluate](recipes/fineweb-edu-and-more/README.md) · [Fine-tune on conversations](recipes/fineweb-edu-and-more/SFT.md) |
 | Translate and score text in Python | [Batch translation, document review and speech subtitles](recipes/translation/python.md) · [Multi-GPU](recipes/translation/python.md#translate-on-multiple-gpus) |
 | Estimate translation quality | [Native COMET and XCOMET-XXL](recipes/scoring/comet26/README.md#score-translations-with-native-eole) |
 

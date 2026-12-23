@@ -46,6 +46,7 @@ below for the model, commands, and expected output.
 | Train a Transformer on CPU, then scale to WMT on GPU | [English–German translation tutorial](wmt17/README.md) |
 | Train a language model from scratch | [WikiText-103](wiki_103/README.md), [FineWeb](fineweb10B/README.md) |
 | Pretrain a 350M hybrid language model on streamed text | [FineWeb-Edu and more](fineweb-edu-and-more/README.md) |
+| Fine-tune the hybrid checkpoint on conversations | [Supervised fine-tuning and generation](fineweb-edu-and-more/SFT.md) |
 | Train on streamed synthetic parallel text | [NewsPalm](NewsPalm-synthetic/README.md) |
 | Scorer-reward fine-tuning (REINFORCE) | [RL](rl/README.md) |
 

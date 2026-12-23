@@ -13,7 +13,13 @@ from eole import TrainingPipeline
 
 
 def stream_trial(config):
+    from eole.config.run import TrainConfig
+    from eole.training.worker import train_worker
+    from packed_validation import validation_sets
+    from train import PackedStream
+
     config["training"].update(
+        train_steps=20,
         save_checkpoint_steps=10,
         valid_steps=20,
         warmup_steps=2,
@@ -23,13 +29,27 @@ def stream_trial(config):
         bucket_size_increment=64,
     )
     progress = []
-    result = TrainingPipeline(config).train(train_steps=20, on_progress=progress.append)
+    sets = validation_sets(config)
+    stream = PackedStream(config)
+    size = config["training"]["batch_size"]
+    length = config["transforms_configs"]["huggingface_tokenize"]["max_length"]
+    try:
+        result = train_worker(
+            TrainConfig(**config),
+            0,
+            on_progress=progress.append,
+            train_iter=stream.batches(length, 20 * size, size, size),
+            valid_iter=sets,
+        )
+    finally:
+        for rows, _, _ in stream.rows:
+            rows.close()
     if result.step != 20 or result.checkpoint is None or not progress:
         raise RuntimeError("Expected 20 updates and a checkpoint")
     ppl = progress[-1].validation_perplexity
     if ppl is None or not math.isfinite(ppl):
-        raise RuntimeError(f"Expected finite WikiText perplexity, got {ppl}")
-    print(f"Streamed 20 updates. WikiText perplexity: {ppl:.2f}")
+        raise RuntimeError(f"Expected finite held-out mixture perplexity, got {ppl}")
+    print(f"Streamed 20 updates. held-out mixture perplexity: {ppl:.2f}")
 
 
 def residual_scales(checkpoint):
@@ -78,7 +98,7 @@ def local_trial(config, corpus, full_length):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--stream", action="store_true", help="Run 20 updates on the real mix and validate on WikiText")
+    mode.add_argument("--stream", action="store_true", help="Run 20 updates on the real mix and score all packed sets")
     mode.add_argument("--full-length", action="store_true", help="Use the configured token budget and accumulation")
     args = parser.parse_args()
     config = yaml.safe_load(Path("pretrain.yaml").read_text())

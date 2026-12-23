@@ -18,6 +18,8 @@ transforms_configs:
 data:
   train:
     path_src: sft.jsonl
+  valid:
+    path_src: sft-valid.jsonl
 training:
   train_from: "${BASE_CHECKPOINT}"
   model_path: "${SFT_OUTPUT}"
@@ -41,5 +43,7 @@ training:
   bucket_size_init: 8
   bucket_size_increment: 0
   train_steps: 2
+  valid_steps: 2
+  valid_batch_size: 1
   save_checkpoint_steps: 2
   keep_checkpoint: 1

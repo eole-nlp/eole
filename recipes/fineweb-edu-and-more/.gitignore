@@ -4,3 +4,4 @@
 /tensorboard/
 /model_fineweb_350m_49k/
 /sft-output/
+/packed-validation.npz

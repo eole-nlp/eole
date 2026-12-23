@@ -15,7 +15,8 @@ from tokenizers import Tokenizer
 from eole.config.run import TrainConfig
 from eole.training.launcher import validate_training
 from eole.training.worker import train_worker
-from prep_tokenizer_vocab import streams, build_vocab_tokens
+from prep_tokenizer_vocab import REVISIONS, streams, build_vocab_tokens
+from packed_validation import validation_sets
 
 TARGETS = 7_000_000_000
 
@@ -64,6 +65,8 @@ class PackedStream:
         ]
         if resume:
             state = json.loads((resume.parent / f"{resume.name}.stream.json").read_text())
+            if state.get("revisions", REVISIONS) != REVISIONS:
+                raise ValueError("Restore the original dataset revisions")
             if state["tokenizer"] != self.signature:
                 raise ValueError("Restore the original tokenizer before resuming")
             if state.get("mixture", self.mixture) != self.mixture:
@@ -80,6 +83,7 @@ class PackedStream:
     def save(self, path):
         state = dict(
             tokenizer=self.signature,
+            revisions=REVISIONS,
             mixture=self.mixture,
             rng=self.rng or capture_rng(),
             pending=self.pending,
@@ -150,6 +154,7 @@ def main():
         raise ValueError("Set accum_count to cover 65,536 targets per update")
     if math.ceil(TARGETS / per_step) != training.train_steps:
         raise ValueError("Set train_steps to match the packed target budget")
+    validation = validation_sets(raw)
     stream = PackedStream(raw, args.resume)
     if args.resume and args.resume.name != f"step_{stream.position // per_step}":
         raise ValueError("Stream position does not match the checkpoint step")
@@ -174,6 +179,7 @@ def main():
             device_id=0,
             on_progress=progress,
             train_iter=stream.batches(length, TARGETS, training.batch_size, per_step),
+            valid_iter=validation,
         )
     finally:
         for rows, _, _ in stream.rows:
