@@ -170,6 +170,9 @@ class RLTrainer(Trainer):
         pad = self.rl_loss_compute.padding_idx
         if self.model.is_decoder_only:
             prompts, refs = split_examples(batch, pad)
+            if self.config.rl_algorithm == "grpo":
+                prompts = [p for p in prompts for _ in range(self.config.rl_num_rollouts)]
+                refs = [r for r in refs for _ in range(self.config.rl_num_rollouts)]
             eos = self.tokenizer.token_to_id(self.vocabs["specials"]["eos_token"])
             answers = [generate(self.model, p, pad, eos, self.config.rl_gen_max_length) for p in prompts]
 

@@ -34,10 +34,10 @@ and validation scores. Training policy loss has no perplexity interpretation.
 |-----------|--------|
 | REINFORCE | Decoder-only and encoder-decoder |
 | DPO       | Decoder-only offline pairs (`dpo.yaml`) |
-| GRPO      | Planned (group-relative baseline over several rollouts per prompt) |
+| GRPO      | Decoder-only grouped rollouts |
 | PPO       | Planned (clipped surrogate objective + value model) |
 
-Setting `training.rl_algorithm` to `grpo` or `ppo` currently raises a
+Setting `training.rl_algorithm` to `ppo` currently raises a
 `NotImplementedError` — these names are reserved so existing configs keep
 working once those algorithms land.
 
@@ -123,7 +123,7 @@ training:
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `rl_algorithm` | — | `reinforce` (required; `dpo`/`grpo`/`ppo` reserved for future use) |
+| `rl_algorithm` | — | `reinforce` (use `grpo` for grouped sampling) |
 | `rl_reward_metric` | — | Scorer name (required) |
 | `rl_baseline` | `batch_mean` | `batch_mean` (subtract batch-mean reward) or `none` |
 | `rl_kl_coef` | `0.0` | KL-penalty weight; `0` disables the penalty and the reference model |
@@ -197,3 +197,21 @@ multiple markers and zero denominators fail. Invalid gold answers stop training.
 Keep references short enough to avoid truncation. By default only correctness
 counts. With `rl_format_weight: 0.1`, a well-formed marked answer earns 0.1
 even if wrong and correctness contributes the remaining 0.9.
+
+## Group relative policy optimization
+
+Run `eole train -c ../rl/grpo.yaml` in the same environment with a fresh
+output. Each accumulated prompt gets four samples. Rewards are standardized
+within each prompt using population standard deviation. Constant rewards
+produce zero advantage. Monitor `flat_groups` (fraction with no reward spread).
+If it stays at one, use a stronger SFT checkpoint or easier prompts. A raw
+pretraining checkpoint may never produce a parseable answer.
+
+The example uses two optimizer updates per rollout collection. Old policy
+scores and reference scores stay fixed across those updates. The loss clips
+token ratios to 1 ± `rl_clip`, adds the nonnegative sampled KL estimator,
+then averages tokens within each completion and completions across the update.
+`rl_score_batch_size` controls recomputation memory. Steps count optimizer
+updates. Resume starts a fresh collection, so save at collection boundaries.
+Validation perplexity measures teacher-forced answers. Assess generated
+answers separately.

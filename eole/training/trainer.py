@@ -821,7 +821,14 @@ def _build_rl_trainer(
         top_p=running_config.rl_gen_top_p,
     )
 
-    return RLTrainer(
+    trainer_class = RLTrainer
+    if running_config.rl_algorithm == "grpo":
+        from eole.training.grpo import GRPOTrainer
+
+        if not model.is_decoder_only:
+            raise ValueError("GRPO expects a decoder-only model")
+        trainer_class = GRPOTrainer
+    return trainer_class(
         tokenizer=tokenizer,
         model=model,
         train_loss=train_loss,

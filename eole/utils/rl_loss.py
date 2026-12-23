@@ -144,11 +144,11 @@ class REINFORCELossCompute(RLLossCompute):
 def build_rl_loss_compute(config, vocabs):
     """Factory building the appropriate RL loss compute for ``config.training.rl_algorithm``."""
     algorithm = config.training.rl_algorithm
-    if algorithm == "reinforce":
+    if algorithm in ("reinforce", "grpo"):
         return REINFORCELossCompute.from_config(config, vocabs)
     elif algorithm == "dpo":
         raise ValueError("DPO uses the offline preference objective instead of rollout losses")
-    elif algorithm in ("grpo", "ppo"):
+    elif algorithm == "ppo":
         raise NotImplementedError(
             f"rl_algorithm={algorithm!r} is planned but not implemented yet. "
             "Only 'reinforce' is currently supported."
