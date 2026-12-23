@@ -2,6 +2,7 @@
 
 import torch
 
+from eole.training.rollout import cached_group
 from eole.training.completion import score_completions
 from eole.training.trainer_rl import RLTrainer
 from eole.utils.misc import get_autocast
@@ -27,6 +28,25 @@ def clipped_loss(current, old, mask, advantage, clip, reference=None, beta=0):
 
 
 class GRPOTrainer(RLTrainer):
+    replica = None
+
+    def _generate(self, prompts, pad, eos):
+        width = self.config.rl_rollout_batch_size
+        self.behavior = None
+        if width == 1:
+            return super()._generate(prompts, pad, eos)
+        model = self.replica if self.replica is not None else self.model
+        device = next(model.parameters()).device
+        size = self.config.rl_num_rollouts
+        rows = []
+        with torch.cuda.device(device) if device.type == "cuda" else torch.no_grad():
+            for i in range(0, len(prompts), size):
+                p = prompts[i].to(device)
+                for j in range(0, size, width):
+                    rows.extend(cached_group(model, p, min(width, size - j), pad, eos, self.config.rl_gen_max_length))
+        self.behavior = [lp.to(prompts[0].device) for _, lp in rows]
+        return [row.to(prompts[0].device) for row, _ in rows]
+
     def _accum_batches(self, iterator):
         for batches, count in super()._accum_batches(iterator):
             self.samples = None
@@ -38,6 +58,8 @@ class GRPOTrainer(RLTrainer):
 
     @torch.no_grad()
     def _collect(self, batches):
+        if self.replica is not None:
+            self.replica.load_state_dict(self.model.state_dict())
         chunks = []
         size = self.config.rl_score_batch_size
         for batch in batches:
@@ -46,10 +68,17 @@ class GRPOTrainer(RLTrainer):
             for i in range(0, len(prompts), size):
                 sl = slice(i, i + size)
                 p, a = prompts[sl], answers[sl]
-                old = self._score(self.model, p, a)["token_log_probs"]
+                if self.behavior is None:
+                    old = self._score(self.model, p, a)["token_log_probs"]
+                else:
+                    old = torch.nn.utils.rnn.pad_sequence(self.behavior[sl], batch_first=True)
                 ref = None
                 if self.reference_model is not None:
-                    ref = self._score(self.reference_model, p, a)["token_log_probs"]
+                    device = next(self.reference_model.parameters()).device
+                    with torch.cuda.device(device) if device.type == "cuda" else torch.no_grad():
+                        ref = self._score(self.reference_model, [x.to(device) for x in p], [x.to(device) for x in a])[
+                            "token_log_probs"
+                        ].to(old.device)
                 chunks.append((p, a, rewards[sl], adv[sl], old, ref))
         return chunks
 

@@ -1,14 +1,7 @@
-"""
-Loss computations for RL fine-tuning methods (REINFORCE and, in the future,
-GRPO/PPO). These build on top of the RL-readiness refactoring
-(``ModelOutput``, ``BaseModel.compute_log_probs()``, ``eole.utils.generate_utils``)
-to turn on-policy rollouts + reward signals into a policy-gradient loss.
+"""On-policy loss utilities.
 
-DPO is intentionally *not* implemented here: it is an offline, pairwise
-preference method (chosen/rejected completions for the same prompt) and
-needs its own data pipeline rather than the on-policy generation used by
-REINFORCE/GRPO/PPO. See ``eole.utils.loss`` / ``eole.training.trainer_rl`` docstrings
-for the planned extension points.
+GRPO shares the rollout padding convention and implements its clipped
+objective in eole.training.grpo. DPO uses eole.training.preference.
 """
 
 import torch.nn as nn
@@ -150,8 +143,7 @@ def build_rl_loss_compute(config, vocabs):
         raise ValueError("DPO uses the offline preference objective instead of rollout losses")
     elif algorithm == "ppo":
         raise NotImplementedError(
-            f"rl_algorithm={algorithm!r} is planned but not implemented yet. "
-            "Only 'reinforce' is currently supported."
+            f"rl_algorithm={algorithm!r} is planned but not implemented yet. " "Use reinforce, grpo or dpo."
         )
     else:
         raise ValueError(f"Unknown rl_algorithm={algorithm!r}")

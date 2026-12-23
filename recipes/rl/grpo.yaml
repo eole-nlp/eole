@@ -23,6 +23,7 @@ data:
 training:
   rl_algorithm: grpo
   rl_num_rollouts: 4
+  rl_rollout_batch_size: 4
   rl_score_batch_size: 2
   rl_updates_per_group: 2
   rl_reward_metric: MATH
