@@ -138,3 +138,28 @@ class TestTrainingConfigRLValidation(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_update_baseline_and_trajectory_kl():
+    loss = REINFORCELossCompute(0, kl_coef=0.25)
+    x = torch.tensor([[-2.0, -1.0], [-1.0, 0.0], [-3.0, 0.0]], requires_grad=True)
+    mask = x.ne(0)
+    ref = x.detach() - mask.float()
+    rewards = torch.tensor([4.0, 1.0, 1.0])
+
+    def compute(i):
+        value, _ = loss.compute_policy_loss(x[i], mask[i], rewards[i], ref[i], baseline=rewards.mean())
+        return value * len(x[i]) / 3
+
+    full = torch.autograd.grad(compute(slice(None)), x)[0]
+    split = torch.autograd.grad(compute(slice(1)) + compute(slice(1, None)), x)[0]
+    torch.testing.assert_close(full, split)
+    torch.testing.assert_close(full, torch.tensor([[-1.5, -1.5], [1.25, 0.0], [1.25, 0.0]]) / 3)
+
+
+def test_rollout_never_sees_gold_response():
+    from eole.training.rollout import split_examples
+
+    prompts, refs = split_examples(dict(src=torch.tensor([[3, 4, 5, 6]]), tgt=torch.tensor([[0, 0, 6, 2]])), 0)
+    assert prompts[0].tolist() == [3, 4, 5]
+    assert refs[0].tolist() == [6, 2]
