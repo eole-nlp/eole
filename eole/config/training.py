@@ -264,18 +264,21 @@ class TrainingConfig(
     )
 
     # RL fine-tuning configuration.
-    # Only "reinforce" is implemented for now; "dpo"/"grpo"/"ppo" are reserved
+    # "reinforce" and "dpo" are implemented. "grpo"/"ppo" are reserved
     # names for planned follow-up work and will raise NotImplementedError.
     rl_algorithm: Literal["reinforce", "dpo", "grpo", "ppo"] | None = Field(
         default=None,
         description="RL fine-tuning algorithm to use instead of standard supervised training. "
-        "Only 'reinforce' is currently implemented; 'dpo'/'grpo'/'ppo' are reserved for future support. "
+        "Use 'reinforce' or 'dpo'. 'grpo'/'ppo' are reserved for future support. "
         "Leave unset (None) for standard supervised (teacher-forced) training.",
+    )
+    dpo_beta: float = Field(
+        default=0.1, gt=0, allow_inf_nan=False, description="Positive scale for the DPO preference margin."
     )
     rl_reward_metric: str | None = Field(
         default=None,
         description="Name of the scorer (see valid_metrics/scorers registry) used as the reward "
-        "signal for RL training. Required when rl_algorithm is set.",
+        "signal for RL training. Required for REINFORCE.",
     )
     rl_baseline: Literal["batch_mean", "none"] = Field(
         default="batch_mean",
@@ -393,11 +396,14 @@ class TrainingConfig(
         if self.lora_embedding and (self.freeze_encoder or self.freeze_decoder):
             raise ValueError("Cannot use LoRa embedding with Enc/Dec-oder freezing")
 
-        if self.rl_algorithm is not None:
+        if self.rl_algorithm == "dpo":
+            if not self.rl_reference_model or self.batch_type != "sents" or self.rl_kl_coef or self.rl_reward_metric:
+                raise ValueError("DPO requires rl_reference_model, sentence batches and no external KL or reward")
+        elif self.rl_algorithm is not None:
             if self.rl_algorithm != "reinforce":
                 raise NotImplementedError(
                     f"rl_algorithm={self.rl_algorithm!r} is planned but not implemented yet. "
-                    "Only 'reinforce' is currently supported."
+                    "Use 'reinforce' or 'dpo'."
                 )
             if not self.rl_reward_metric:
                 raise ValueError("rl_reward_metric must be set when rl_algorithm is set.")

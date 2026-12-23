@@ -92,10 +92,10 @@ class TestBuildRLLossCompute(unittest.TestCase):
         self.assertIsInstance(loss_compute, REINFORCELossCompute)
         self.assertEqual(loss_compute.baseline, "none")
 
-    def test_dpo_algorithm_raises_not_implemented(self):
+    def test_dpo_uses_offline_objective(self):
         vocabs = {"specials": {}, "tgt": DummyVocab()}
         config = _FakeConfig(rl_algorithm="dpo", rl_baseline="batch_mean", rl_kl_coef=0.0)
-        with self.assertRaises(NotImplementedError):
+        with self.assertRaises(ValueError):
             build_rl_loss_compute(config, vocabs)
 
 
@@ -116,7 +116,7 @@ class TestTrainingConfigRLValidation(unittest.TestCase):
 
     def test_unimplemented_algorithm_raises_not_implemented(self):
         with self.assertRaises(NotImplementedError):
-            TrainingConfig(rl_algorithm="dpo")
+            TrainingConfig(rl_algorithm="grpo")
 
     def test_reinforce_requires_reward_metric(self):
         with self.assertRaises(ValueError):
