@@ -132,3 +132,23 @@ training:
 | `rl_gen_temperature` | `1.0` | Sampling temperature for rollouts |
 | `rl_gen_top_k` | `0` | Top-k sampling (`0` = disabled) |
 | `rl_gen_top_p` | `0.0` | Nucleus (top-p) sampling (`0` = disabled) |
+
+## Compare hybrid checkpoints
+
+From the hybrid recipe directory, set the three paths to completed checkpoint
+directories. The first is also the fixed reference for every comparison.
+
+```bash
+python ../rl/evaluate.py "$BASE_CHECKPOINT" "$SFT_CHECKPOINT" "$RL_CHECKPOINT" --output results.json
+```
+
+The [four prompts](eval.jsonl) check the evaluation path. For a meaningful
+comparison pass `--data heldout.jsonl` with independent prompt and answer
+strings. Use the same tokenizer, checkpoint snapshots, software, device,
+prompt order, seed and generation limit. Each model gets identical per-row
+seeds. The JSON includes predictions, data and tokenizer hashes, exact match
+after trimming and case folding, chrF reward, mean completion length and
+token-weighted entropy in nats. Length includes sampled EOS. The sampled
+mean log ratio to the base estimates forward KL and can be negative on
+small samples. The greedy log ratio is descriptive only. Defaults are
+`--seed 42 --limit 16`. Reserve room in the context for generated tokens.
