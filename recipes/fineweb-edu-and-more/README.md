@@ -43,6 +43,8 @@ bucket sizes and warmup and reads the entire validation corpus, which can take
 longer than the training steps. Its perplexity checks the validation path and
 is too early to assess model quality.
 
+See the [training benchmark](../../benchmarks/training/README.md) for a fixed-workload throughput and checkpoint test.
+
 ## Run pretraining
 
 ```bash
