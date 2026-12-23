@@ -92,7 +92,7 @@ class RMSNorm(torch.nn.Module):
 
     def forward(self, hidden_states):
         if hidden_states.is_cuda and _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
-            if self.training:
+            if self.training or torch.is_grad_enabled():
                 return RMSNormFunc.apply(hidden_states, self.weight, self.eps, False)
             else:
                 out = torch.empty_like(hidden_states)
@@ -135,7 +135,7 @@ class GemmaRMSNorm(RMSNorm):
 
     def forward(self, hidden_states):
         if hidden_states.is_cuda and _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
-            if self.training:
+            if self.training or torch.is_grad_enabled():
                 return RMSNormFunc.apply(hidden_states, self.weight, self.eps, True)
             else:
                 out = torch.empty_like(hidden_states)
