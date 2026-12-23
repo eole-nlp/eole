@@ -215,3 +215,54 @@ then averages tokens within each completion and completions across the update.
 updates. Resume starts a fresh collection, so save at collection boundaries.
 Validation perplexity measures teacher-forced answers. Assess generated
 answers separately.
+
+## Rollout placement and benchmark
+
+Use `rl_rollout_batch_size: 4` to sample four independent continuations of
+each prompt together. This path uses the hybrid decoder KV and recurrent
+caches, saves the sampling log probabilities and frees the caches before
+backpropagation. It keeps finished rows in the batch until all rows finish
+and drops tokens after the first EOS. Use 1 for the serial full-prefix path.
+
+For two visible GPUs, keep `world_size: 1` and `gpu_ranks: [0]`. Set
+`rl_reference_device: 1` to place the frozen reference on CUDA device 1.
+Set `rl_rollout_device: 1` to build a sampling replica on that device.
+It copies the policy once per collection and stays fixed during reuse.
+These stages execute sequentially. The second card can reduce policy-device
+memory pressure, but a full replica also consumes memory and transfer time.
+
+From the hybrid recipe directory with `BASE_DIR` and `BASE_CHECKPOINT`
+set, run each mode in a fresh process. The benchmark uses temporary output.
+
+```bash
+export CUDA_VISIBLE_DEVICES=0,1
+for mode in serial local reference generation both; do
+  python ../rl/benchmark.py "$mode"
+done
+```
+
+Each process warms up one update, checks decoder gradient coverage, then
+times five complete optimizer updates including generation, chrF scoring,
+reference scoring and backward passes. Each update uses both arithmetic
+prompts, four samples per prompt, a 32-token cap and scoring batches of two.
+The benchmark uses chrF to give the base model a denser reward signal.
+The JSON reports the fraction of tied groups per step. Generated token
+counts may differ across modes because batching changes random draws.
+
+### Example on the 350M hybrid checkpoint at step 30,000
+
+Each mode generated 1,280 measured tokens. Peak memory is allocated PyTorch
+memory in GiB. Updates per second include policy synchronization.
+
+| Mode | Updates/s | Generation tokens/s | Peak 5090 | Peak 4090 | Policy copy ms/update |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Serial full prefixes | 0.157 | 43.8 | 4.29 | — | 0 |
+| Cached on 5090 | 0.765 | 290.9 | 4.29 | — | 0 |
+| Reference on 4090 | 0.785 | 300.0 | 3.60 | 0.72 | 0 |
+| Generation on 4090 | 0.736 | 299.3 | 4.29 | 0.72 | 78.8 |
+| Both on 4090 | 0.738 | 298.5 | 3.60 | 1.41 | 78.9 |
+
+Start with cached generation on one GPU. Reference offload saved 0.69 GiB
+on the policy GPU. Five updates are too few to establish a reliable speed
+advantage between the cached placements. Remeasure with your context length
+and group size before choosing a placement.

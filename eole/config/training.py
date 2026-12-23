@@ -296,6 +296,15 @@ class TrainingConfig(
         description="Path to a frozen reference model checkpoint used for the KL penalty. "
         "Required only when rl_kl_coef != 0.",
     )
+    rl_rollout_batch_size: int = Field(
+        default=1, ge=1, description="Parallel cached samples per GRPO prompt. One uses full prefixes."
+    )
+    rl_reference_device: int | None = Field(
+        default=None, ge=0, description="Optional CUDA index for a frozen GRPO reference."
+    )
+    rl_rollout_device: int | None = Field(
+        default=None, ge=0, description="Optional CUDA index for a GRPO sampling replica."
+    )
     rl_num_rollouts: int = Field(default=1, ge=1, description="Samples per prompt for GRPO.")
     rl_updates_per_group: int = Field(default=1, ge=1, description="Optimizer steps per frozen rollout group.")
     rl_clip: float = Field(default=0.2, gt=0, lt=1, description="GRPO likelihood ratio clipping radius.")
@@ -395,6 +404,14 @@ class TrainingConfig(
         if self.lora_embedding and (self.freeze_encoder or self.freeze_decoder):
             raise ValueError("Cannot use LoRa embedding with Enc/Dec-oder freezing")
 
+        if self.rl_rollout_device is not None and self.rl_rollout_batch_size == 1:
+            raise ValueError("A rollout replica requires cached sampling")
+        if self.rl_algorithm != "grpo" and (
+            self.rl_reference_device is not None
+            or self.rl_rollout_device is not None
+            or self.rl_rollout_batch_size != 1
+        ):
+            raise ValueError("Rollout and reference placement require GRPO")
         if self.rl_algorithm == "dpo":
             if not self.rl_reference_model or self.batch_type != "sents" or self.rl_kl_coef or self.rl_reward_metric:
                 raise ValueError("DPO requires rl_reference_model, sentence batches and no external KL or reward")

@@ -13,6 +13,8 @@ def answer(text):
     if not isinstance(text, str) or len(text) > 65536 or text.count("####") > 1:
         return None
     line = text.strip().split("\n")[-1]
+    if "####" not in text and "\n" in text.strip():
+        return None
     if "####" in text:
         if not line.startswith("####"):
             return None

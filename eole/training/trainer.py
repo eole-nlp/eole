@@ -786,7 +786,11 @@ def _build_rl_trainer(
             raise ValueError("Reference vocabulary mismatch")
         settings = running_config.model_copy(update=dict(train_from=running_config.rl_reference_model))
         reference_model = _ref_model_class.for_training(
-            _ref_meta["config"].model, ref_vocab, settings, metadata=_ref_meta, device_id=device_id
+            _ref_meta["config"].model,
+            ref_vocab,
+            settings,
+            metadata=_ref_meta,
+            device_id=device_id if running_config.rl_reference_device is None else running_config.rl_reference_device,
         )
         reference_model.requires_grad_(False).eval()
 
@@ -828,7 +832,7 @@ def _build_rl_trainer(
         if not model.is_decoder_only:
             raise ValueError("GRPO expects a decoder-only model")
         trainer_class = GRPOTrainer
-    return trainer_class(
+    trainer = trainer_class(
         tokenizer=tokenizer,
         model=model,
         train_loss=train_loss,
@@ -852,3 +856,10 @@ def _build_rl_trainer(
         model_saver=model_saver,
         earlystopper=earlystopper,
     )
+    if running_config.rl_rollout_device is not None:
+        with torch.cuda.device(running_config.rl_rollout_device):
+            replica = get_model_class(config.model).for_training(
+                config.model, vocabs, running_config, device_id=running_config.rl_rollout_device
+            )
+            trainer.replica = replica.requires_grad_(False).eval()
+    return trainer
