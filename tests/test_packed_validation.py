@@ -72,7 +72,7 @@ def test_disjoint_weighted_cache(recipe, tmp_path, monkeypatch):
 
 
 def test_named_sets_keep_primary_statistics():
-    trainer = Mock()
+    trainer = Mock(batch_objective=None)
     mix = Statistics(loss=6, n_tokens=3)
     wiki = Statistics(loss=12, n_tokens=4)
     trainer.validate.side_effect = [mix, wiki]

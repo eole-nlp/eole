@@ -499,7 +499,7 @@ class Trainer:
 
     def validate(self, valid_iter, moving_average=None):
         """For named iterators, the first set drives progress and early stopping."""
-        if isinstance(valid_iter, dict):
+        if self.batch_objective is None and isinstance(valid_iter, dict):
             if not valid_iter:
                 raise ValueError("Expected at least one validation set")
             primary = None
