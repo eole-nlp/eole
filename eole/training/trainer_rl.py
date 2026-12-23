@@ -8,7 +8,7 @@ checkpointing and reporting.
 
 The per-step logic is:
   1. sample a rollout (generation) from the current policy for each prompt
-     in the batch (:func:`eole.utils.generate_utils.generate_and_score`);
+     in the batch (:func:`eole.utils.generate_utils.generate_from_batch`);
   2. score the rollout with the configured reward scorer(s);
   3. recompute the log-probs of the sampled tokens under the current policy
      (:meth:`eole.models.model.BaseModel.compute_log_probs`) — this is what
@@ -26,15 +26,16 @@ all since it trains on offline preference pairs rather than on-policy
 rollouts.
 """
 
-from typing import Any, Dict, List
+from typing import Any, Dict
 
 import torch
 
 import eole.utils
 from eole.training.trainer import Trainer
-from eole.utils.logging import logger
-from eole.utils.misc import clear_gpu_cache, get_autocast
-from eole.utils.generate_utils import GenerationConfig, build_predictor_from_model, generate_and_score
+from eole.training.completion import score_completions
+from eole.training.rollout import generate, split_examples
+from eole.utils.misc import get_autocast
+from eole.utils.generate_utils import GenerationConfig, build_predictor_from_model, generate_from_batch
 
 
 class RLTrainer(Trainer):
@@ -63,12 +64,11 @@ class RLTrainer(Trainer):
         report_manager=None,
         model_saver=None,
         earlystopper=None,
+        tokenizer=None,
     ):
-        if model.is_decoder_only:
-            raise NotImplementedError(
-                "Decoder-only REINFORCE is disabled because rollout log probabilities omit the prompt "
-                "and can score the wrong token. Use an encoder-decoder model or unset training.rl_algorithm."
-            )
+        if model.is_decoder_only and tokenizer is None:
+            raise ValueError("Decoder-only REINFORCE requires sft_tokenize with loss_on completion")
+        self.tokenizer = tokenizer
         super().__init__(
             model=model,
             train_loss=train_loss,
@@ -112,119 +112,87 @@ class RLTrainer(Trainer):
             )
         return self._predictor
 
-    def _train_step(
-        self,
-        batches: List[Dict[str, Any]],
-        normalization: int,
-        total_stats: eole.utils.Statistics,
-        report_stats: eole.utils.Statistics,
-        step: int = 0,
-    ):
-        """Execute one REINFORCE training step on accumulated batches."""
+    def _train_step(self, batches, normalization, total_stats, report_stats, step=0):
+        """Generate first so every microbatch uses the same update-wide baseline."""
         self.optim.zero_grad(set_to_none=True)
+        training = self.model.training
+        self.model.eval()
+        try:
+            with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
+                samples = [self._rollout(b) for b in batches]
+                rewards = torch.cat([s[2] for s in samples]).float()
+                if not rewards.isfinite().all():
+                    raise ValueError("Nonfinite reward")
+                baseline = rewards.mean() if len(rewards) > 1 and self.rl_loss_compute.baseline == "batch_mean" else 0
+                aggregate = {"reward": rewards.mean().item(), "reward_std": rewards.std(unbiased=False).item()}
+                for batch, (prompts, answers, reward) in zip(batches, samples):
 
-        for batch in batches:
-            batch_stats = self._process_rl_batch(batch, normalization, step)
-            if batch_stats is not None:
-                total_stats.update(batch_stats)
-                report_stats.update(batch_stats)
+                    def score(model):
+                        if model.is_decoder_only:
+                            return score_completions(
+                                model, prompts, answers, self.rl_loss_compute.padding_idx, exclude_pad=True
+                            )
+                        return model.compute_log_probs(
+                            batch["src"],
+                            answers,
+                            batch["srclen"],
+                            images=batch.get("images"),
+                            prefix_len=batch.get("prefix_len"),
+                        )
 
+                    ref = None
+                    if self.reference_model is not None:
+                        with torch.no_grad():
+                            ref = score(self.reference_model)["token_log_probs"].float()
+                    out = score(self.model)
+                    loss, metrics = self.rl_loss_compute.compute_policy_loss(
+                        out["token_log_probs"].float(), out["padding_mask"], reward, ref, baseline=baseline
+                    )
+                    self.optim.backward(loss * (len(reward) / len(rewards)))
+                    for key in ("pg_loss", "kl"):
+                        aggregate[key] = aggregate.get(key, 0) + metrics.get(key, 0) * len(reward) / len(rewards)
+                    stats = eole.utils.Statistics(
+                        loss=loss.item() * len(reward),
+                        n_batchs=1,
+                        n_sents=len(reward),
+                        n_tokens=int(out["padding_mask"].sum()),
+                        computed_metrics=aggregate,
+                    )
+                    total_stats.update(stats)
+                    report_stats.update(stats)
+        finally:
+            self.model.train(training)
         self.gradient_synchronizer.synchronize()
         self.optim.step()
 
-    def _process_rl_batch(self, batch, normalization, step):
-        """Sample a rollout, score it, and backward the policy-gradient loss
-        for a single batch. Returns the batch's Statistics (or None on OOM)."""
-        predictor = self._get_predictor()
+    def _rollout(self, batch):
+        device = batch["src"].device
+        pad = self.rl_loss_compute.padding_idx
+        if self.model.is_decoder_only:
+            prompts, refs = split_examples(batch, pad)
+            eos = self.tokenizer.token_to_id(self.vocabs["specials"]["eos_token"])
+            answers = [generate(self.model, p, pad, eos, self.config.rl_gen_max_length) for p in prompts]
 
-        try:
-            gen_results = generate_and_score(
-                predictor,
-                batch,
-                self.reward_scorers,
-                return_token_ids=True,
-            )
-        except RuntimeError as exc:
-            if "CUDA out of memory" in str(exc):
-                logger.warning(
-                    "Step %d, CUDA OOM during rollout generation - batch skipped "
-                    "(consider reducing batch_size, rl_gen_max_length, or accum_count)",
-                    step,
-                )
-                clear_gpu_cache()
-                return None
-            raise
+            def decode(rows):
+                return [self.tokenizer.decode(row.tolist(), skip_special_tokens=True) for row in rows]
 
-        rewards = torch.tensor(
-            gen_results["rewards"][self.rl_reward_metric],
-            device=batch["src"].device,
-        )
-
-        # Rebuild a (batch, tgt_len) tensor of the sampled tokens (best/first
-        # rollout per prompt) to recompute differentiable log-probs.
-        # Use the model's actual pad index so compute_log_probs() builds the
-        # correct padding mask (fallback of 1 matches the EOLE convention and
-        # mirrors the fallback in compute_log_probs itself); for encoder-decoder
-        # models (tgt_shift=1) prepend a BOS token so the first real token
-        # survives the shift.
-        pad_idx = getattr(self.model, "tgt_pad_idx", getattr(self.model, "pad_idx", 1))
-        bos_id = None
-        if getattr(self.model, "tgt_shift", 0) == 1:
-            specials = self.vocabs.get("specials", {})
-            bos_token = specials.get("bos_token", "<s>")
-            if bos_token not in self.vocabs["tgt"]:
-                raise RuntimeError(
-                    f"RL training with an encoder-decoder model requires a BOS token in the target vocabulary, "
-                    f"but '{bos_token}' was not found. Check the 'bos_token' entry in vocabs['specials']."
-                )
-            bos_id = self.vocabs["tgt"].lookup_token(bos_token)
-        sampled_tgt, sampled_len = self._build_sampled_tgt(
-            gen_results["token_ids"], batch["src"].device, pad_idx=pad_idx, bos_id=bos_id
-        )
-
-        src = batch["src"]
-        src_len = batch["srclen"]
-        kwargs = {"images": batch.get("images"), "prefix_len": batch.get("prefix_len")}
-
-        with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
-            if self.model.is_decoder_only:
-                out = self.model.compute_log_probs(sampled_tgt, sampled_tgt, sampled_len, **kwargs)
-            else:
-                out = self.model.compute_log_probs(src, sampled_tgt, src_len, **kwargs)
-
-            ref_token_log_probs = None
-            if self.reference_model is not None:
-                with torch.no_grad():
-                    if self.model.is_decoder_only:
-                        ref_out = self.reference_model.compute_log_probs(
-                            sampled_tgt, sampled_tgt, sampled_len, **kwargs
-                        )
-                    else:
-                        ref_out = self.reference_model.compute_log_probs(src, sampled_tgt, src_len, **kwargs)
-                ref_token_log_probs = ref_out["token_log_probs"]
-
-            loss, loss_stats = self.rl_loss_compute.compute_policy_loss(
-                out["token_log_probs"],
-                out["padding_mask"],
-                rewards,
-                ref_token_log_probs=ref_token_log_probs,
-            )
-
-        if loss is not None:
-            self.optim.backward(loss / normalization)
-
-        n_sents = len(batch["srclen"])
-        n_tokens = int(out["padding_mask"].sum().item())
-        stats = eole.utils.Statistics(
-            loss=loss.item() * n_sents,
-            auxloss=0,
-            n_batchs=1,
-            n_sents=n_sents,
-            n_tokens=n_tokens,
-            n_correct=0,
-            computed_metrics={"reward": loss_stats["reward_mean"]},
-        )
-        return stats
+            preds, refs, sources = map(decode, (answers, refs, prompts))
+        else:
+            result = generate_from_batch(self._get_predictor(), batch, return_token_ids=True)
+            bos = self.vocabs["specials"]["bos_token"]
+            answers, _ = self._build_sampled_tgt(result["token_ids"], device, pad, self.vocabs["tgt"].lookup_token(bos))
+            prompts = None
+            preds = [p[0] for p in result["predictions"]]
+            refs = result["references"]
+            sources = [None] * len(preds)
+        scorer = self.reward_scorers[self.rl_reward_metric]
+        if isinstance(scorer, dict):
+            scorer = scorer["scorer"]
+        values = []
+        for pred, ref, src in zip(preds, refs, sources, strict=True):
+            value = scorer.compute_score([pred], [ref], [src] if src is not None else None)
+            values.append(torch.as_tensor(value).item())
+        return prompts, answers, torch.tensor(values, device=device, dtype=torch.float32)
 
     @staticmethod
     def _build_sampled_tgt(token_ids, device, pad_idx=1, bos_id=None):

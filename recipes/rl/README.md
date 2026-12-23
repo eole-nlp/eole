@@ -6,17 +6,33 @@ scorer reward. Run commands from the repository root on a source checkout after
 checkpoint, tokenizer/vocabulary, and aligned prompt/reference files before
 launching. It does not download a model or dataset.
 
-> **Use an encoder-decoder checkpoint for REINFORCE.** Eole blocks decoder-only
-> REINFORCE before training. Earlier versions could omit the prompt when
-> recomputing policy and reference log probabilities and score tokens at the
-> wrong positions. Treat results from those runs as unreliable. For supervised
-> decoder-only training, leave `training.rl_algorithm` unset.
+## Decoder-only smoke test
+
+From [the hybrid recipe](../fineweb-edu-and-more/SFT.md), set the same
+`BASE_DIR` and `BASE_CHECKPOINT` as for SFT and choose a fresh output.
+
+```bash
+export SFT_OUTPUT="$PWD/reinforce-output"
+eole train -c ../rl/decoder.yaml
+```
+
+Use one device and `sft_tokenize` with `loss_on: completion`. The final
+assistant answer supplies the reward reference. Only the preceding prompt
+goes to generation. The example uses sentence chrF for a wiring check.
+Use a higher-is-better scorer appropriate to your task for real training.
+Reserve context space for the rollout. Decoder sampling uses full prefixes,
+temperature one and no top-k or nucleus filtering. Padding is excluded.
+
+The loss averages trajectories across all accumulated batches once. The
+batch baseline uses the same population. The sampled sum of policy minus
+reference log probabilities is a detached reward cost. Monitor rewards
+and validation scores. Training policy loss has no perplexity interpretation.
 
 ## Status
 
 | Algorithm | Status |
 |-----------|--------|
-| REINFORCE | Encoder-decoder only (`reinforce.yaml`) |
+| REINFORCE | Decoder-only and encoder-decoder |
 | DPO       | Planned (needs a paired chosen/rejected preference data pipeline) |
 | GRPO      | Planned (group-relative baseline over several rollouts per prompt) |
 | PPO       | Planned (clipped surrogate objective + value model) |

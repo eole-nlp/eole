@@ -57,7 +57,7 @@ class RLLossCompute(nn.Module):
         n_tokens = padding_mask.to(token_log_probs.dtype).sum(dim=1).clamp(min=1)
         return diff.sum(dim=1) / n_tokens
 
-    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None):
+    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None, baseline=None):
         """Compute the policy-gradient loss.
 
         Args:
@@ -97,11 +97,13 @@ class REINFORCELossCompute(RLLossCompute):
             raise ValueError(f"Unsupported REINFORCE baseline: {baseline!r} (expected 'batch_mean' or 'none')")
         self.baseline = baseline
 
-    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None):
+    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None, baseline=None):
         seq_log_probs = self.sequence_log_probs(token_log_probs, padding_mask)
 
         rewards = rewards.to(seq_log_probs.dtype)
-        if self.baseline == "batch_mean" and rewards.numel() > 1:
+        if baseline is not None:
+            advantage = rewards - baseline
+        elif self.baseline == "batch_mean" and rewards.numel() > 1:
             advantage = rewards - rewards.mean()
         else:
             advantage = rewards
@@ -118,10 +120,12 @@ class REINFORCELossCompute(RLLossCompute):
 
         loss = pg_loss
         if self.kl_coef != 0.0 and ref_token_log_probs is not None:
-            kl = self.compute_kl_penalty(token_log_probs, ref_token_log_probs, padding_mask)
-            kl_loss = kl.mean()
-            loss = loss + self.kl_coef * kl_loss
-            stats["kl"] = kl_loss.item()
+            # Sampled trajectory KL is a detached cost. Differentiating the
+            # log ratio alone has zero expected gradient under the policy.
+            kl = self.sequence_log_probs(token_log_probs - ref_token_log_probs, padding_mask).detach()
+            surrogate = (kl * seq_log_probs).mean()
+            loss = loss + self.kl_coef * (kl.mean() + surrogate - surrogate.detach())
+            stats["kl"] = kl.mean().item()
 
         return loss, stats
 
