@@ -498,7 +498,24 @@ class Trainer:
                 self.moving_average[i] = (1 - average_decay) * avg + param.detach() * average_decay
 
     def validate(self, valid_iter, moving_average=None):
-        """Validate model."""
+        """For named iterators, the first set drives progress and early stopping."""
+        if isinstance(valid_iter, dict):
+            if not valid_iter:
+                raise ValueError("Expected at least one validation set")
+            primary = None
+            for name, batches in valid_iter.items():
+                result = self.validate(batches, moving_average=moving_average)
+                if not result.n_tokens:
+                    raise ValueError(f"No validation targets for {name}")
+                if primary is None:
+                    primary = result
+                primary.computed_metrics[f"{name}/ppl"] = result.ppl()
+                primary.computed_metrics[f"{name}/xent"] = result.xent()
+                logger.info(
+                    "Validation %s: %d targets, xent %.5f, ppl %.4f", name, result.n_tokens, result.xent(), result.ppl()
+                )
+            return primary
+
         valid_model = self.model
         if moving_average:
             # swap model params w/ moving average

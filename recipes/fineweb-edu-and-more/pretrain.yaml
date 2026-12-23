@@ -39,8 +39,7 @@ data:
     path_src: "hf://HuggingFaceTB/smollm-corpus/cosmopedia-v2/text"
     weight: 2
   valid:
-    # Small streamed holdout (~2M tokens). Keep it small: the whole corpus is
-    # re-streamed at every validation step (hf:// always reads split "train").
+    # packed_validation.py groups WikiText train rows into articles for a separate domain check.
     path_src: "hf://Salesforce/wikitext/wikitext-2-raw-v1/text"
 
 training:

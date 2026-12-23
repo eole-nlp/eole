@@ -6,23 +6,42 @@ from pathlib import Path
 import yaml
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
 
+# Pin the physical shard order used for partitioning and restored stream cursors.
+REVISIONS = {
+    "HuggingFaceFW/fineweb-edu": "87f09149ef4734204d70ed1d046ddc9ca3f2b8f9",
+    "mlfoundations/dclm-baseline-1.0-parquet": "817d6752765f6a41261085171dd546b104f60626",
+    "HuggingFaceTB/smollm-corpus": "3ba9d605774198c5868892d7a8deda78031a781f",
+    "Salesforce/wikitext": "b08601e04326c79dfdd32d625aee71d232d685c3",
+}
 
-def streams(config):
+
+def source(path):
     from datasets import load_dataset
     from pyarrow.dataset import ParquetFragmentScanOptions
 
+    parts = path.removeprefix("hf://").split("/")
+    repo = "/".join(parts[:2])
+    dataset = load_dataset(
+        repo,
+        *parts[2:-1],
+        revision=REVISIONS[repo],
+        streaming=True,
+        split="train",
+        fragment_scan_options=ParquetFragmentScanOptions(pre_buffer=False),
+    )
+    return dataset, parts[-1]
+
+
+def streams(config, *, held_out=False):
     for name, spec in config["data"].items():
         if name == "valid":
             continue
-        parts = spec["path_src"].removeprefix("hf://").split("/")
-        dataset = load_dataset(
-            "/".join(parts[:2]),
-            *parts[2:-1],
-            streaming=True,
-            split="train",
-            fragment_scan_options=ParquetFragmentScanOptions(pre_buffer=False)
-        )
-        yield dataset, parts[-1], spec["weight"]
+        dataset, field = source(spec["path_src"])
+        if dataset.num_shards < 2:
+            raise ValueError(f"{name} needs at least two shards for disjoint validation")
+        # Contiguous partitioning keeps the original training prefix and cursor order.
+        split = dataset.shard(num_shards=2, index=int(held_out), contiguous=True)
+        yield split, field, spec["weight"]
 
 
 def sample(config):
