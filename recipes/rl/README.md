@@ -1,5 +1,7 @@
 # RL fine-tuning recipes
 
+See the [350M arithmetic experiment](MATH_DEMO.md) for a complete SFT and GRPO run.
+
 Fine-tune an existing checkpoint with on-policy REINFORCE and a registered
 scorer reward. Run commands from the repository root on a source checkout after
 0.6.0. `reinforce.yaml` is a configuration template: provide a compatible base
