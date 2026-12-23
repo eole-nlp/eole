@@ -205,6 +205,9 @@ def train_worker(config: TrainConfig, device_id: int, on_progress=None, train_it
 
     context, trainer = prepare_trainer(config, device_id)
 
+    preferences = getattr(context.config.training, "rl_algorithm", None) == "dpo"
+    if preferences:
+        train_iter, valid_iter = trainer.batch_objective.datasets(context.config)
     # Build data iterators
     if train_iter is None:
         offset, stride = data_partition(context.config.training, device_id)
@@ -219,7 +222,7 @@ def train_worker(config: TrainConfig, device_id: int, on_progress=None, train_it
             device_id=device_id,
         )
 
-    if valid_iter is None:
+    if valid_iter is None and not preferences:
         valid_iter = build_dynamic_dataset_iter(
             context.config,
             context.transforms,

@@ -33,11 +33,11 @@ and validation scores. Training policy loss has no perplexity interpretation.
 | Algorithm | Status |
 |-----------|--------|
 | REINFORCE | Decoder-only and encoder-decoder |
-| DPO       | Planned (needs a paired chosen/rejected preference data pipeline) |
+| DPO       | Decoder-only offline pairs (`dpo.yaml`) |
 | GRPO      | Planned (group-relative baseline over several rollouts per prompt) |
 | PPO       | Planned (clipped surrogate objective + value model) |
 
-Setting `training.rl_algorithm` to `dpo`, `grpo`, or `ppo` currently raises a
+Setting `training.rl_algorithm` to `grpo` or `ppo` currently raises a
 `NotImplementedError` — these names are reserved so existing configs keep
 working once those algorithms land.
 
@@ -152,3 +152,36 @@ token-weighted entropy in nats. Length includes sampled EOS. The sampled
 mean log ratio to the base estimates forward KL and can be negative on
 small samples. The greedy log ratio is descriptive only. Defaults are
 `--seed 42 --limit 16`. Reserve room in the context for generated tokens.
+
+## Direct preference optimization
+
+Start in the hybrid recipe directory with the original vocabulary, tokenizer
+and `BASE_CHECKPOINT` as in the SFT example. Use a fresh output directory.
+
+```bash
+export BASE_DIR="$PWD"
+export SFT_OUTPUT="$PWD/dpo-output"
+eole train -c ../rl/dpo.yaml
+python ../rl/evaluate.py "$BASE_CHECKPOINT" "$SFT_OUTPUT/step_2" --output dpo-results.json
+```
+
+Replace [training pairs](pairs.jsonl) and [validation pairs](pairs-valid.jsonl)
+with separate local JSONL files. Each line contains three nonempty strings.
+
+```json
+{"prompt":"What is two plus three?","chosen":"Five.","rejected":"Seven."}
+```
+
+Use one text decoder on one device, sentence batches, and the same
+single-turn user and assistant format as SFT. The reader streams in file
+order and repeats training data. Shuffle before training. It rejects
+overlong pairs to preserve identical prompt context. Each answer includes EOS.
+
+Keep `rl_reference_model` fixed at the original checkpoint even when
+resuming the policy. DPO uses summed conditional answer log probabilities.
+The reward margin is `dpo_beta` (default 0.1) times the chosen minus rejected
+log likelihood ratios against the frozen reference. The objective averages
+negative log sigmoid of this margin over accumulated pairs. Validation
+reports mean loss, mean margin and the fraction of strictly positive margins.
+Identical starting weights give loss near 0.693 with dropout disabled.
+The four training pairs and one validation pair only exercise the workflow.

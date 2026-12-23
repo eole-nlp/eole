@@ -758,6 +758,9 @@ def _build_rl_trainer(
 
     running_config = config.training
 
+    dpo = running_config.rl_algorithm == "dpo"
+    if dpo and not model.is_decoder_only:
+        raise ValueError("DPO expects a decoder-only model")
     tokenizer = None
     if model.is_decoder_only:
         from tokenizers import Tokenizer
@@ -765,18 +768,15 @@ def _build_rl_trainer(
         spec = config.transforms_configs.sft_tokenize
         if "sft_tokenize" not in config.transforms or spec.loss_on != "completion":
             raise ValueError("Use sft_tokenize with loss_on completion for decoder RL")
-        if running_config.rl_gen_temperature != 1 or running_config.rl_gen_top_k or running_config.rl_gen_top_p:
+        if not dpo and (
+            running_config.rl_gen_temperature != 1 or running_config.rl_gen_top_k or running_config.rl_gen_top_p
+        ):
             raise ValueError("Decoder REINFORCE requires unfiltered unit-temperature sampling")
         tokenizer = Tokenizer.from_file(spec.path)
     if n_gpu > 1:
-        raise ValueError("Use one device for update-wide REINFORCE baselines")
-    rl_loss_compute = build_rl_loss_compute(config, vocabs)
-
-    reward_scorers_cls = get_scorers_cls([running_config.rl_reward_metric])
-    reward_scorers = build_scorers(config, reward_scorers_cls)
-
+        raise ValueError("Use one device for post-training")
     reference_model = None
-    if running_config.rl_kl_coef != 0.0:
+    if dpo or running_config.rl_kl_coef != 0.0:
         _ref_meta = get_metadata(running_config.rl_reference_model)
         _ref_model_class = get_model_class(_ref_meta["config"].model)
         from eole.inputters.inputter import dict_to_vocabs
@@ -789,6 +789,30 @@ def _build_rl_trainer(
             _ref_meta["config"].model, ref_vocab, settings, metadata=_ref_meta, device_id=device_id
         )
         reference_model.requires_grad_(False).eval()
+
+    if dpo:
+        from eole.training.preference import DPO
+
+        return Trainer(
+            model=model,
+            train_loss=None,
+            valid_loss=None,
+            scoring_preparator=None,
+            valid_scorers={},
+            optim=optim,
+            config=running_config,
+            n_gpu=n_gpu,
+            gpu_rank=gpu_rank,
+            report_manager=report_manager,
+            model_saver=model_saver,
+            earlystopper=earlystopper,
+            batch_objective=DPO(config, model, reference_model, tokenizer, vocabs),
+        )
+
+    rl_loss_compute = build_rl_loss_compute(config, vocabs)
+
+    reward_scorers_cls = get_scorers_cls([running_config.rl_reward_metric])
+    reward_scorers = build_scorers(config, reward_scorers_cls)
 
     rl_gen_config = GenerationConfig(
         max_length=running_config.rl_gen_max_length,
