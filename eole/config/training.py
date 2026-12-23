@@ -264,12 +264,10 @@ class TrainingConfig(
     )
 
     # RL fine-tuning configuration.
-    # "reinforce" and "dpo" are implemented. "grpo"/"ppo" are reserved
-    # names for planned follow-up work and will raise NotImplementedError.
     rl_algorithm: Literal["reinforce", "dpo", "grpo", "ppo"] | None = Field(
         default=None,
         description="RL fine-tuning algorithm to use instead of standard supervised training. "
-        "Use 'reinforce' or 'dpo'. 'grpo'/'ppo' are reserved for future support. "
+        "Use reinforce, dpo or grpo. PPO is reserved. "
         "Leave unset (None) for standard supervised (teacher-forced) training.",
     )
     dpo_beta: float = Field(
@@ -298,12 +296,19 @@ class TrainingConfig(
         description="Path to a frozen reference model checkpoint used for the KL penalty. "
         "Required only when rl_kl_coef != 0.",
     )
-    rl_num_rollouts: int = Field(
-        default=1,
-        description="Number of sampled generations (rollouts) per prompt. Not used by REINFORCE "
-        "(single rollout per prompt); reserved for group-relative methods (e.g. GRPO) which need "
-        "several rollouts per prompt to compute a group baseline. Currently ignored.",
+    rl_rollout_batch_size: int = Field(
+        default=1, ge=1, description="Parallel cached samples per GRPO prompt. One uses full prefixes."
     )
+    rl_reference_device: int | None = Field(
+        default=None, ge=0, description="Optional CUDA index for a frozen GRPO reference."
+    )
+    rl_rollout_device: int | None = Field(
+        default=None, ge=0, description="Optional CUDA index for a GRPO sampling replica."
+    )
+    rl_num_rollouts: int = Field(default=1, ge=1, description="Samples per prompt for GRPO.")
+    rl_updates_per_group: int = Field(default=1, ge=1, description="Optimizer steps per frozen rollout group.")
+    rl_clip: float = Field(default=0.2, gt=0, lt=1, description="GRPO likelihood ratio clipping radius.")
+    rl_score_batch_size: int = Field(default=2, ge=1, description="Maximum GRPO responses scored per microbatch.")
     rl_gen_max_length: int = Field(default=256, description="Maximum generation length for RL rollouts.")
     rl_gen_temperature: float = Field(default=1.0, description="Sampling temperature for RL rollouts.")
     rl_gen_top_k: int = Field(default=0, description="Top-k sampling for RL rollouts (0 disables it).")
@@ -399,14 +404,24 @@ class TrainingConfig(
         if self.lora_embedding and (self.freeze_encoder or self.freeze_decoder):
             raise ValueError("Cannot use LoRa embedding with Enc/Dec-oder freezing")
 
+        if self.rl_rollout_device is not None and self.rl_rollout_batch_size == 1:
+            raise ValueError("A rollout replica requires cached sampling")
+        if self.rl_algorithm != "grpo" and (
+            self.rl_reference_device is not None
+            or self.rl_rollout_device is not None
+            or self.rl_rollout_batch_size != 1
+        ):
+            raise ValueError("Rollout and reference placement require GRPO")
         if self.rl_algorithm == "dpo":
             if not self.rl_reference_model or self.batch_type != "sents" or self.rl_kl_coef or self.rl_reward_metric:
                 raise ValueError("DPO requires rl_reference_model, sentence batches and no external KL or reward")
         elif self.rl_algorithm is not None:
-            if self.rl_algorithm != "reinforce":
+            if self.rl_algorithm == "grpo" and self.rl_num_rollouts < 2:
+                raise ValueError("GRPO needs at least two rollouts")
+            if self.rl_algorithm not in ("reinforce", "grpo"):
                 raise NotImplementedError(
                     f"rl_algorithm={self.rl_algorithm!r} is planned but not implemented yet. "
-                    "Use 'reinforce' or 'dpo'."
+                    "Use reinforce, dpo or grpo."
                 )
             if not self.rl_reward_metric:
                 raise ValueError("rl_reward_metric must be set when rl_algorithm is set.")

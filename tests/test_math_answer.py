@@ -33,3 +33,7 @@ def test_exact_reward():
     assert metric.compute_score(["#### 2/4"], [".5"]) == 1
     with pytest.raises(ValueError):
         metric.compute_score(["bad"], ["bad"])
+
+
+def test_unmarked_list_of_guesses_is_invalid():
+    assert answer("1\n2\n3") is None

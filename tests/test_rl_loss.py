@@ -116,7 +116,7 @@ class TestTrainingConfigRLValidation(unittest.TestCase):
 
     def test_unimplemented_algorithm_raises_not_implemented(self):
         with self.assertRaises(NotImplementedError):
-            TrainingConfig(rl_algorithm="grpo")
+            TrainingConfig(rl_algorithm="ppo")
 
     def test_reinforce_requires_reward_metric(self):
         with self.assertRaises(ValueError):

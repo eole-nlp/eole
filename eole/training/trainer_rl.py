@@ -1,29 +1,7 @@
-"""
-RL trainer for on-policy RL fine-tuning methods (currently REINFORCE).
+"""On-policy training and rollout scoring.
 
-This subclasses :class:`eole.training.trainer.Trainer` and only overrides
-``_train_step()`` (the extension point added by the RL-readiness
-refactoring), reusing the outer loop for scheduling, validation,
-checkpointing and reporting.
-
-The per-step logic is:
-  1. sample a rollout (generation) from the current policy for each prompt
-     in the batch (:func:`eole.utils.generate_utils.generate_from_batch`);
-  2. score the rollout with the configured reward scorer(s);
-  3. recompute the log-probs of the sampled tokens under the current policy
-     (:meth:`eole.models.model.BaseModel.compute_log_probs`) — this is what
-     is differentiated through, as opposed to the (non-differentiable)
-     generation step itself;
-  4. optionally recompute the same log-probs under a frozen reference model
-     for a KL penalty;
-  5. turn (log-probs, reward) into a policy-gradient loss
-     (:class:`eole.utils.rl_loss.REINFORCELossCompute`) and backward it.
-
-Only REINFORCE is implemented. GRPO/PPO would subclass :class:`RLTrainer`
-(e.g. to add a group-relative baseline or a clipped surrogate objective) and
-reuse the same rollout/scoring plumbing; DPO would not use this trainer at
-all since it trains on offline preference pairs rather than on-policy
-rollouts.
+RLTrainer implements REINFORCE. GRPOTrainer reuses its prompt handling,
+reward calculation and model setup for groups of decoder rollouts.
 """
 
 from typing import Any, Dict
@@ -165,13 +143,19 @@ class RLTrainer(Trainer):
         self.gradient_synchronizer.synchronize()
         self.optim.step()
 
+    def _generate(self, prompts, pad, eos):
+        return [generate(self.model, p, pad, eos, self.config.rl_gen_max_length) for p in prompts]
+
     def _rollout(self, batch):
         device = batch["src"].device
         pad = self.rl_loss_compute.padding_idx
         if self.model.is_decoder_only:
             prompts, refs = split_examples(batch, pad)
+            if self.config.rl_algorithm == "grpo":
+                prompts = [p for p in prompts for _ in range(self.config.rl_num_rollouts)]
+                refs = [r for r in refs for _ in range(self.config.rl_num_rollouts)]
             eos = self.tokenizer.token_to_id(self.vocabs["specials"]["eos_token"])
-            answers = [generate(self.model, p, pad, eos, self.config.rl_gen_max_length) for p in prompts]
+            answers = self._generate(prompts, pad, eos)
 
             def decode(rows):
                 return [self.tokenizer.decode(row.tolist(), skip_special_tokens=True) for row in rows]
