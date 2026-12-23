@@ -185,3 +185,15 @@ negative log sigmoid of this margin over accumulated pairs. Validation
 reports mean loss, mean margin and the fraction of strictly positive margins.
 Identical starting weights give loss near 0.693 with dropout disabled.
 The four training pairs and one validation pair only exercise the workflow.
+
+## Verifiable arithmetic rewards
+
+Run `eole train -c ../rl/math.yaml` with the decoder example environment and
+a fresh output. Replace the tiny local conversations with GSM8K-style tasks.
+The MATH scorer compares exact signed integers, grouped thousands, decimals,
+integer fractions and percentages. Give a bare number or finish reasoning
+with one line starting with `####` followed by the number. Units, expressions,
+multiple markers and zero denominators fail. Invalid gold answers stop training.
+Keep references short enough to avoid truncation. By default only correctness
+counts. With `rl_format_weight: 0.1`, a well-formed marked answer earns 0.1
+even if wrong and correctness contributes the remaining 0.9.

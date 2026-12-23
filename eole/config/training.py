@@ -280,6 +280,9 @@ class TrainingConfig(
         description="Name of the scorer (see valid_metrics/scorers registry) used as the reward "
         "signal for RL training. Required for REINFORCE.",
     )
+    rl_format_weight: float = Field(
+        default=0, ge=0, lt=1, description="Fraction of MATH reward for a valid final #### line."
+    )
     rl_baseline: Literal["batch_mean", "none"] = Field(
         default="batch_mean",
         description="Variance-reduction baseline subtracted from the reward before computing the "
