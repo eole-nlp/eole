@@ -6,22 +6,38 @@ scorer reward. Run commands from the repository root on a source checkout after
 checkpoint, tokenizer/vocabulary, and aligned prompt/reference files before
 launching. It does not download a model or dataset.
 
-> **Use an encoder-decoder checkpoint for REINFORCE.** Eole blocks decoder-only
-> REINFORCE before training. Earlier versions could omit the prompt when
-> recomputing policy and reference log probabilities and score tokens at the
-> wrong positions. Treat results from those runs as unreliable. For supervised
-> decoder-only training, leave `training.rl_algorithm` unset.
+## Decoder-only smoke test
+
+From [the hybrid recipe](../fineweb-edu-and-more/SFT.md), set the same
+`BASE_DIR` and `BASE_CHECKPOINT` as for SFT and choose a fresh output.
+
+```bash
+export SFT_OUTPUT="$PWD/reinforce-output"
+eole train -c ../rl/decoder.yaml
+```
+
+Use one device and `sft_tokenize` with `loss_on: completion`. The final
+assistant answer supplies the reward reference. Only the preceding prompt
+goes to generation. The example uses sentence chrF for a wiring check.
+Use a higher-is-better scorer appropriate to your task for real training.
+Reserve context space for the rollout. Decoder sampling uses full prefixes,
+temperature one and no top-k or nucleus filtering. Padding is excluded.
+
+The loss averages trajectories across all accumulated batches once. The
+batch baseline uses the same population. The sampled sum of policy minus
+reference log probabilities is a detached reward cost. Monitor rewards
+and validation scores. Training policy loss has no perplexity interpretation.
 
 ## Status
 
 | Algorithm | Status |
 |-----------|--------|
-| REINFORCE | Encoder-decoder only (`reinforce.yaml`) |
-| DPO       | Planned (needs a paired chosen/rejected preference data pipeline) |
-| GRPO      | Planned (group-relative baseline over several rollouts per prompt) |
+| REINFORCE | Decoder-only and encoder-decoder |
+| DPO       | Decoder-only offline pairs (`dpo.yaml`) |
+| GRPO      | Decoder-only grouped rollouts |
 | PPO       | Planned (clipped surrogate objective + value model) |
 
-Setting `training.rl_algorithm` to `dpo`, `grpo`, or `ppo` currently raises a
+Setting `training.rl_algorithm` to `ppo` currently raises a
 `NotImplementedError` — these names are reserved so existing configs keep
 working once those algorithms land.
 
@@ -107,7 +123,7 @@ training:
 
 | Field | Default | Description |
 |-------|---------|-------------|
-| `rl_algorithm` | — | `reinforce` (required; `dpo`/`grpo`/`ppo` reserved for future use) |
+| `rl_algorithm` | — | `reinforce` (use `grpo` for grouped sampling) |
 | `rl_reward_metric` | — | Scorer name (required) |
 | `rl_baseline` | `batch_mean` | `batch_mean` (subtract batch-mean reward) or `none` |
 | `rl_kl_coef` | `0.0` | KL-penalty weight; `0` disables the penalty and the reference model |
@@ -116,3 +132,137 @@ training:
 | `rl_gen_temperature` | `1.0` | Sampling temperature for rollouts |
 | `rl_gen_top_k` | `0` | Top-k sampling (`0` = disabled) |
 | `rl_gen_top_p` | `0.0` | Nucleus (top-p) sampling (`0` = disabled) |
+
+## Compare hybrid checkpoints
+
+From the hybrid recipe directory, set the three paths to completed checkpoint
+directories. The first is also the fixed reference for every comparison.
+
+```bash
+python ../rl/evaluate.py "$BASE_CHECKPOINT" "$SFT_CHECKPOINT" "$RL_CHECKPOINT" --output results.json
+```
+
+The [four prompts](eval.jsonl) check the evaluation path. For a meaningful
+comparison pass `--data heldout.jsonl` with independent prompt and answer
+strings. Use the same tokenizer, checkpoint snapshots, software, device,
+prompt order, seed and generation limit. Each model gets identical per-row
+seeds. The JSON includes predictions, data and tokenizer hashes, exact match
+after trimming and case folding, chrF reward, mean completion length and
+token-weighted entropy in nats. Length includes sampled EOS. The sampled
+mean log ratio to the base estimates forward KL and can be negative on
+small samples. The greedy log ratio is descriptive only. Defaults are
+`--seed 42 --limit 16`. Reserve room in the context for generated tokens.
+
+## Direct preference optimization
+
+Start in the hybrid recipe directory with the original vocabulary, tokenizer
+and `BASE_CHECKPOINT` as in the SFT example. Use a fresh output directory.
+
+```bash
+export BASE_DIR="$PWD"
+export SFT_OUTPUT="$PWD/dpo-output"
+eole train -c ../rl/dpo.yaml
+python ../rl/evaluate.py "$BASE_CHECKPOINT" "$SFT_OUTPUT/step_2" --output dpo-results.json
+```
+
+Replace [training pairs](pairs.jsonl) and [validation pairs](pairs-valid.jsonl)
+with separate local JSONL files. Each line contains three nonempty strings.
+
+```json
+{"prompt":"What is two plus three?","chosen":"Five.","rejected":"Seven."}
+```
+
+Use one text decoder on one device, sentence batches, and the same
+single-turn user and assistant format as SFT. The reader streams in file
+order and repeats training data. Shuffle before training. It rejects
+overlong pairs to preserve identical prompt context. Each answer includes EOS.
+
+Keep `rl_reference_model` fixed at the original checkpoint even when
+resuming the policy. DPO uses summed conditional answer log probabilities.
+The reward margin is `dpo_beta` (default 0.1) times the chosen minus rejected
+log likelihood ratios against the frozen reference. The objective averages
+negative log sigmoid of this margin over accumulated pairs. Validation
+reports mean loss, mean margin and the fraction of strictly positive margins.
+Identical starting weights give loss near 0.693 with dropout disabled.
+The four training pairs and one validation pair only exercise the workflow.
+
+## Verifiable arithmetic rewards
+
+Run `eole train -c ../rl/math.yaml` with the decoder example environment and
+a fresh output. Replace the tiny local conversations with GSM8K-style tasks.
+The MATH scorer compares exact signed integers, grouped thousands, decimals,
+integer fractions and percentages. Give a bare number or finish reasoning
+with one line starting with `####` followed by the number. Units, expressions,
+multiple markers and zero denominators fail. Invalid gold answers stop training.
+Keep references short enough to avoid truncation. By default only correctness
+counts. With `rl_format_weight: 0.1`, a well-formed marked answer earns 0.1
+even if wrong and correctness contributes the remaining 0.9.
+
+## Group relative policy optimization
+
+Run `eole train -c ../rl/grpo.yaml` in the same environment with a fresh
+output. Each accumulated prompt gets four samples. Rewards are standardized
+within each prompt using population standard deviation. Constant rewards
+produce zero advantage. Monitor `flat_groups` (fraction with no reward spread).
+If it stays at one, use a stronger SFT checkpoint or easier prompts. A raw
+pretraining checkpoint may never produce a parseable answer.
+
+The example uses two optimizer updates per rollout collection. Old policy
+scores and reference scores stay fixed across those updates. The loss clips
+token ratios to 1 ± `rl_clip`, adds the nonnegative sampled KL estimator,
+then averages tokens within each completion and completions across the update.
+`rl_score_batch_size` controls recomputation memory. Steps count optimizer
+updates. Resume starts a fresh collection, so save at collection boundaries.
+Validation perplexity measures teacher-forced answers. Assess generated
+answers separately.
+
+## Rollout placement and benchmark
+
+Use `rl_rollout_batch_size: 4` to sample four independent continuations of
+each prompt together. This path uses the hybrid decoder KV and recurrent
+caches, saves the sampling log probabilities and frees the caches before
+backpropagation. It keeps finished rows in the batch until all rows finish
+and drops tokens after the first EOS. Use 1 for the serial full-prefix path.
+
+For two visible GPUs, keep `world_size: 1` and `gpu_ranks: [0]`. Set
+`rl_reference_device: 1` to place the frozen reference on CUDA device 1.
+Set `rl_rollout_device: 1` to build a sampling replica on that device.
+It copies the policy once per collection and stays fixed during reuse.
+These stages execute sequentially. The second card can reduce policy-device
+memory pressure, but a full replica also consumes memory and transfer time.
+
+From the hybrid recipe directory with `BASE_DIR` and `BASE_CHECKPOINT`
+set, run each mode in a fresh process. The benchmark uses temporary output.
+
+```bash
+export CUDA_VISIBLE_DEVICES=0,1
+for mode in serial local reference generation both; do
+  python ../rl/benchmark.py "$mode"
+done
+```
+
+Each process warms up one update, checks decoder gradient coverage, then
+times five complete optimizer updates including generation, chrF scoring,
+reference scoring and backward passes. Each update uses both arithmetic
+prompts, four samples per prompt, a 32-token cap and scoring batches of two.
+The benchmark uses chrF to give the base model a denser reward signal.
+The JSON reports the fraction of tied groups per step. Generated token
+counts may differ across modes because batching changes random draws.
+
+### Example on the 350M hybrid checkpoint at step 30,000
+
+Each mode generated 1,280 measured tokens. Peak memory is allocated PyTorch
+memory in GiB. Updates per second include policy synchronization.
+
+| Mode | Updates/s | Generation tokens/s | Peak 5090 | Peak 4090 | Policy copy ms/update |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Serial full prefixes | 0.157 | 43.8 | 4.29 | — | 0 |
+| Cached on 5090 | 0.765 | 290.9 | 4.29 | — | 0 |
+| Reference on 4090 | 0.785 | 300.0 | 3.60 | 0.72 | 0 |
+| Generation on 4090 | 0.736 | 299.3 | 4.29 | 0.72 | 78.8 |
+| Both on 4090 | 0.738 | 298.5 | 3.60 | 1.41 | 78.9 |
+
+Start with cached generation on one GPU. Reference offload saved 0.69 GiB
+on the policy GPU. Five updates are too few to establish a reliable speed
+advantage between the cached placements. Remeasure with your context length
+and group size before choosing a placement.

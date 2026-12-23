@@ -18,10 +18,10 @@ def job(world_size, ranks, mode="data_parallel"):
     )
 
 
-def test_decoder_only_reinforce_rejected_before_training():
+def test_decoder_only_reinforce_requires_prompt_boundary():
     from eole.training.trainer_rl import RLTrainer
 
-    with pytest.raises(NotImplementedError, match="Decoder-only REINFORCE"):
+    with pytest.raises(ValueError, match="Decoder-only REINFORCE"):
         RLTrainer(
             model=SimpleNamespace(is_decoder_only=True),
             train_loss=None,

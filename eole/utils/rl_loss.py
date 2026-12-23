@@ -1,14 +1,7 @@
-"""
-Loss computations for RL fine-tuning methods (REINFORCE and, in the future,
-GRPO/PPO). These build on top of the RL-readiness refactoring
-(``ModelOutput``, ``BaseModel.compute_log_probs()``, ``eole.utils.generate_utils``)
-to turn on-policy rollouts + reward signals into a policy-gradient loss.
+"""On-policy loss utilities.
 
-DPO is intentionally *not* implemented here: it is an offline, pairwise
-preference method (chosen/rejected completions for the same prompt) and
-needs its own data pipeline rather than the on-policy generation used by
-REINFORCE/GRPO/PPO. See ``eole.utils.loss`` / ``eole.training.trainer_rl`` docstrings
-for the planned extension points.
+GRPO shares the rollout padding convention and implements its clipped
+objective in eole.training.grpo. DPO uses eole.training.preference.
 """
 
 import torch.nn as nn
@@ -57,7 +50,7 @@ class RLLossCompute(nn.Module):
         n_tokens = padding_mask.to(token_log_probs.dtype).sum(dim=1).clamp(min=1)
         return diff.sum(dim=1) / n_tokens
 
-    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None):
+    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None, baseline=None):
         """Compute the policy-gradient loss.
 
         Args:
@@ -97,11 +90,13 @@ class REINFORCELossCompute(RLLossCompute):
             raise ValueError(f"Unsupported REINFORCE baseline: {baseline!r} (expected 'batch_mean' or 'none')")
         self.baseline = baseline
 
-    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None):
+    def compute_policy_loss(self, token_log_probs, padding_mask, rewards, ref_token_log_probs=None, baseline=None):
         seq_log_probs = self.sequence_log_probs(token_log_probs, padding_mask)
 
         rewards = rewards.to(seq_log_probs.dtype)
-        if self.baseline == "batch_mean" and rewards.numel() > 1:
+        if baseline is not None:
+            advantage = rewards - baseline
+        elif self.baseline == "batch_mean" and rewards.numel() > 1:
             advantage = rewards - rewards.mean()
         else:
             advantage = rewards
@@ -118,10 +113,12 @@ class REINFORCELossCompute(RLLossCompute):
 
         loss = pg_loss
         if self.kl_coef != 0.0 and ref_token_log_probs is not None:
-            kl = self.compute_kl_penalty(token_log_probs, ref_token_log_probs, padding_mask)
-            kl_loss = kl.mean()
-            loss = loss + self.kl_coef * kl_loss
-            stats["kl"] = kl_loss.item()
+            # Sampled trajectory KL is a detached cost. Differentiating the
+            # log ratio alone has zero expected gradient under the policy.
+            kl = self.sequence_log_probs(token_log_probs - ref_token_log_probs, padding_mask).detach()
+            surrogate = (kl * seq_log_probs).mean()
+            loss = loss + self.kl_coef * (kl.mean() + surrogate - surrogate.detach())
+            stats["kl"] = kl.mean().item()
 
         return loss, stats
 
@@ -140,12 +137,13 @@ class REINFORCELossCompute(RLLossCompute):
 def build_rl_loss_compute(config, vocabs):
     """Factory building the appropriate RL loss compute for ``config.training.rl_algorithm``."""
     algorithm = config.training.rl_algorithm
-    if algorithm == "reinforce":
+    if algorithm in ("reinforce", "grpo"):
         return REINFORCELossCompute.from_config(config, vocabs)
-    elif algorithm in ("dpo", "grpo", "ppo"):
+    elif algorithm == "dpo":
+        raise ValueError("DPO uses the offline preference objective instead of rollout losses")
+    elif algorithm == "ppo":
         raise NotImplementedError(
-            f"rl_algorithm={algorithm!r} is planned but not implemented yet. "
-            "Only 'reinforce' is currently supported."
+            f"rl_algorithm={algorithm!r} is planned but not implemented yet. " "Use reinforce, grpo or dpo."
         )
     else:
         raise ValueError(f"Unknown rl_algorithm={algorithm!r}")

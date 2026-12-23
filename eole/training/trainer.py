@@ -758,19 +758,65 @@ def _build_rl_trainer(
 
     running_config = config.training
 
+    dpo = running_config.rl_algorithm == "dpo"
+    if dpo and not model.is_decoder_only:
+        raise ValueError("DPO expects a decoder-only model")
+    tokenizer = None
+    if model.is_decoder_only:
+        from tokenizers import Tokenizer
+
+        spec = config.transforms_configs.sft_tokenize
+        if "sft_tokenize" not in config.transforms or spec.loss_on != "completion":
+            raise ValueError("Use sft_tokenize with loss_on completion for decoder RL")
+        if not dpo and (
+            running_config.rl_gen_temperature != 1 or running_config.rl_gen_top_k or running_config.rl_gen_top_p
+        ):
+            raise ValueError("Decoder REINFORCE requires unfiltered unit-temperature sampling")
+        tokenizer = Tokenizer.from_file(spec.path)
+    if n_gpu > 1:
+        raise ValueError("Use one device for post-training")
+    reference_model = None
+    if dpo or running_config.rl_kl_coef != 0.0:
+        _ref_meta = get_metadata(running_config.rl_reference_model)
+        _ref_model_class = get_model_class(_ref_meta["config"].model)
+        from eole.inputters.inputter import dict_to_vocabs
+
+        ref_vocab = dict_to_vocabs(_ref_meta["vocab"])
+        if any(ref_vocab[k].tokens_to_ids != vocabs[k].tokens_to_ids for k in ("src", "tgt")):
+            raise ValueError("Reference vocabulary mismatch")
+        settings = running_config.model_copy(update=dict(train_from=running_config.rl_reference_model))
+        reference_model = _ref_model_class.for_training(
+            _ref_meta["config"].model,
+            ref_vocab,
+            settings,
+            metadata=_ref_meta,
+            device_id=device_id if running_config.rl_reference_device is None else running_config.rl_reference_device,
+        )
+        reference_model.requires_grad_(False).eval()
+
+    if dpo:
+        from eole.training.preference import DPO
+
+        return Trainer(
+            model=model,
+            train_loss=None,
+            valid_loss=None,
+            scoring_preparator=None,
+            valid_scorers={},
+            optim=optim,
+            config=running_config,
+            n_gpu=n_gpu,
+            gpu_rank=gpu_rank,
+            report_manager=report_manager,
+            model_saver=model_saver,
+            earlystopper=earlystopper,
+            batch_objective=DPO(config, model, reference_model, tokenizer, vocabs),
+        )
+
     rl_loss_compute = build_rl_loss_compute(config, vocabs)
 
     reward_scorers_cls = get_scorers_cls([running_config.rl_reward_metric])
     reward_scorers = build_scorers(config, reward_scorers_cls)
-
-    reference_model = None
-    if running_config.rl_kl_coef != 0.0:
-        _ref_meta = get_metadata(running_config.rl_reference_model)
-        _ref_model_class = get_model_class(_ref_meta["config"].model)
-        reference_model, _, _ = _ref_model_class.for_inference(
-            config, device_id=device_id, model_path=running_config.rl_reference_model
-        )
-        reference_model.eval()
 
     rl_gen_config = GenerationConfig(
         max_length=running_config.rl_gen_max_length,
@@ -779,7 +825,15 @@ def _build_rl_trainer(
         top_p=running_config.rl_gen_top_p,
     )
 
-    return RLTrainer(
+    trainer_class = RLTrainer
+    if running_config.rl_algorithm == "grpo":
+        from eole.training.grpo import GRPOTrainer
+
+        if not model.is_decoder_only:
+            raise ValueError("GRPO expects a decoder-only model")
+        trainer_class = GRPOTrainer
+    trainer = trainer_class(
+        tokenizer=tokenizer,
         model=model,
         train_loss=train_loss,
         valid_loss=valid_loss,
@@ -802,3 +856,10 @@ def _build_rl_trainer(
         model_saver=model_saver,
         earlystopper=earlystopper,
     )
+    if running_config.rl_rollout_device is not None:
+        with torch.cuda.device(running_config.rl_rollout_device):
+            replica = get_model_class(config.model).for_training(
+                config.model, vocabs, running_config, device_id=running_config.rl_rollout_device
+            )
+            trainer.replica = replica.requires_grad_(False).eval()
+    return trainer

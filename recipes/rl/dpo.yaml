@@ -1,0 +1,51 @@
+seed: 42
+report_every: 1
+tensorboard: false
+share_vocab: true
+src_vocab: "${BASE_DIR}/vocab.txt"
+decoder_start_token: ""
+eos_token: "<|endoftext|>"
+pad_token: "<|pad|>"
+unk_token: "<|unk|>"
+bos_token: "<|bos|>"
+transforms: [sft_tokenize]
+transforms_configs:
+  sft_tokenize:
+    path: "${BASE_DIR}/tokenizer.json"
+    loss_on: completion
+    max_length: 4096
+    max_completion_length: 1024
+data:
+  train:
+    path_src: ../rl/pairs.jsonl
+  valid:
+    path_src: ../rl/pairs-valid.jsonl
+training:
+  rl_algorithm: dpo
+  rl_reference_model: "${BASE_CHECKPOINT}"
+  train_from: "${BASE_CHECKPOINT}"
+  model_path: "${SFT_OUTPUT}"
+  reset_optim: all
+  world_size: 1
+  gpu_ranks: [0]
+  compute_dtype: bf16
+  use_amp: false
+  optim: adamw
+  learning_rate: 0.00001
+  decay_method: none
+  warmup_steps: 0
+  normalization: tokens
+  batch_type: sents
+  batch_size: 1
+  batch_size_multiple: 1
+  accum_count: [2]
+  accum_steps: [0]
+  num_workers: 0
+  bucket_size: 8
+  bucket_size_init: 8
+  bucket_size_increment: 0
+  train_steps: 2
+  valid_steps: 2
+  valid_batch_size: 1
+  save_checkpoint_steps: 2
+  keep_checkpoint: 1

@@ -1,0 +1,2 @@
+{"messages":[{"role":"user","content":"Sam has 3 pens and gets 4 more. How many now? End with #### and the number."},{"role":"assistant","content":"#### 7"}]}
+{"messages":[{"role":"user","content":"Share 12 apples among 3 people equally. How many each? End with #### and the number."},{"role":"assistant","content":"#### 4"}]}
