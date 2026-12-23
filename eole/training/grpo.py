@@ -2,7 +2,7 @@
 
 import torch
 
-from eole.training.rollout import cached_group
+from eole.training.rollout import cached_group, split_examples
 from eole.training.completion import score_completions
 from eole.training.trainer_rl import RLTrainer
 from eole.utils.misc import get_autocast
@@ -112,8 +112,10 @@ class GRPOTrainer(RLTrainer):
                 portion = len(prompts) / len(rewards)
                 self.optim.backward(loss * portion)
                 metrics["grpo_loss"] += loss.item() * portion
+            if self.config.rl_sft_coef:
+                metrics["gold_nll"] = self._backward_gold(batches)
             stats = Statistics(
-                loss=metrics["grpo_loss"] * len(rewards),
+                loss=(metrics["grpo_loss"] + self.config.rl_sft_coef * metrics.get("gold_nll", 0.0)) * len(rewards),
                 n_sents=len(rewards),
                 n_batchs=1,
                 n_tokens=sum(len(a) for chunk in self.samples for a in chunk[1]),
@@ -125,3 +127,19 @@ class GRPOTrainer(RLTrainer):
             self.model.train(training)
         self.gradient_synchronizer.synchronize()
         self.optim.step()
+
+    def _backward_gold(self, batches):
+        """Normalize over gold tokens across accumulated batches, once per prompt."""
+        examples = [split_examples(batch, self.rl_loss_compute.padding_idx) for batch in batches]
+        count = sum(len(r) for _, refs in examples for r in refs)
+        size = self.config.rl_score_batch_size
+        total = 0.0
+        for prompts, refs in examples:
+            for start in range(0, len(refs), size):
+                sl = slice(start, start + size)
+                with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
+                    out = self._score(self.model, prompts[sl], refs[sl])
+                    nll = -out["sequence_log_probs"].sum() / count
+                self.optim.backward(self.config.rl_sft_coef * nll)
+                total += nll.item()
+        return total

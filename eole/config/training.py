@@ -307,6 +307,9 @@ class TrainingConfig(
     )
     rl_num_rollouts: int = Field(default=1, ge=1, description="Samples per prompt for GRPO.")
     rl_updates_per_group: int = Field(default=1, ge=1, description="Optimizer steps per frozen rollout group.")
+    rl_sft_coef: float = Field(
+        default=0.0, ge=0, allow_inf_nan=False, description="Weight of per-token gold completion NLL in GRPO."
+    )
     rl_clip: float = Field(default=0.2, gt=0, lt=1, description="GRPO likelihood ratio clipping radius.")
     rl_score_batch_size: int = Field(default=2, ge=1, description="Maximum GRPO responses scored per microbatch.")
     rl_gen_max_length: int = Field(default=256, description="Maximum generation length for RL rollouts.")
@@ -406,6 +409,8 @@ class TrainingConfig(
 
         if self.rl_rollout_device is not None and self.rl_rollout_batch_size == 1:
             raise ValueError("A rollout replica requires cached sampling")
+        if self.rl_algorithm != "grpo" and self.rl_sft_coef:
+            raise ValueError("rl_sft_coef requires GRPO")
         if self.rl_algorithm != "grpo" and (
             self.rl_reference_device is not None
             or self.rl_rollout_device is not None
