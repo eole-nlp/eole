@@ -200,6 +200,8 @@ even if wrong and correctness contributes the remaining 0.9.
 
 ## Group relative policy optimization
 
+See the [Qwen scheduling comparison](scheduling/README.md) for a one-step benchmark with supervised controls.
+
 Run `eole train -c ../rl/grpo.yaml` in the same environment with a fresh
 output. Each accumulated prompt gets four samples. Rewards are standardized
 within each prompt using population standard deviation. Constant rewards
