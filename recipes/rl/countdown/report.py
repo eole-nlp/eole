@@ -4,7 +4,8 @@ import sys
 import json
 from pathlib import Path
 import numpy as np
-from check import score
+from check import score, read
+from data import additive
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "gsm"))
 from compare import paired  # noqa: E402
@@ -24,6 +25,14 @@ def results(d):
         summary[split] = dict(
             valid_percent={arm: (100 * np.array(v["valid"]) / v["hits"][0].size).tolist() for arm, v in data.items()}
         )
+        # Exploratory split: do gains extend beyond sums and differences?
+        if group == 1:
+            mask = np.array([additive(r) for r in read(d / f"{split}.jsonl")])
+            for label, subset in [("additive", mask), ("requires_product_or_division", ~mask)]:
+                summary[split][label] = dict(
+                    n=int(subset.sum()),
+                    correct_per_seed={arm: v["hits"][:, subset, 0].sum(1).tolist() for arm, v in data.items()},
+                )
         for metric in (["pass1", "pass8"] if group == 8 else ["greedy"]):
             hits = {arm: (v["hits"].any(2) if metric == "pass8" else v["hits"].mean(2)) for arm, v in data.items()}
             summary[split][metric] = dict(

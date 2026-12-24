@@ -5,6 +5,52 @@ of guesses and only a binary correctness signal? The companion
 [GSM8K experiment](../gsm/README.md) found no clear advantage. Countdown
 has many equivalent answers, short completions and an exact verifier.
 
+## Results
+
+**Both methods improved over the shared start. GRPO did not reliably beat
+online filtered SFT.** With greedy decoding the mean difference was −0.38
+percentage points. The 95% paired interval was −1.60 to +0.83 over questions
+and −11.25 to +15.70 over seeds and questions. Against the shared start,
+GRPO gained 31.77 points (crossed interval +22.70 to +43.05).
+
+| Three numbers | Greedy | Sampled pass@1 | Pass@8 |
+| --- | ---: | ---: | ---: |
+| Shared start | 3.50% | 2.35% | 16.80% |
+| GRPO | 35.27% | 32.65% | 34.47% |
+| Online filtered SFT | 35.65% | 32.99% | 38.40% |
+
+| Seed | GRPO greedy | Filtered SFT greedy | Difference in points |
+| --- | ---: | ---: | ---: |
+| 11 | 25.80% | 37.50% | −11.70 |
+| 22 | 47.05% | 30.85% | +16.20 |
+| 33 | 32.95% | 38.60% | −5.65 |
+
+Seed 22 alone would have given a misleading conclusion. It was also the
+only pair trained on the 4090, so hardware and seed effects cannot be
+separated here. Each pair used the same GPU, training file and budget.
+
+### What the models learned
+
+An exploratory check split test puzzles by whether a signed sum of the
+inputs can produce the target. For example, 37 + 32 − 8 produces 61.
+Of 2,000 puzzles, 1,234 allow addition and subtraction alone. GRPO solved
+57.16% of these on average and filtered SFT solved 57.78%. Both scored
+**zero on the 766 requiring multiplication or division** with greedy
+decoding. This split was computed after the runs and did not affect training.
+
+The shared start used a multiplication or division sign in 2,492 of
+4,000 sampled three-number answers. Across all three seeds, GRPO used
+one in 0 of 12,000 samples and filtered SFT in 10 of 12,000.
+The initial ability to emit those operators did not persist.
+
+**Four-number transfer failed.** Neither method solved any of the
+1,000 greedy test puzzles in any seed. Of 6,000 trained-model responses,
+5,980 contained just three numeric literals. On the sampled panel, GRPO
+solved zero of 12,000 draws and filtered SFT solved one. The warm-up and
+both prompt demonstrations used exactly three numbers. A follow-up could
+vary operand count in the notation warm-up and balance training by
+required operations while keeping test puzzles separate.
+
 ## Comparison
 
 * Start both methods from the same notation warm-up of Qwen3.5-0.8B-Base.

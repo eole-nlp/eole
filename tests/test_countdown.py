@@ -62,3 +62,10 @@ def test_disjoint_operand_sets(tmp_path):
             assert key not in seen
             assert 1 <= task["target"] <= 500 and task["target"] not in key
             seen.add(key)
+
+
+def test_additive_subset():
+    from recipes.rl.countdown.data import additive
+
+    assert additive(dict(numbers=[5, 2, 8], target=1))
+    assert not additive(dict(numbers=[3, 6, 8], target=42))

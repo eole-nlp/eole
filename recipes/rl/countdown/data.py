@@ -1,6 +1,7 @@
 """Solvable puzzles split by unordered operand set. Never save a solution for a scored puzzle."""
 
 import json
+from itertools import product
 import random
 import sys
 from pathlib import Path
@@ -35,6 +36,12 @@ def draw(rng, n, seen):
             if 1 <= target <= 500 and target not in numbers:
                 seen.add(key)
                 return dict(numbers=numbers, target=target)
+
+
+def additive(row):
+    """For positive targets, a signed sum can always start with a positive term."""
+    nums = row["numbers"]
+    return any(sum(x * s for x, s in zip(nums, signs)) == row["target"] for signs in product((-1, 1), repeat=len(nums)))
 
 
 def prompt(row):
