@@ -160,7 +160,8 @@ setup(
         # line (verified from 7.36.2 up); accept the range instead of an exact
         # pin so Eole does not fight other packages in the environment.
         "protobuf>=7.36.2,<8",
-        "pyonmttok>=1.38.1,<2",
+        'pyonmttok>=1.38.1,<2; python_version < "3.13"',
+        'pyonmttok>=1.39.0,<2; python_version >= "3.13"',
         "pyyaml",
         "rich",
         "sacrebleu",
@@ -168,6 +169,7 @@ setup(
         "sentencepiece>=0.1.94,<=0.2.3",
         "subword-nmt>=0.3.7",
         # 1.0 removed Tokenizer.encode, decode and enable_truncation.
+        # Tokenizers 1.0 removes Encoding.offsets, required by COMET span scoring.
         "tokenizers<1",
         f"torch{_TORCH_REQUIREMENT}",
         "torch-optimi",
