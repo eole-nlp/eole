@@ -23,7 +23,8 @@ jobs:
         cache: "pip"
     - name: Install Eole
       run: |
-        pip install ".[train,transforms,ct2,audio]"
+        # Documentation imports transforms without running their optional backends.
+        pip install ".[train,ct2,audio]"
         pip install -r requirements.opt.txt
         pip install rich
     - name: Install docusaurus and deps
