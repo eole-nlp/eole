@@ -46,7 +46,7 @@ jobs:
         run: python -m benchmarks.parity.suite --assets "$ASSETS" --output results
       - name: Locate history from a successful main run
         id: previous
-        uses: actions/github-script@v8
+        uses: actions/github-script@v9
         with:
           script: |
             const repo = context.repo
