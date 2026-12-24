@@ -6,10 +6,74 @@ using the same number of sampled answers, then compare both with **gold SFT**
 using human solution annotations. All three start from the same
 Qwen3.5-0.8B-Base checkpoint after supervised warm-up.
 
+## Results
+
+**GRPO improved over the warm checkpoint. It did not establish an advantage
+over online filtered SFT. Gold SFT won on greedy GSM8K accuracy in all three
+seeds.** This result applies to this model, warm start and training budget.
+
+| Method | GSM8K greedy | SVAMP greedy | GSM8K pass@1 | GSM8K pass@8 |
+| --- | ---: | ---: | ---: | ---: |
+| Warm checkpoint | 27.37% | 38.00% | 15.33% | 43.75% |
+| GRPO | 34.72% | 38.87% | 36.95% | 55.99% |
+| Online filtered SFT | 35.68% | 42.53% | 38.51% | 56.77% |
+| Gold SFT | 40.89% | 43.90% | 27.15% | 62.76% |
+
+Greedy accuracy uses all 1,319 GSM8K and 1,000 SVAMP questions. The
+sampling columns use eight draws per question on a fixed 128-question
+GSM8K subset. The warm checkpoint was evaluated once. Continuations
+show the mean across seeds 11, 22 and 33.
+
+| GSM8K greedy | Seed 11 | Seed 22 | Seed 33 |
+| --- | ---: | ---: | ---: |
+| GRPO | 35.25% | 33.59% | 35.33% |
+| Online filtered SFT | 34.04% | 36.62% | 36.39% |
+| Gold SFT | 40.41% | 41.70% | 40.56% |
+
+| GRPO minus comparator on greedy GSM8K | Percentage points | 95% interval over questions | 95% interval over seeds and questions |
+| --- | ---: | ---: | ---: |
+| Warm checkpoint | +7.35 | +5.48 to +9.25 | +5.16 to +9.55 |
+| Online filtered SFT | −0.96 | −2.25 to +0.35 | −3.54 to +1.62 |
+| Gold SFT | −6.17 | −7.81 to −4.55 | −8.62 to −3.82 |
+
+**Why the sampling columns differ.** Across the 384 question and seed
+pairs, GRPO answered correctly on all eight draws for 95 pairs, compared
+with 17 for gold SFT and 99 for filtered SFT. But gold SFT produced at
+least one correct answer for 241 pairs, compared with 215 for GRPO and
+218 for filtered SFT. GRPO beat gold SFT by 9.80 points on sampled
+pass@1 (crossed interval +4.79 to +15.40). Filtered SFT had the highest
+mean pass@1. There is no clear advantage specific to GRPO here.
+
+**Transfer varied substantially.** GRPO scored 48.6%, 30.0% and 38.0% on
+SVAMP. Filtered SFT ranged from 41.2% to 43.6% and gold SFT from 42.1%
+to 45.3%. These three runs give limited information about seed variation.
+
+### Learning-rate selection
+
+| Correct on 256 development questions | 1e-6 | 2e-6 | 5e-6 | 1e-5 |
+| --- | ---: | ---: | ---: | ---: |
+| GRPO | 92 | 86 | 28 | 0 |
+| Online filtered SFT | 100 | 90 | 8 | 0 |
+| Gold SFT | 114 | 114 | 105 | 77 |
+
+All methods selected the smallest rate tested, 1e-6. At 5e-6 filtered
+SFT returned 1 or 2 on 96 questions. This sweep leaves open whether
+smaller rates improve stability.
+
+### Execution
+
+The run reused the pilot warm checkpoint after comparing the training
+and validation files byte for byte. It used Python 3.12, PyTorch
+2.16.0+cu132 and fla-core 0.6.2. The RTX 5090 ran GRPO tuning and final
+seeds 11 and 33. The RTX 4090 ran both SFT sweeps, seed 22 and the warm
+evaluation. Both cards ran independently. All methods used identical
+training files within each seed. The logs confirm 1,600 gold examples
+or 12,800 sampled responses per continuation.
+
 ## How to interpret this experiment
 
 The primary comparison is greedy accuracy on all 1,319 GSM8K test questions.
-We will count a GRPO win against online filtered SFT only if it also improves
+We count a GRPO win against online filtered SFT only if it also improves
 over the warm start, both paired differences are positive in all three seeds
 and both 95% intervals exclude zero on the positive side. A claim about
 beating gold SFT requires the same evidence against that control too.
