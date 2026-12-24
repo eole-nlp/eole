@@ -7,16 +7,13 @@ jobs:
 
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      matrix:
-        python-version: ['3.11', '3.12']
 
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python ${{ matrix.python-version }}
+    - name: Set up Python 3.12
       uses: actions/setup-python@v7
       with:
-        python-version: ${{ matrix.python-version }}
+        python-version: '3.12'
     - name: Install FFmpeg
       run: bash .github/scripts/install_ffmpeg.sh
     - name: Install dependencies
@@ -26,7 +23,6 @@ jobs:
         EOLE_SKIP_CUDA_BUILD=1 python -m pip install --no-cache-dir -e ".[train,transforms,ct2,audio]" -r requirements.dev.txt
         python -c "from torchcodec.decoders import AudioDecoder"
     - name: Lint workflows
-      if: matrix.python-version == '3.12'
       run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12
     - name: Lint test scripts
       run: shellcheck .github/scripts/install_ffmpeg.sh tests/{check,rebuild_test_models,run_distributed_gpu}.sh
@@ -37,7 +33,7 @@ jobs:
     - uses: actions/upload-artifact@v5
       if: always()
       with:
-        name: cpu-tests-${{ matrix.python-version }}
+        name: cpu-tests-3.12
         path: tests_outputs/*.xml
 
 
@@ -92,10 +88,10 @@ jobs:
     timeout-minutes: 45
     steps:
     - uses: actions/checkout@v7
-    - name: Set up Python 3.12
+    - name: Set up Python 3.13
       uses: actions/setup-python@v7
       with:
-        python-version: '3.12'
+        python-version: '3.13'
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
