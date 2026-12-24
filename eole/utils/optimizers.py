@@ -499,5 +499,9 @@ class Optimizer:
         else:
             self._optimizer.step()
 
+        self.advance_step()
+
+    def advance_step(self):
+        """Advance the training schedule without touching parameters or optimizer moments."""
         self._decay_step += 1
         self._training_step += 1

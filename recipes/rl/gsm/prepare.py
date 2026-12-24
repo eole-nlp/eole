@@ -68,7 +68,7 @@ svamp = [
     (r["Body"] + " " + r["Question"], "#### " + str(r["Answer"])) for r in json.loads((d / "svamp.json").read_text())
 ]
 for name, data in dict(
-    warm=rows[:3000], dev=rows[3000:3032], extra=rows[3032:3096], gsm=list(gsm("test")), svamp=svamp
+    warm=rows[:3000], dev=rows[3000:3032], extra=rows[3032:3096], pool=rows[3032:], gsm=list(gsm("test")), svamp=svamp
 ).items():
     (d / (name + ".jsonl")).write_text("".join(json.dumps(chat(x)) + "\n" for x in data))
 cfg = yaml.safe_load(Path("../decoder.yaml").read_text())

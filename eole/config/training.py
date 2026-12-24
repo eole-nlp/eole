@@ -297,7 +297,7 @@ class TrainingConfig(
         "Required only when rl_kl_coef != 0.",
     )
     rl_rollout_batch_size: int = Field(
-        default=1, ge=1, description="Parallel cached samples per GRPO prompt. One uses full prefixes."
+        default=1, ge=1, description="Maximum cached GRPO samples per batch, across prompts. One uses full prefixes."
     )
     rl_reference_device: int | None = Field(
         default=None, ge=0, description="Optional CUDA index for a frozen GRPO reference."
@@ -307,6 +307,11 @@ class TrainingConfig(
     )
     rl_num_rollouts: int = Field(default=1, ge=1, description="Samples per prompt for GRPO.")
     rl_updates_per_group: int = Field(default=1, ge=1, description="Optimizer steps per frozen rollout group.")
+    rl_group_objective: Literal["grpo", "filtered"] = Field(
+        default="grpo",
+        description="Loss on each rollout group. 'filtered' imitates the first full-reward sample "
+        "and skips groups without one (online filtered SFT).",
+    )
     rl_sft_coef: float = Field(
         default=0.0, ge=0, allow_inf_nan=False, description="Weight of per-token gold completion NLL in GRPO."
     )
@@ -411,6 +416,10 @@ class TrainingConfig(
             raise ValueError("A rollout replica requires cached sampling")
         if self.rl_algorithm != "grpo" and self.rl_sft_coef:
             raise ValueError("rl_sft_coef requires GRPO")
+        if self.rl_group_objective == "filtered" and (self.world_size > 1 or self.rl_reward_metric != "MATH"):
+            raise ValueError("The filtered objective requires a single process and MATH reward")
+        if self.rl_group_objective == "filtered" and (self.rl_algorithm != "grpo" or self.rl_kl_coef):
+            raise ValueError("The filtered objective requires GRPO rollouts and rl_kl_coef=0")
         if self.rl_algorithm != "grpo" and (
             self.rl_reference_device is not None
             or self.rl_rollout_device is not None
