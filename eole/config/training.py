@@ -416,8 +416,10 @@ class TrainingConfig(
             raise ValueError("A rollout replica requires cached sampling")
         if self.rl_algorithm != "grpo" and self.rl_sft_coef:
             raise ValueError("rl_sft_coef requires GRPO")
-        if self.rl_group_objective == "filtered" and (self.world_size > 1 or self.rl_reward_metric != "MATH"):
-            raise ValueError("The filtered objective requires a single process and MATH reward")
+        if self.rl_group_objective == "filtered" and (
+            self.world_size > 1 or self.rl_reward_metric not in ("MATH", "COUNTDOWN")
+        ):
+            raise ValueError("The filtered objective requires a single process and MATH or COUNTDOWN reward")
         if self.rl_group_objective == "filtered" and (self.rl_algorithm != "grpo" or self.rl_kl_coef):
             raise ValueError("The filtered objective requires GRPO rollouts and rl_kl_coef=0")
         if self.rl_algorithm != "grpo" and (

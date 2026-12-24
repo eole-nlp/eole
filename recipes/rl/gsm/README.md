@@ -1,5 +1,7 @@
 # Comparing GRPO with supervised training on GSM8K
 
+See also [Countdown](../countdown/README.md) for the follow-up with only verifier feedback.
+
 Does learning from both correct and incorrect answers help more than
 imitating a correct sample? We compare **GRPO** with **online filtered SFT**
 using the same number of sampled answers, then compare both with **gold SFT**
