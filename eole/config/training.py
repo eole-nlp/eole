@@ -429,6 +429,8 @@ class TrainingConfig(
         ):
             raise ValueError("Rollout and reference placement require GRPO")
         if self.rl_algorithm == "dpo":
+            if self.early_stopping > 0:
+                raise ValueError("DPO early stopping is unsupported. Set early_stopping to 0.")
             if not self.rl_reference_model or self.batch_type != "sents" or self.rl_kl_coef or self.rl_reward_metric:
                 raise ValueError("DPO requires rl_reference_model, sentence batches and no external KL or reward")
         elif self.rl_algorithm is not None:

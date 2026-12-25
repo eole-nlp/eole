@@ -100,6 +100,12 @@ class SFTTokenizer(HuggingfaceTokenizer):
                 raise ValueError("Training requires a final assistant response and prompt")
             # Reserve at least one context token. Never fabricate EOS at a cut.
             end = min(len(ids), boundary + min(limit, self.config.max_completion_length or limit))
+            training = getattr(self.full_config, "training", None)
+            if end < len(ids) and getattr(training, "rl_algorithm", None) in ("reinforce", "grpo"):
+                raise ValueError(
+                    "Truncated reward reference. Increase max_completion_length and max_length "
+                    "to include the complete answer and EOS."
+                )
             start = max(0, end - limit - 1)
             ids = ids[start:end]
             example["loss_mask"] = mask[start:end]
