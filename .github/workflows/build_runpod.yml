@@ -9,7 +9,7 @@ on:
         default: "main"
         type: string
       deploy_tag:
-        description: "Deployment tag: 0.7.3 for this release (empty publishes dev tag only)"
+        description: "Deployment tag: 0.7.4 for this release (empty publishes dev tag only)"
         required: false
         default: ""
         type: string

@@ -2,6 +2,49 @@
 
 This is just a centralised version of the Github automatically generated Release changelogs.
 
+## 0.7.4
+
+### Upgrading from 0.7.3
+
+- Decoder-only training with `normalization: tokens` now counts every
+  non-padding target in the shifted labels, including the first prediction
+  and EOS when supervised. This changes gradient scaling, especially on
+  short sequences. Continuing a 0.7.3 run can change its training trajectory.
+  The legacy `zero_out_prompt_loss` path is unchanged.
+- Decoder-only REINFORCE is available again. Use `sft_tokenize` with
+  `loss_on: completion`. Both REINFORCE and GRPO reject truncated reward
+  references. Leave room for the entire answer and EOS in `max_length`
+  and `max_completion_length`.
+- Use one training process for post-training. Keep `early_stopping: 0`
+  for DPO. Its pair-level validation metrics cannot drive token-based
+  early stopping. For GRPO, save at rollout group boundaries because
+  resume collects fresh samples.
+
+### Training and evaluation
+
+- [Pretrain a 350M hybrid decoder](recipes/fineweb-edu-and-more/README.md)
+  on packed data, restore stream and RNG state across shards and measure
+  perplexity on named validation sets. The first set drives early stopping.
+- [Select supervised tokens](recipes/fineweb-edu-and-more/SFT.md) across
+  full conversations, assistant turns or just the final completion.
+- [Score completions and train decoder policies](recipes/rl/README.md)
+  with offline DPO, REINFORCE, GRPO or online filtered SFT. Cached rollouts
+  batch prompts of equal length. GRPO skips Adam updates on batches with
+  no advantage and no KL or supervised term while advancing the schedule.
+- CUDA RMSNorm preserves gradients during evaluation-mode rescoring.
+  [Benchmark training](benchmarks/training/README.md) with throughput,
+  peak memory and checkpoint save and restore times.
+
+### Experiments
+
+- Compare supervised and verifier-based training on
+  [arithmetic](recipes/rl/MATH_DEMO.md), [meeting scheduling](recipes/rl/scheduling/README.md),
+  [GSM8K and SVAMP](recipes/rl/gsm/README.md) and [Countdown](recipes/rl/countdown/FINAL.md).
+  Gold SFT led on greedy GSM8K accuracy. The final Countdown comparison
+  was inconclusive across seeds.
+
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.7.3...0.7.4)
+
 ## 0.7.3
 
 ### Upgrading from 0.7.2

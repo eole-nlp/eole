@@ -138,6 +138,13 @@ for the comparison of six through ten draft tokens. The recipe includes
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
+## Highlights in 0.7.4
+
+- [Pretrain a 350M hybrid decoder](recipes/fineweb-edu-and-more/README.md), evaluate held-out data and resume a packed token stream.
+- [Fine-tune on conversations](recipes/fineweb-edu-and-more/SFT.md) with loss on the final answer or all assistant turns.
+- [Train with preferences or rewards](recipes/rl/README.md) using DPO, REINFORCE or GRPO. Compare [GRPO and supervised training on GSM8K](recipes/rl/gsm/README.md).
+- Read the [upgrade notes](CHANGELOG.md#upgrading-from-073) before continuing a decoder-only training run.
+
 ## Highlights in 0.7.3
 
 - [Translate and score documents](recipes/translation/python.md) or [train and resume a model](recipes/wmt17/python.md) directly from Python, including on multiple GPUs.
@@ -261,7 +268,7 @@ build. On Linux x86-64, download the index first because GitHub serves
 release assets as binary downloads and pip requires HTML for a remote index.
 
 ```bash
-version=0.7.3
+version=0.7.4
 index=$(mktemp --suffix=.html) && \
   curl -fsSL "https://github.com/eole-nlp/eole/releases/download/${version}/wheel-index.html" -o "$index" && \
   python -m pip install "eole[all]==${version}+cu132torch215" --find-links "$index"
