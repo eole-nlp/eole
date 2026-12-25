@@ -43,6 +43,76 @@ draws each at step zero and every checkpoint. Report sampled pass@1
 and pass@8 on 500 held-out puzzles as secondary outcomes. Do not select
 an earlier checkpoint or rerun a losing seed.
 
+## Final results
+
+**Inconclusive under the [rule fixed before training](https://github.com/eole-nlp/eole/blob/1ecd220/recipes/rl/countdown/FINAL.md).**
+GRPO won two seeds and had a 6.12 percentage point mean lead. The
+question-only 95% interval was +5.00 to +7.23 points. Resampling paired
+seeds as well as questions widened it to −1.05 to +16.95. Neither method
+met the all-seeds rule. Three runs give limited information on stability.
+
+| Method | Greedy / 2,000 | Pass@1 | Pass@8 |
+| --- | ---: | ---: | ---: |
+| Shared start | 2.55% | 2.95% | 19.40% |
+| GRPO | 45.32% | 42.65% | 59.47% |
+| Online filtered SFT | 39.20% | 35.45% | 61.07% |
+
+The sampled columns use eight draws on each of 500 test questions.
+Pass@1 is the fraction of correct draws. Pass@8 counts questions with
+at least one correct draw. On this task a verifier can select a success.
+
+| Seed | GRPO greedy | Filtered SFT greedy | Difference in points |
+| --- | ---: | ---: | ---: |
+| 101 | 43.80% | 44.95% | −1.15 |
+| 202 | 46.75% | 44.55% | +2.20 |
+| 303 | 45.40% | 28.10% | +17.30 |
+
+Seed 303 contributed 346 of the net 367 additional correct greedy answers
+for GRPO. Its filtered SFT checkpoint still achieved 60.00% pass@8.
+The two methods differed most on the 1,000 signed-sum puzzles. GRPO
+solved 82.13% and filtered SFT solved 69.17%. On the 1,000 requiring
+multiplication or division, GRPO solved 8.50% and filtered SFT solved
+9.23%. All three pairs used the same training inputs within each seed.
+Seeds 101 and 303 ran on the 5090 and seed 202 on the 4090.
+
+### Development selection
+
+| Rate | KL weight | GRPO correct / 512 | Filtered SFT correct / 512 |
+| --- | ---: | ---: | ---: |
+| 2.5e-7 | 0 | 184 | 109 |
+| 2.5e-7 | 0.04 | 58 | 74 |
+| 5e-7 | 0 | 150 | 154 |
+| **5e-7** | **0.04** | **204** | **217** |
+
+Both methods independently preferred the same configuration. At 5e-7,
+multiplication appeared in roughly 34% of greedy development responses
+for both methods with KL and none without it. At 2.5e-7, both methods
+scored lower with KL. Each tuning cell used one seed. The two rates
+and KL weights were crossed on different GPUs, with both methods in a
+given cell on the same GPU. These observations cannot isolate a causal
+effect of KL on final test performance.
+
+### Operator use through training
+
+The table shows mean shares of sampled development responses. Operators
+can co-occur. Multiplication dropped sharply by step 200 then recovered
+in both arms. Division stayed rare. In 6,000 greedy test responses per
+method, GRPO used division zero times and filtered SFT used it twice.
+
+| Method | Step | `+` | `-` | `*` | `/` | Valid | Correct |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Shared start | 0 | 33.59% | 69.04% | 37.89% | 30.18% | 67.97% | 2.73% |
+| GRPO | 200 | 81.97% | 65.30% | 11.69% | 6.84% | 91.76% | 8.46% |
+| GRPO | 400 | 79.79% | 65.01% | 17.42% | 6.25% | 91.54% | 7.49% |
+| GRPO | 600 | 71.09% | 58.63% | 17.19% | 4.82% | 93.33% | 25.29% |
+| GRPO | 800 | 66.63% | 57.45% | 24.87% | 3.65% | 96.52% | 35.55% |
+| GRPO | 1,000 | 61.33% | 65.46% | 26.33% | 2.93% | 96.22% | 38.77% |
+| Filtered SFT | 200 | 87.63% | 66.63% | 5.18% | 2.25% | 98.44% | 10.55% |
+| Filtered SFT | 400 | 86.59% | 67.51% | 14.06% | 2.31% | 97.14% | 9.96% |
+| Filtered SFT | 600 | 82.68% | 65.98% | 20.05% | 1.86% | 96.58% | 17.15% |
+| Filtered SFT | 800 | 74.61% | 59.64% | 27.90% | 2.34% | 98.73% | 26.24% |
+| Filtered SFT | 1,000 | 68.13% | 62.24% | 32.45% | 1.40% | 97.85% | 30.40% |
+
 ## Reproduction
 
 Use the output directory from the [original experiment](README.md).
