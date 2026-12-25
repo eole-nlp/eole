@@ -123,6 +123,11 @@ These secondary metrics do not determine the primary outcome.
 
 ## Reproduce
 
+The [recorded run](https://github.com/eole-nlp/eole/tree/49b64e5682d32e822928dd895826efdaf807ea9a) used left-padded rollout
+batches. Current training groups equal-length prompts together to keep
+token positions independent of neighboring prompts. This changes sampling
+order, so the same seed can produce different results.
+
 From the repository root, follow the [Qwen conversion instructions](../scheduling/README.md)
 through `eole convert HF` with Qwen/Qwen3.5-0.8B-Base revision
 `dc7cdfe2ee4154fa7e30f5b51ca41bfa40174e68`. Use a fresh directory, a BF16

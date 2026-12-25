@@ -82,9 +82,9 @@ def tune(d, index):
 
 
 def choose(grid):
-    # Iterate in ascending order to resolve ties toward smaller settings.
-    rates = {b: {a: max(RATES, key=lambda r: grid[a, r, b]) for a in ARMS} for b in BETAS}
-    beta = max(BETAS, key=lambda b: sum(grid[a, rates[b][a], b] for a in ARMS))
+    # Prefer smaller settings on ties regardless of grid enumeration order.
+    rates = {b: {a: max(RATES, key=lambda r: (grid[a, r, b], -r)) for a in ARMS} for b in BETAS}
+    beta = max(BETAS, key=lambda b: (sum(grid[a, rates[b][a], b] for a in ARMS), -b))
     return dict(beta=beta, rates=rates[beta])
 
 

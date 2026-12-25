@@ -69,3 +69,17 @@ def test_additive_subset():
 
     assert additive(dict(numbers=[5, 2, 8], target=1))
     assert not additive(dict(numbers=[3, 6, 8], target=42))
+
+
+def test_followup_ties_prefer_smaller_values(monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1] / "recipes/rl/countdown"))
+    import followup
+
+    monkeypatch.setattr(followup, "RATES", (5e-7, 2.5e-7))
+    monkeypatch.setattr(followup, "BETAS", (0.04, 0.0))
+    grid = {(arm, r, b): 10 for arm in followup.ARMS for r in followup.RATES for b in followup.BETAS}
+    assert followup.choose(grid) == dict(beta=0.0, rates=dict.fromkeys(followup.ARMS, 2.5e-7))
+    grid["grpo", 5e-7, 0.04] = 11
+    assert followup.choose(grid) == dict(beta=0.04, rates={"grpo": 5e-7, "filtered": 2.5e-7})

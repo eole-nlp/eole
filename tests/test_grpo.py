@@ -174,3 +174,63 @@ def test_filtered_kl_matches_grpo_including_rejected_samples(selection):
     torch.testing.assert_close(grad, torch.autograd.grad(grpo, current)[0])
     assert grad[1, 0] != 0 and grad[1, 1] == 0
     assert torch.autograd.grad(grpo, ref, allow_unused=True)[0] is None
+
+
+def test_rollout_buckets_restore_prompt_and_behavior_order(monkeypatch):
+    from types import SimpleNamespace
+    from eole.training import grpo
+
+    calls = []
+
+    def sample(model, ids, count, pad, eos, limit):
+        rows = ids.expand(count, -1)
+        assert not rows.eq(pad).any()
+        calls.append(tuple(rows.shape))
+        return [(row[-1:], -row[-1:].float()) for row in rows]
+
+    monkeypatch.setattr(grpo, "cached_group", sample)
+    trainer = SimpleNamespace(
+        replica=None, model=torch.nn.Linear(1, 1), config=SimpleNamespace(rl_rollout_batch_size=2, rl_gen_max_length=8)
+    )
+    prompts = [torch.tensor(row) for row in ([2, 3], [2, 3, 4], [2, 5], [2, 6])]
+    answers = grpo.GRPOTrainer._generate(trainer, prompts, 0, 1)
+    assert calls == [(2, 2), (1, 2), (1, 3)]
+    assert torch.cat(answers).tolist() == [3, 4, 5, 6]
+    assert torch.cat(trainer.behavior).tolist() == [-3, -4, -5, -6]
+
+
+@pytest.mark.parametrize("peer_signal", [False, True])
+def test_distributed_flat_rank_participates_and_follows_global_signal(monkeypatch, peer_signal):
+    from types import SimpleNamespace
+    from eole.training.grpo import GRPOTrainer
+
+    def reduce(signal, op):
+        assert op == torch.distributed.ReduceOp.MAX and signal.item() == 0
+        signal.fill_(int(peer_signal))
+
+    monkeypatch.setattr(torch.distributed, "is_initialized", lambda: True)
+    monkeypatch.setattr(torch.distributed, "all_reduce", reduce)
+    events = []
+    lp = torch.ones(2, 1, requires_grad=True)
+    rows = [torch.ones(1)] * 2
+    trainer = SimpleNamespace(
+        model=torch.nn.Linear(1, 1),
+        samples=[(rows, rows, torch.zeros(2), torch.zeros(2), lp.detach(), None)],
+        config=SimpleNamespace(
+            rl_num_rollouts=2, rl_group_objective="grpo", rl_sft_coef=0.0, rl_kl_coef=0.0, rl_clip=0.2
+        ),
+        optim=SimpleNamespace(
+            amp=False,
+            compute_dtype=torch.float32,
+            zero_grad=lambda **kw: None,
+            backward=lambda loss: loss.backward(),
+            step=lambda: events.append("step"),
+            advance_step=lambda: events.append("skip"),
+        ),
+        gradient_synchronizer=SimpleNamespace(synchronize=lambda: events.append("sync")),
+        _score=lambda *args: dict(token_log_probs=lp, padding_mask=torch.ones_like(lp, dtype=torch.bool)),
+    )
+    stats = SimpleNamespace(update=lambda _: None)
+    GRPOTrainer._train_step(trainer, [], 1, stats, stats)
+    assert lp.grad is not None and not lp.grad.any()
+    assert events == ["sync", "step" if peer_signal else "skip"]

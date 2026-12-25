@@ -117,6 +117,11 @@ fewer questions. It is excluded from both continuation runs.
 
 ## Reproduce
 
+The [recorded run](https://github.com/eole-nlp/eole/tree/57d066726bcf757a15e65d090bff994801ab2b13) used left-padded rollout
+batches. Current training groups equal-length prompts together to keep
+token positions independent of neighboring prompts. This changes sampling
+order, so the same seed can produce different results.
+
 Follow the [Qwen conversion instructions](../scheduling/README.md) through
 `eole convert HF` with Qwen/Qwen3.5-0.8B-Base revision
 `dc7cdfe2ee4154fa7e30f5b51ca41bfa40174e68`. From the repository root,

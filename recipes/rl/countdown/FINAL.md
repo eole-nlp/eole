@@ -115,6 +115,11 @@ method, GRPO used division zero times and filtered SFT used it twice.
 
 ## Reproduction
 
+The [recorded run](https://github.com/eole-nlp/eole/tree/5ba0b4c2184850a8030bd71b8113494ffca6e42c) used left-padded rollout
+batches. Current training groups equal-length prompts together to keep
+token positions independent of neighboring prompts. This changes sampling
+order, so the same seed can produce different results.
+
 Use the output directory from the [original experiment](README.md).
 The follow-up reuses the notation checkpoint and existing split manifests.
 Do not move that directory during the run. From the repository root:

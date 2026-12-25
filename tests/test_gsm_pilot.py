@@ -32,3 +32,22 @@ def test_decision_requires_consistent_seeds_and_intervals():
     assert supported(diff)
     assert not supported(dict(diff, per_seed_pp=[1, -1, 2]))
     assert not supported(dict(diff, crossed_ci95_pp=[0, 3]))
+
+
+def test_text_recipe_preserves_checkpoint_eos(tmp_path):
+    import torch
+    from safetensors.torch import save_file
+    from recipes.rl.qwen_text import prepare_text
+
+    (tmp_path / "config.json").write_text(json.dumps({"model": {"decoder": {}}, "training": {}}))
+    for name in ("tokenizer.json", "vocab.txt"):
+        (tmp_path / name).touch()
+    save_file({"decoder.weight": torch.ones(1)}, tmp_path / "model.00.safetensors")
+    end, chat = "<|endoftext|>", "<|im_end|>"
+    for idx, (eos, pad) in enumerate([(end, chat), (chat, end)]):
+        vocab = dict(specials=dict(eos_token=eos, pad_token=end))
+        (tmp_path / "vocab.json").write_text(json.dumps(vocab))
+        base, special = prepare_text(tmp_path, tmp_path / str(idx))
+        assert (special["eos_token"], special["pad_token"]) == (eos, pad)
+        assert json.loads((base / "vocab.json").read_text())["specials"] == special
+        assert json.loads((base / "config.json").read_text())["decoder_start_token"] == ""

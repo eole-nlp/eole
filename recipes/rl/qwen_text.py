@@ -15,9 +15,14 @@ def prepare_text(src, d):
     m.update(architecture="transformer_lm", left_pad=False)
     m["decoder"]["num_mtp_heads"] = 0
     v = json.loads((src / "vocab.json").read_text())
-    special = dict(
-        pad_token="<|im_end|>", eos_token="<|endoftext|>", bos_token="<|im_start|>", unk_token="<|object_ref_start|>"
-    )
+    # Base uses endoftext for both EOS and padding. Preserve the checkpoint
+    # terminator and reserve the unused chat delimiter for completion masking.
+    eos = v["specials"]["eos_token"]
+    pad = v["specials"].get("pad_token")
+    if not pad or pad == eos:
+        pad = "<|im_end|>" if eos == "<|endoftext|>" else "<|endoftext|>"
+    special = dict(pad_token=pad, eos_token=eos, bos_token="<|im_start|>", unk_token="<|object_ref_start|>")
+    v["decoder_start_token"] = conf["decoder_start_token"] = ""
     v["specials"].update(special)
     conf.update(special)
     conf["training"].update(compute_dtype="torch.bfloat16", dropout=[0.0], attention_dropout=[0.0])

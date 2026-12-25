@@ -62,15 +62,21 @@ class GRPOTrainer(RLTrainer):
             return super()._generate(prompts, pad, eos)
         model = self.replica if self.replica is not None else self.model
         device = next(model.parameters()).device
-        rows = []
+        # Keep absolute positions independent of neighboring prompts. Restore the
+        # original order before matching rewards and behavior scores to groups.
+        buckets = {}
+        for index, prompt in enumerate(prompts):
+            buckets.setdefault(len(prompt), []).append(index)
+        rows = [None] * len(prompts)
         with torch.cuda.device(device) if device.type == "cuda" else torch.no_grad():
-            for i in range(0, len(prompts), width):
-                chunk = prompts[i : i + width]
-                if all(prompt is chunk[0] for prompt in chunk):
-                    p = chunk[0]
-                else:
-                    p = torch.nn.utils.rnn.pad_sequence(chunk, batch_first=True, padding_value=pad, padding_side="left")
-                rows.extend(cached_group(model, p.to(device), len(chunk), pad, eos, self.config.rl_gen_max_length))
+            for indices in buckets.values():
+                for start in range(0, len(indices), width):
+                    part = indices[start : start + width]
+                    chunk = [prompts[i] for i in part]
+                    p = chunk[0] if all(x is chunk[0] for x in chunk) else torch.stack(chunk)
+                    samples = cached_group(model, p.to(device), len(chunk), pad, eos, self.config.rl_gen_max_length)
+                    for index, sample in zip(part, samples, strict=True):
+                        rows[index] = sample
         self.behavior = [lp.to(prompts[0].device) for _, lp in rows]
         return [row.to(prompts[0].device) for row, _ in rows]
 
@@ -129,7 +135,12 @@ class GRPOTrainer(RLTrainer):
             )
             filtered = self.config.rl_group_objective == "filtered"
             local = not torch.distributed.is_initialized()
-            has_signal = False
+            # All ranks still run backward, including ranks with only flat groups.
+            has_signal = bool(self.config.rl_kl_coef or self.config.rl_sft_coef)
+            if not local and not has_signal:
+                signal = torch.cat([chunk[3] for chunk in self.samples]).ne(0).any().int()
+                torch.distributed.all_reduce(signal, op=torch.distributed.ReduceOp.MAX)
+                has_signal = bool(signal)
             if filtered:
                 accepted = sum(chunk[3].sum().item() for chunk in self.samples)
                 metrics["accepted_groups"] = accepted / len(groups)
@@ -153,7 +164,8 @@ class GRPOTrainer(RLTrainer):
                             self.config.rl_kl_coef,
                         )
                 portion = 1 if filtered else len(prompts) / len(rewards)
-                has_signal = True
+                if local:
+                    has_signal = True
                 self.optim.backward(loss * portion)
                 metrics["grpo_loss"] += loss.item() * portion
             if self.config.rl_sft_coef:
@@ -170,7 +182,7 @@ class GRPOTrainer(RLTrainer):
         finally:
             self.model.train(training)
         self.gradient_synchronizer.synchronize()
-        if not has_signal and not self.config.rl_sft_coef:
+        if not has_signal:
             # Keep the prompt budget fixed without applying Adam momentum or weight decay.
             self.optim.advance_step()
         else:
