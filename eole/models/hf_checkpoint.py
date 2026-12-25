@@ -5,6 +5,7 @@ import json
 import math
 import os
 from dataclasses import dataclass, field, fields
+from functools import cached_property
 from typing import Optional
 
 import huggingface_hub
@@ -193,8 +194,28 @@ class HuggingfaceFiles:
             return max(max_added_tokens, max_tokens)
         raise NotImplementedError("Vocabulary size could not be determined.")
 
+    @cached_property
+    def gemma3_weights(self):
+        """Resolve the SigLIP layout per checkpoint, including indexed shards."""
+        mappings = KEY_MAPS[self.arch]
+        keys = self.source_keys()
+        if (
+            mappings["encoder.patch_conv.weight"] in keys
+            or "vision_tower.embeddings.patch_embedding.weight" not in keys
+        ):
+            return mappings
+        # Some Transformers exports omit the nested vision_model module.
+        return {
+            target: (
+                source.replace("vision_tower.vision_model.", "vision_tower.", 1) if isinstance(source, str) else source
+            )
+            for target, source in mappings.items()
+        }
+
     @property
     def encoder_layer_prefix(self):
+        if self.arch == "Gemma3ForConditionalGeneration":
+            return self.gemma3_weights["encoder_layer_prefix"]
         return KEY_MAPS[self.arch].get("encoder_layer_prefix", None)
 
     @property

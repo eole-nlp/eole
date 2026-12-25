@@ -35,13 +35,20 @@ This is just a centralised version of the Github automatically generated Release
   [Benchmark training](benchmarks/training/README.md) with throughput,
   peak memory and checkpoint save and restore times.
 
+### Checkpoint conversion
+
+- Gemma 3 conversion and direct loading recognize vision weights stored
+  under either `vision_tower.` or `vision_tower.vision_model.`. Reconvert
+  affected checkpoints from the original weights if strict loading reports
+  missing encoder tensors.
+
 ### Experiments
 
 - Compare supervised and verifier-based training on
   [arithmetic](recipes/rl/MATH_DEMO.md), [meeting scheduling](recipes/rl/scheduling/README.md),
   [GSM8K and SVAMP](recipes/rl/gsm/README.md) and [Countdown](recipes/rl/countdown/FINAL.md).
-  Gold SFT led on greedy GSM8K accuracy. The final Countdown comparison
-  was inconclusive across seeds.
+  Gold SFT led on greedy GSM8K accuracy. In the final Countdown comparison,
+  GRPO beat online filtered SFT by 6.53 percentage points on average.
 
 [Full changelog](https://github.com/eole-nlp/eole/compare/0.7.3...0.7.4)
 

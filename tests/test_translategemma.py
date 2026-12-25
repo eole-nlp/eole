@@ -36,6 +36,24 @@ def test_stopping_and_parity():
     assert first_difference([3, 4], [3, 5]) == 1
 
 
+@pytest.mark.parametrize("prefix", ["vision_tower.", "vision_tower.vision_model."])
+def test_gemma3_vision_layout(tmp_path, prefix):
+    from eole.models.hf_checkpoint import HuggingfaceFiles
+    from eole.models.hf_mappings import global_weights
+
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps({"architectures": ["Gemma3ForConditionalGeneration"]}))
+    index = tmp_path / "model.safetensors.index.json"
+    patch = prefix + "embeddings.patch_embedding.weight"
+    index.write_text(json.dumps({"weight_map": {patch: "vision.safetensors"}}))
+    hf = HuggingfaceFiles(str(tmp_path), "", str(config), "", wmap_path=str(index))
+    assert hf.encoder_layer_prefix == prefix + "encoder.layers."
+    weights = dict(global_weights(hf, {}))
+    assert weights["encoder.patch_conv.weight"] == patch
+    assert weights["encoder.post_layernorm.bias"] == prefix + "post_layernorm.bias"
+    assert weights["decoder_layer_prefix"] == "language_model.model.layers."
+
+
 def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
     """Optional offline integration test with mixed prompt lengths and a global attention layer."""
     pytest.importorskip("transformers", minversion="5.25")

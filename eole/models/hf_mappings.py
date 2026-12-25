@@ -1949,7 +1949,8 @@ KEY_MAPS = _LazyKeyMaps()
 
 def global_weights(hf, model_config):
     """Share static and config-dependent tensor mappings across both HF loaders."""
-    yield from KEY_MAPS[hf.arch].items()
+    mappings = hf.gemma3_weights if hf.arch == "Gemma3ForConditionalGeneration" else KEY_MAPS[hf.arch]
+    yield from mappings.items()
     extra = MODEL_OVERRIDES.get(hf.arch, {}).get("extra_weights")
     if extra is not None:
         keys = hf.source_keys()
