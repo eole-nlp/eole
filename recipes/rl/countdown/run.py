@@ -12,8 +12,8 @@ from data import write, prompt
 HERE = Path(__file__).resolve().parent
 
 
-def train(d, warm, arm, seed, steps=1000):
-    name = f"{arm}-{seed}"
+def train(d, warm, arm, seed, steps=1000, *, rate=5e-7, beta=0.0, interval=None, tag=""):
+    name = f"{arm}-{seed}{tag}"
     if (d / f"{name}.done").exists():
         return
     rows = read(d / "train.jsonl")
@@ -33,17 +33,19 @@ def train(d, warm, arm, seed, steps=1000):
         bucket_size=64,
         bucket_size_init=64,
         train_steps=steps,
-        save_checkpoint_steps=steps,
+        save_checkpoint_steps=interval or steps,
+        keep_checkpoint=-1,
         valid_steps=steps + 1,
         reset_optim="all",
-        learning_rate=5e-7,
+        learning_rate=rate,
         rl_algorithm="grpo",
         rl_group_objective=arm,
         rl_num_rollouts=16,
         rl_rollout_batch_size=64,
         rl_score_batch_size=8,
         rl_gen_max_length=24,
-        rl_kl_coef=0.0,
+        rl_kl_coef=beta,
+        rl_reference_model=str(d / warm) if beta else None,
         rl_reward_metric="COUNTDOWN",
     )
     config = d / f"{name}.yaml"
@@ -53,7 +55,8 @@ def train(d, warm, arm, seed, steps=1000):
     model = d / name / f"step_{steps}"
     if not (model / "model.00.safetensors").exists():
         raise RuntimeError(name)
-    (model / "optimizer.pt").unlink(missing_ok=True)
+    for state in model.parent.glob("step_*/optimizer.pt"):
+        state.unlink()
     if (model.parent / "optimizer.pt").is_symlink():
         (model.parent / "optimizer.pt").unlink()
     (d / f"{name}.done").touch()

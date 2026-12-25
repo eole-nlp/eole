@@ -25,14 +25,31 @@ def first_success(rewards, size):
     return (hits & (hits.cumsum(1) == 1)).float().flatten()
 
 
+def sampled_kl(current, reference, mask):
+    """Mean sampled KL per completion, averaged over all policy samples."""
+    delta = reference.detach() - current
+    penalty = (delta.expm1() - delta).masked_fill(~mask, 0)
+    return (penalty.sum(1) / mask.sum(1)).mean()
+
+
+def filtered_loss(out, selected, accepted, portion, reference=None, beta=0):
+    """Normalize imitation over accepted answers, KL over all answers."""
+    mask = out["padding_mask"]
+    nll = -out["sequence_log_probs"] / mask.sum(1)
+    loss = (nll * selected).sum() / max(accepted, 1)
+    if beta:
+        loss = loss + beta * portion * sampled_kl(out["token_log_probs"], reference, mask)
+    return loss
+
+
 def clipped_loss(current, old, mask, advantage, clip, reference=None, beta=0):
     ratio = (current - old.detach()).exp()
     weight = advantage.detach()[:, None]
     loss = -torch.minimum(ratio * weight, ratio.clamp(1 - clip, 1 + clip) * weight)
+    loss = (loss.masked_fill(~mask, 0).sum(1) / mask.sum(1)).mean()
     if beta:
-        delta = reference.detach() - current
-        loss = loss + beta * (delta.expm1() - delta)
-    return (loss.masked_fill(~mask, 0).sum(1) / mask.sum(1)).mean()
+        loss = loss + beta * sampled_kl(current, reference, mask)
+    return loss
 
 
 class GRPOTrainer(RLTrainer):
@@ -91,7 +108,7 @@ class GRPOTrainer(RLTrainer):
                     with torch.cuda.device(device) if device.type == "cuda" else torch.no_grad():
                         ref = self._score(self.reference_model, [x.to(device) for x in p], [x.to(device) for x in a])[
                             "token_log_probs"
-                        ].to(old.device)
+                        ].to(p[0].device)
                 chunks.append((p, a, rewards[sl], adv[sl], old, ref))
         return chunks
 
@@ -122,9 +139,9 @@ class GRPOTrainer(RLTrainer):
                 with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
                     out = self._score(self.model, prompts, answers)
                     if filtered:
-                        # Mean over accepted samples of their per-token NLL.
-                        nll = -out["sequence_log_probs"] / out["padding_mask"].sum(1)
-                        loss = (nll * adv).sum() / max(accepted, 1)
+                        loss = filtered_loss(
+                            out, adv, accepted, len(prompts) / len(rewards), ref, self.config.rl_kl_coef
+                        )
                     else:
                         loss = clipped_loss(
                             out["token_log_probs"],

@@ -420,8 +420,8 @@ class TrainingConfig(
             self.world_size > 1 or self.rl_reward_metric not in ("MATH", "COUNTDOWN")
         ):
             raise ValueError("The filtered objective requires a single process and MATH or COUNTDOWN reward")
-        if self.rl_group_objective == "filtered" and (self.rl_algorithm != "grpo" or self.rl_kl_coef):
-            raise ValueError("The filtered objective requires GRPO rollouts and rl_kl_coef=0")
+        if self.rl_group_objective == "filtered" and self.rl_algorithm != "grpo":
+            raise ValueError("The filtered objective requires GRPO rollouts")
         if self.rl_algorithm != "grpo" and (
             self.rl_reference_device is not None
             or self.rl_rollout_device is not None

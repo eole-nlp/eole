@@ -1,5 +1,7 @@
 # Countdown with verifier-only feedback
 
+See the [final study with matched KL penalties](FINAL.md) for a fresh three-number comparison with checkpoint diagnostics.
+
 Can GRPO beat online filtered SFT when both receive the same number
 of guesses and only a binary correctness signal? The companion
 [GSM8K experiment](../gsm/README.md) found no clear advantage. Countdown

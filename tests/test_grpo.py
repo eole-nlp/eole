@@ -137,3 +137,40 @@ def test_empty_batch_advances_schedule_without_adam_update():
     assert opt.training_step == 3
     assert adam.state[weight]["step"].item() == 1
     torch.testing.assert_close(weight, before)
+
+
+def test_filtered_kl_requires_reference():
+    args = dict(
+        rl_algorithm="grpo",
+        rl_reward_metric="COUNTDOWN",
+        rl_num_rollouts=2,
+        rl_group_objective="filtered",
+        rl_kl_coef=0.04,
+    )
+    with pytest.raises(ValueError, match="rl_reference_model"):
+        TrainingConfig(**args)
+    assert TrainingConfig(**args, rl_reference_model="warm").rl_kl_coef == 0.04
+
+
+@pytest.mark.parametrize("selection", [[0.0, 0.0, 0.0], [1.0, 0.0, 1.0]])
+def test_filtered_kl_matches_grpo_including_rejected_samples(selection):
+    from eole.training.grpo import filtered_loss
+
+    current = torch.tensor([[-2.0, -1.0], [-1.0, 0.0], [-0.5, -1.0]], requires_grad=True)
+    ref = torch.full_like(current, -1.5, requires_grad=True)
+    mask = current.ne(0)
+    chosen = torch.tensor(selection)
+
+    def loss(sl, beta):
+        lp = current[sl]
+        out = dict(token_log_probs=lp, sequence_log_probs=lp.sum(1), padding_mask=mask[sl])
+        return filtered_loss(out, chosen[sl], sum(selection), len(lp) / len(current), ref[sl], beta)
+
+    # Uneven microbatches must give rejected responses the same KL weight as accepted ones.
+    delta = sum(loss(sl, 0.04) - loss(sl, 0) for sl in [slice(1), slice(1, None)])
+    grpo = clipped_loss(current, current.detach(), mask, torch.zeros(3), 0.2, ref, 0.04)
+    torch.testing.assert_close(delta, grpo)
+    grad = torch.autograd.grad(delta, current)[0]
+    torch.testing.assert_close(grad, torch.autograd.grad(grpo, current)[0])
+    assert grad[1, 0] != 0 and grad[1, 1] == 0
+    assert torch.autograd.grad(grpo, ref, allow_unused=True)[0] is None

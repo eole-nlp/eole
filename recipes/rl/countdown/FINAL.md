@@ -42,3 +42,36 @@ validity and correctness on the same 128 development puzzles with eight
 draws each at step zero and every checkpoint. Report sampled pass@1
 and pass@8 on 500 held-out puzzles as secondary outcomes. Do not select
 an earlier checkpoint or rerun a losing seed.
+
+## Reproduction
+
+Use the output directory from the [original experiment](README.md).
+The follow-up reuses the notation checkpoint and existing split manifests.
+Do not move that directory during the run. From the repository root:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python recipes/rl/countdown/followup.py /tmp/countdown-final /tmp/countdown
+```
+
+The first argument is a new output directory. The script runs both
+sets of jobs sequentially on the visible GPU. Completed stages can be
+reused with the same arguments. Use a new directory if the protocol
+changes. Allow at least 100 GiB beyond the original experiment. Training
+keeps model weights and discards continuation optimizer states on
+completion. The recorded experiment runs the two job sets in parallel
+on a 5090 and a 4090, keeping paired runs on the same device.
+
+The filtered objective averages the imitation loss over accepted
+responses only. For both objectives the KL term averages over **all**
+responses and then scales by the shared coefficient. For each token we
+use `exp(delta) - 1 - delta`, where `delta` is the frozen reference log
+probability minus the current policy log probability. Padding is excluded.
+Responses have equal weight regardless of token count. With KL enabled,
+even an all-incorrect batch can produce a gradient.
+
+Each checkpoint diagnostic contains 1,024 samples. Operator shares count
+literal symbols anywhere in the output, including invalid attempts.
+Validity requires a parsable expression with exactly the provided numbers.
+Only a correct final value earns reward. The output `results.json` contains
+the development grid, selected settings, operator traces, seed-level
+test results, paired intervals and decision.
