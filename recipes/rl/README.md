@@ -320,15 +320,19 @@ reports loss and token throughput. Perplexity applies to teacher-forced
 validation. In Python, each progress event exposes `training_metrics` for the
 interval so far and `validation_metrics` for that step, empty between validations.
 
-### GRPO collection boundaries
+### Exact recovery for decoder conversations
 
-For reproducible single-worker GRPO, set `training.rl_ordered_stream: true`
+For single-worker SFT, REINFORCE or GRPO, set `training.rl_ordered_stream: true`
 from the first run. Use sentence batches and local `train` and optional
 `valid` conversation JSONL with only `sft_tokenize`. This reader processes
 file order directly, without shuffling, bucketing or loader workers. The
 default dynamic reader still supports restarting the iterator.
 
-Choose a save interval divisible by `rl_updates_per_group`. With two updates
+SFT and REINFORCE can resume from each saved optimizer step with
+`pipeline.resume(path, mode="exact")`. The cursor follows the last batch
+in the accumulation window, including a partial batch at the end of a file.
+
+For GRPO, choose a save interval divisible by `rl_updates_per_group`. With two updates
 per collection, steps 2, 4 and 6 are boundaries. Resume one of those steps
 using `pipeline.resume(path, mode="exact")` or the DPO resume settings above.
 Keep the data, tokenizer, reference, device and deterministic kernels unchanged.

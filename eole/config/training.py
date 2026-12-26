@@ -311,7 +311,7 @@ class TrainingConfig(
         default=None, ge=0, description="Optional CUDA index for a GRPO sampling replica."
     )
     rl_num_rollouts: int = Field(default=1, ge=1, description="Samples per prompt for GRPO.")
-    rl_ordered_stream: bool = Field(default=False, description="Read local GRPO conversation JSONL in file order.")
+    rl_ordered_stream: bool = Field(default=False, description="Read local decoder conversation JSONL in file order.")
     rl_updates_per_group: int = Field(default=1, ge=1, description="Optimizer steps per frozen rollout group.")
     rl_group_objective: Literal["grpo", "filtered"] = Field(
         default="grpo",
@@ -419,9 +419,9 @@ class TrainingConfig(
             raise ValueError("Cannot use LoRa embedding with Enc/Dec-oder freezing")
 
         if self.rl_ordered_stream and (
-            self.rl_algorithm != "grpo" or self.batch_type != "sents" or self.world_size != 1
+            self.rl_algorithm not in (None, "reinforce", "grpo") or self.batch_type != "sents" or self.world_size != 1
         ):
-            raise ValueError("Ordered GRPO requires a single worker and sentence batches")
+            raise ValueError("Ordered SFT, REINFORCE or GRPO requires a single worker and sentence batches")
         if self.rl_rollout_device is not None and self.rl_rollout_batch_size == 1:
             raise ValueError("A rollout replica requires cached sampling")
         if self.rl_algorithm != "grpo" and self.rl_sft_coef:

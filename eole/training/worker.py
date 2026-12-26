@@ -222,6 +222,9 @@ def train_worker(
     if preferences:
         train_iter, valid_iter = trainer.batch_objective.datasets(context.config)
     elif ordered:
+        if train_iter is not None or valid_iter is not None:
+            raise ValueError("Ordered conversations cannot use custom iterators")
+
         from eole.training.ordered_prompts import ordered_prompts
 
         train_iter, valid_iter = ordered_prompts(context, trainer.model)
