@@ -75,12 +75,14 @@ class Workspace:
                 row["status"] = "cancelled"
             self.recent.appendleft(row)
 
-    async def generate(self, model, prompt, settings, cancel, row, budget_text=None):
+    async def generate(self, model, prompt, settings, cancel, row, budget_text=None, *, is_chat_prompt=True):
         """Yield text deltas and one worker stats record; never mutate API defaults."""
         limit, input_limit = model.get_model_limits()
         if settings["max_length"] > limit:
             raise ValueError(f"This model allows at most {limit} output tokens")
-        prompt_tokens = model.count_tokens(budget_text if budget_text is not None else prompt)
+        prompt_tokens = model.count_tokens(
+            budget_text if budget_text is not None else prompt, is_chat_prompt=is_chat_prompt
+        )
         decoder_only = isinstance(model.engine.predictor, GeneratorLM)
         if input_limit and prompt_tokens + (settings["max_length"] if decoder_only else 0) > input_limit + limit:
             raise ValueError("Input exceeds the context budget. Shorten the text or reduce output tokens.")

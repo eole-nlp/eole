@@ -42,7 +42,7 @@ class Model:
     def apply_chat_template(self, messages, enable_thinking=False):
         return messages[-1]["content"]
 
-    def count_tokens(self, prompt):
+    def count_tokens(self, prompt, *, is_chat_prompt=False):
         return 10
 
     def get_model_limits(self):
@@ -89,7 +89,7 @@ class TestServerUI(unittest.TestCase):
         self.assertEqual(self.client.post("/ui/chat", json={**self.payload, "model": "missing"}).status_code, 404)
         self.assertEqual(self.client.post("/ui/chat", json={**self.payload, "max_tokens": 0}).status_code, 422)
         self.assertEqual(self.events({**self.payload, "max_tokens": 33})[-1]["type"], "error")
-        self.model.count_tokens = lambda prompt: 120
+        self.model.count_tokens = lambda prompt, **kwargs: 120
         self.assertEqual(self.events()[-1]["type"], "error")
         self.assertEqual(self.client.post("/ui/cancel/missing").status_code, 404)
 

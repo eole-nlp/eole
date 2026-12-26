@@ -26,7 +26,7 @@ def make_client(*, full=False):
         def get_model_limits(self):
             return 128, 1024
 
-        def count_tokens(self, prompt):
+        def count_tokens(self, prompt, *, is_chat_prompt=False):
             return 17
 
         def apply_chat_template(self, messages, **kwargs):

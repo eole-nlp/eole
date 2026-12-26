@@ -10,6 +10,24 @@ from eole.transforms import register_transform
 from eole.transforms.tokenize_id import HuggingfaceTokenizer, HuggingfaceTokenizerConfig
 
 
+def validate_sft_messages(messages, *, infer):
+    if not isinstance(messages, list) or not messages:
+        raise ValueError("Expected a nonempty messages list")
+    expected = "user"
+    for index, message in enumerate(messages):
+        role, text = message["role"], message["content"]
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("Each message needs nonempty text")
+        if role == "system" and index == 0:
+            pass
+        elif role == expected:
+            expected = "assistant" if role == "user" else "user"
+        else:
+            raise ValueError("Expected optional system followed by alternating user and assistant messages")
+    if infer and expected != "assistant":
+        raise ValueError("Inference requires a final user message")
+
+
 class SFTConfig(HuggingfaceTokenizerConfig):
     loss_on: Literal["full", "completion", "assistant"] = "assistant"
     max_completion_length: int | None = Field(default=None, ge=1)
@@ -52,22 +70,12 @@ class SFTTokenizer(HuggingfaceTokenizer):
         else:
             record = json.loads(example["src"]) if isinstance(example["src"], str) else example["src"]
             messages = record["messages"] if isinstance(record, dict) else record
-        if not isinstance(messages, list) or not messages:
-            raise ValueError("Expected a nonempty messages list")
+        validate_sft_messages(messages, infer=infer)
         ids, mask = [], []
         full = self.config.loss_on == "full"
         boundary = None
-        expected = "user"
         for index, message in enumerate(messages):
             role, text = message["role"], message["content"]
-            if not isinstance(text, str) or not text.strip():
-                raise ValueError("Each message needs nonempty text")
-            if role == "system" and index == 0:
-                pass
-            elif role == expected:
-                expected = "assistant" if role == "user" else "user"
-            else:
-                raise ValueError("Expected optional system followed by alternating user and assistant messages")
             if role == "assistant":
                 if index == len(messages) - 1:
                     boundary = len(ids)
@@ -81,8 +89,6 @@ class SFTTokenizer(HuggingfaceTokenizer):
                 mask.extend([full] * len(header))
         limit = self.config.max_length or len(ids)
         if infer:
-            if expected != "assistant":
-                raise ValueError("Inference requires a final user message")
             ids = ids[-limit:]
         else:
             if not boundary:

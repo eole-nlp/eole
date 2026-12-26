@@ -36,6 +36,11 @@ System and user turns are encoded as `role: content` followed by a newline.
 Each user turn is followed by the literal prefix `assistant:`, then the
 separately encoded answer and one EOS. To generate, provide a conversation
 ending in a user message. The transform emits the same assistant prefix.
+When serving this checkpoint, keep `sft_tokenize` active. Chat requests pass
+the messages to that transform once, even if the checkpoint also contains a
+Jinja template. Use text turns with an optional initial system message and
+alternating user and assistant messages. Tool calls are unsupported.
+The fixed SFT format ignores `enable_thinking` and `reasoning_effort`.
 Use a tokenizer with separate padding and EOS IDs and an empty decoder start
 token. Other model families may require their own chat templates.
 

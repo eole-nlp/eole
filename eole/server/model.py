@@ -498,7 +498,7 @@ class Model(object):
         max_input_tokens = max(0, context_length - max_tokens)
         return max_tokens, max_input_tokens
 
-    def count_tokens(self, text: str) -> int:
+    def count_tokens(self, text: str, *, is_chat_prompt: bool = False) -> int:
         """
         Count the number of tokens in *text* using the model's tokenizer.
 
@@ -509,10 +509,12 @@ class Model(object):
 
         Args:
             text (str): The text to tokenize.
+            is_chat_prompt: Apply conversation formatting to rendered SFT prompts.
 
         Returns:
             int: Token count.
         """
+        from eole.transforms.sft import SFTTokenizer
         from eole.transforms.tokenize import TokenizerTransform
         from eole.transforms.tokenize_id import HuggingfaceTokenizer
 
@@ -521,6 +523,8 @@ class Model(object):
         transform_pipe = getattr(self.engine, "transform_pipe", None)
         if transform_pipe is not None:
             for transform in getattr(transform_pipe, "transforms", []):
+                if is_chat_prompt and isinstance(transform, SFTTokenizer):
+                    return len(transform.apply({"src": text, "cid": "infer"})["src_ids"])
                 if isinstance(transform, HuggingfaceTokenizer):
                     return len(transform.tokenize_string(text, side="src")[0])
                 if isinstance(transform, TokenizerTransform):
@@ -533,6 +537,7 @@ class Model(object):
     def apply_chat_template(self, inputs, tools=None, tool_choice=None, enable_thinking=False, reasoning_effort=None):
         return render_chat_template(
             inputs,
+            config=self.config,
             chat_template=self.config.chat_template,
             model_path=self.local_path,
             model_id=self.model_id,

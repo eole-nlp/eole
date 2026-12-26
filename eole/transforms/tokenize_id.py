@@ -71,6 +71,8 @@ class HuggingfaceTokenizer(IntTokenizerTransform):
             logger.info(f"Initialized tokenizers from HF model: {self.huggingface_model}")
         else:
             raise RuntimeError(f"Either model_name or path must be configured for {self.name} transform")
+        bos = (vocabs or {}).get("specials", {}).get("bos_token")
+        self.bos_id = self.tokenizer.token_to_id(bos) if bos else None
         if self.max_length is not None:
             # without this the option is accepted and silently ignored
             self.tokenizer.enable_truncation(max_length=self.max_length)
@@ -104,7 +106,16 @@ class HuggingfaceTokenizer(IntTokenizerTransform):
 
     def tokenize_string(self, string, side="src", is_train=False):
         encoding = self.tokenizer.encode(string.replace(DefaultTokens.SEP, "\n"))
-        return encoding.ids, encoding.tokens
+        ids = encoding.ids
+        # A template may already supply the BOS added by the HF post-processor.
+        if (
+            side == "src"
+            and self.bos_id is not None
+            and ids[:2] == [self.bos_id, self.bos_id]
+            and encoding.special_tokens_mask[:2] == [1, 0]
+        ):
+            return ids[1:], encoding.tokens[1:]
+        return ids, encoding.tokens
 
     def apply(self, example, is_train=False, stats=None, **kwargs):
         assert isinstance(example["src"], str), "HuggingfaceTokenizer requires a string as input"

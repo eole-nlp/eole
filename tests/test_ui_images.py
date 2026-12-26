@@ -98,10 +98,10 @@ class TestChatImages(TestServerUI):
 
     def test_budget_uses_expanded_tokens_and_stream_receives_native_input(self):
         self.vision()
-        self.model.count_tokens = lambda text: 120 if "<|image_pad|>" in text else 1
+        self.model.count_tokens = lambda text, **kwargs: 120 if "<|image_pad|>" in text else 1
         payload = {**self.payload, "messages": [{"role": "user", "content": "Describe", "images": [attachment()]}]}
         self.assertEqual(self.events(payload)[-1]["type"], "error")
-        self.model.count_tokens = lambda text: 10
+        self.model.count_tokens = lambda text, **kwargs: 10
         seen = []
         original = self.model.engine.infer_list_stream
 

@@ -124,7 +124,7 @@ class TranslationRoutes(unittest.TestCase):
             pre_config={},
             engine=Engine(),
             translation_config={},
-            count_tokens=lambda text: 20,
+            count_tokens=lambda text, **kwargs: 20,
             get_model_limits=lambda: (256, 3840),
             apply_chat_template=lambda messages, **kwargs: messages[0]["content"],
         )

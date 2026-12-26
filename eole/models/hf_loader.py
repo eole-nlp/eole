@@ -525,6 +525,9 @@ def load_hf_model(running_config, device_id: int = 0):
 
     # Propagate inference settings from HF generation_config / tokenizer_config
     hf_inference = getattr(train_config, "_hf_inference_dict", {})
+    for key in ("bos_token", "eos_token"):
+        if key not in running_config.model_fields_set:
+            update_dict[key] = vocabs_dict["specials"].get(key)
     for key, value in hf_inference.items():
         if key not in running_config.model_fields_set and hasattr(running_config, key):
             update_dict[key] = value

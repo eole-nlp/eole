@@ -406,7 +406,7 @@ class ResponsesRoutes:
         budget = request.max_output_tokens or max_output
         if budget > max_output:
             raise _BadRequest(f"max_output_tokens exceeds server maximum ({max_output})")
-        input_tokens = model.count_tokens(prompt)
+        input_tokens = model.count_tokens(prompt, is_chat_prompt=True)
         logger.info(
             "Responses request: model=%s input_tokens=%d max_output_tokens=%d tools=%d stream=%s",
             request.model,
@@ -467,7 +467,10 @@ class ResponsesRoutes:
                     for kind, value in parser.feed("", final=True):
                         for event in state.accept(kind, value):
                             yield event
-                    output_tokens = generation_stats.get("output_tokens", model.count_tokens("".join(raw)))
+                    if "output_tokens" in generation_stats:
+                        output_tokens = generation_stats["output_tokens"]
+                    else:
+                        output_tokens = model.count_tokens("".join(raw))
                     incomplete = (
                         not generation_stats.get("stopped_on_eos", False) and output_tokens >= prepared["budget"]
                     )

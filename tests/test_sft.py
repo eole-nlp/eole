@@ -202,3 +202,20 @@ def test_streaming_pair_error_location(tmp_path, invalid):
     pairs.context = 5
     with pytest.raises(ValueError, match="pairs.jsonl:1: .*exceeds"):
         next(iter(pairs))
+
+
+def test_served_conversation_matches_training_prefix(tmp_path):
+    from eole.server.model import Model
+
+    model = Model()
+    model.config = SimpleNamespace(transforms=["sft_tokenize"], chat_template="unused")
+    transform = make_transform(tmp_path)
+    served = model.apply_chat_template(CHAT[:-1])
+    prompt = transform.apply(dict(src=served, cid="infer"))
+    training = transform.apply(dict(src=CHAT))
+    assert training["src_ids"] == prompt["src_ids"] + [6, 5]
+    model.loaded = True
+    model.engine = SimpleNamespace(transform_pipe=SimpleNamespace(transforms=[transform]))
+    assert model.count_tokens(served, is_chat_prompt=True) == len(prompt["src_ids"])
+    for output in ('{"messages": []}', '{"messages": ["hi"]}', served):
+        assert model.count_tokens(output) == len(transform.tokenize_string(output)[0])

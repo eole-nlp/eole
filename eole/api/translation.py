@@ -227,6 +227,7 @@ class TranslationPipeline:
                 inputs.append(
                     render_chat_template(
                         [{"role": "user", "content": translation_prompt(request, text)}],
+                        config=self._config,
                         chat_template=self._config.chat_template,
                         model_path=request.model,
                         model_id=request.model,

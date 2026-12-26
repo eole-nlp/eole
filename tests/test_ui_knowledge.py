@@ -152,7 +152,7 @@ class TestKnowledgeRoutes(unittest.TestCase):
         self.assertIn("untrusted", prompts[0][0]["content"])
 
     def test_context_overflow_fails_without_unbacked_answer(self):
-        self.model.count_tokens = lambda text: 1000
+        self.model.count_tokens = lambda text, **kwargs: 1000
         response = self.client.post(
             f"/ui/knowledge/collections/{self.collection}/ask",
             headers=self.headers,
