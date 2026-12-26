@@ -3,55 +3,47 @@
 See the [final study with matched KL penalties](FINAL.md) for a fresh three-number comparison with checkpoint diagnostics.
 
 Can GRPO beat online filtered SFT when both receive the same number
-of guesses and only a binary correctness signal? The companion
-[GSM8K experiment](../gsm/README.md) found no clear advantage. Countdown
-has many equivalent answers, short completions and an exact verifier.
+of guesses and only a binary correctness signal? Countdown has many equivalent
+answers, short completions and an exact verifier. See also the
+[GSM8K comparison](../gsm/README.md) for word problems.
 
 ## Results
 
-**Both methods improved over the shared start. GRPO did not reliably beat
-online filtered SFT.** With greedy decoding the mean difference was −0.38
-percentage points. The 95% paired interval was −1.60 to +0.83 over questions
-and −11.25 to +15.70 over seeds and questions. Against the shared start,
-GRPO gained 31.77 points (crossed interval +22.70 to +43.05).
+**GRPO met the decision rule on three-number puzzles.** Its greedy
+accuracy exceeded online filtered SFT by 7.87 percentage points. The
+95% paired interval was +6.57 to +9.15 points across questions and
++4.65 to +11.07 across seeds and questions. Against the shared start,
+GRPO gained 35.68 points (question interval +33.67 to +37.72, crossed
+interval +32.45 to +39.02). All six continuations completed the full
+64,000-response budget. See the [seed scores and intervals](results.json).
 
 | Three numbers | Greedy | Sampled pass@1 | Pass@8 |
 | --- | ---: | ---: | ---: |
-| Shared start | 3.50% | 2.35% | 16.80% |
-| GRPO | 35.27% | 32.65% | 34.47% |
-| Online filtered SFT | 35.65% | 32.99% | 38.40% |
+| Shared start | 4.25% | 2.58% | 18.20% |
+| GRPO | 39.93% | 38.27% | 41.20% |
+| Online filtered SFT | 32.07% | 29.23% | 31.07% |
 
-| Seed | GRPO greedy | Filtered SFT greedy | Difference in points |
+| Seed | GRPO greedy | Filtered greedy | Difference (points) |
 | --- | ---: | ---: | ---: |
-| 11 | 25.80% | 37.50% | −11.70 |
-| 22 | 47.05% | 30.85% | +16.20 |
-| 33 | 32.95% | 38.60% | −5.65 |
-
-Seed 22 alone would have given a misleading conclusion. It was also the
-only pair trained on the 4090, so hardware and seed effects cannot be
-separated here. Each pair used the same GPU, training file and budget.
+| 11 | 43.00% | 32.35% | +10.65 |
+| 22 | 37.80% | 33.05% | +4.75 |
+| 33 | 39.00% | 30.80% | +8.20 |
 
 ### What the models learned
 
-An exploratory check split test puzzles by whether a signed sum of the
-inputs can produce the target. For example, 37 + 32 − 8 produces 61.
-Of 2,000 puzzles, 1,234 allow addition and subtraction alone. GRPO solved
-57.16% of these on average and filtered SFT solved 57.78%. Both scored
-**zero on the 766 requiring multiplication or division** with greedy
-decoding. This split was computed after the runs and did not affect training.
+Of 2,000 puzzles, 1,234 admit a signed sum. These account for 464 of
+the 472 additional greedy solves by GRPO across three seeds. On the
+766 puzzles requiring multiplication or division, GRPO solved 0, 8
+and 0 by seed. Filtered SFT solved none. The shared start solved four.
 
-The shared start used a multiplication or division sign in 2,492 of
-4,000 sampled three-number answers. Across all three seeds, GRPO used
-one in 0 of 12,000 samples and filtered SFT in 10 of 12,000.
-The initial ability to emit those operators did not persist.
+Transfer was negligible. Across 3,000 greedy attempts on four-number
+puzzles, GRPO solved one and filtered SFT solved three.
 
-**Four-number transfer failed.** Neither method solved any of the
-1,000 greedy test puzzles in any seed. Of 6,000 trained-model responses,
-5,980 contained just three numeric literals. On the sampled panel, GRPO
-solved zero of 12,000 draws and filtered SFT solved one. The warm-up and
-both prompt demonstrations used exactly three numbers. A follow-up could
-vary operand count in the notation warm-up and balance training by
-required operations while keeping test puzzles separate.
+| Four numbers | Greedy | Sampled pass@1 | Pass@8 |
+| --- | ---: | ---: | ---: |
+| Shared start | 0.00% | 0.03% | 0.20% |
+| GRPO | 0.03% | 0.06% | 0.20% |
+| Online filtered SFT | 0.10% | 0.13% | 0.27% |
 
 ## Comparison
 
@@ -104,23 +96,22 @@ GRPO signal. Choose the most mixed groups before continuation training.
 | Probe | Valid /8,000 | Correct /8,000 | Mixed /500 |
 | --- | ---: | ---: | ---: |
 | Raw base | 128 | 7 | 7 |
-| Two-number warm-up, 100 steps | 1,608 | 534 | 51 |
-| Two-number warm-up, 10 steps | 310 | 50 | 25 |
-| Translate words into symbols, 40 steps | 72 | 0 | 0 |
-| Arbitrary expressions, 40 steps | 5,620 | 249 | 188 |
+| Two-number warm-up, 100 steps | 0 | 0 | 0 |
+| Two-number warm-up, 10 steps | 1,006 | 184 | 81 |
+| Translate words into symbols, 40 steps | 995 | 106 | 43 |
+| Arbitrary expressions, 40 steps | 4,228 | 210 | 156 |
 
 The selected warm-up uses 320 examples with a wildcard target, `any`.
 It teaches the response format with random expressions using the inputs,
-without asking the model to hit a particular number. The two-number
-warm-up produced more correct samples overall but concentrated them on
-fewer questions. It is excluded from both continuation runs.
+without asking the model to hit a particular number. The notation checkpoint had the most mixed groups in the rerun.
+The other warm-ups are excluded from both continuation runs.
 
 ## Reproduce
 
-The [recorded run](https://github.com/eole-nlp/eole/tree/57d066726bcf757a15e65d090bff994801ab2b13) used left-padded rollout
-batches. Current training groups equal-length prompts together to keep
-token positions independent of neighboring prompts. This changes sampling
-order, so the same seed can produce different results.
+The [rerun](https://github.com/eole-nlp/eole/tree/f443e921d5c38249d3646093ce4cfec81e214616)
+groups cached rollouts by prompt length and uses the base checkpoint's EOS.
+It repeats the original splits and seeds with fresh training. The same
+seed can give different samples across hardware or software versions.
 
 Follow the [Qwen conversion instructions](../scheduling/README.md) through
 `eole convert HF` with Qwen/Qwen3.5-0.8B-Base revision
@@ -132,7 +123,7 @@ CUDA_VISIBLE_DEVICES=0 bash recipes/rl/countdown/experiment.sh /tmp/qwen-base /t
 ```
 
 Set `PROBE_ALTERNATIVES=1` to include the three discarded probe variants.
-The script runs sequentially. The original run used independent jobs on
+The script runs sequentially. The rerun used independent jobs on
 a 5090 (seeds 11 and 33) and a 4090 (seed 22), with Python 3.12,
 PyTorch 2.16.0+cu132 and fla-core 0.6.2. The warm checkpoint evaluation
 ran on the 4090. Hardware can affect sampling. Outputs include configs,

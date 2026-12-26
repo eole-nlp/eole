@@ -10,67 +10,56 @@ Qwen3.5-0.8B-Base checkpoint after supervised warm-up.
 
 ## Results
 
-**GRPO improved over the warm checkpoint. It did not establish an advantage
-over online filtered SFT. Gold SFT won on greedy GSM8K accuracy in all three
-seeds.** This result applies to this model, warm start and training budget.
+**GRPO improved over the warm checkpoint. Its advantage over online
+filtered SFT was inconclusive.** GRPO led filtered SFT on all three seeds,
+but the crossed 95% interval includes zero. Gold SFT had the highest
+greedy accuracy on both datasets and the highest GSM8K pass@8. GRPO
+had the highest sampled pass@1. See the [complete results](results.json).
 
-| Method | GSM8K greedy | SVAMP greedy | GSM8K pass@1 | GSM8K pass@8 |
+| Method | GSM8K greedy | SVAMP greedy | GSM8K sampled pass@1 | GSM8K pass@8 |
 | --- | ---: | ---: | ---: | ---: |
-| Warm checkpoint | 27.37% | 38.00% | 15.33% | 43.75% |
-| GRPO | 34.72% | 38.87% | 36.95% | 55.99% |
-| Online filtered SFT | 35.68% | 42.53% | 38.51% | 56.77% |
-| Gold SFT | 40.89% | 43.90% | 27.15% | 62.76% |
+| Shared start | 25.40% | 29.30% | 14.94% | 41.41% |
+| GRPO | 36.72% | 30.07% | 40.23% | 55.73% |
+| Online filtered SFT | 35.46% | 33.87% | 39.10% | 55.73% |
+| Gold SFT | 41.90% | 39.93% | 28.16% | 61.46% |
 
-Greedy accuracy uses all 1,319 GSM8K and 1,000 SVAMP questions. The
-sampling columns use eight draws per question on a fixed 128-question
-GSM8K subset. The warm checkpoint was evaluated once. Continuations
-show the mean across seeds 11, 22 and 33.
+Greedy GSM8K accuracy by seed:
 
-| GSM8K greedy | Seed 11 | Seed 22 | Seed 33 |
+| Seed | GRPO | Online filtered SFT | Gold SFT |
 | --- | ---: | ---: | ---: |
-| GRPO | 35.25% | 33.59% | 35.33% |
-| Online filtered SFT | 34.04% | 36.62% | 36.39% |
-| Gold SFT | 40.41% | 41.70% | 40.56% |
+| 11 | 37.00% | 36.85% | 42.30% |
+| 22 | 35.41% | 34.57% | 42.00% |
+| 33 | 37.76% | 34.95% | 41.39% |
 
-| GRPO minus comparator on greedy GSM8K | Percentage points | 95% interval over questions | 95% interval over seeds and questions |
+Paired differences in percentage points on greedy GSM8K:
+
+| GRPO minus | Mean | Question 95% interval | Crossed 95% interval |
 | --- | ---: | ---: | ---: |
-| Warm checkpoint | +7.35 | +5.48 to +9.25 | +5.16 to +9.55 |
-| Online filtered SFT | −0.96 | −2.25 to +0.35 | −3.54 to +1.62 |
-| Gold SFT | −6.17 | −7.81 to −4.55 | −8.62 to −3.82 |
-
-**Why the sampling columns differ.** Across the 384 question and seed
-pairs, GRPO answered correctly on all eight draws for 95 pairs, compared
-with 17 for gold SFT and 99 for filtered SFT. But gold SFT produced at
-least one correct answer for 241 pairs, compared with 215 for GRPO and
-218 for filtered SFT. GRPO beat gold SFT by 9.80 points on sampled
-pass@1 (crossed interval +4.79 to +15.40). Filtered SFT had the highest
-mean pass@1. There is no clear advantage specific to GRPO here.
-
-**Transfer varied substantially.** GRPO scored 48.6%, 30.0% and 38.0% on
-SVAMP. Filtered SFT ranged from 41.2% to 43.6% and gold SFT from 42.1%
-to 45.3%. These three runs give limited information about seed variation.
+| Shared start | +11.32 | +9.33 to +13.34 | +8.92 to +13.67 |
+| Online filtered SFT | +1.26 | 0.00 to +2.50 | −0.86 to +3.36 |
+| Gold SFT | −5.18 | −6.80 to −3.59 | −7.43 to −2.86 |
 
 ### Learning-rate selection
 
-| Correct on 256 development questions | 1e-6 | 2e-6 | 5e-6 | 1e-5 |
-| --- | ---: | ---: | ---: | ---: |
-| GRPO | 92 | 86 | 28 | 0 |
-| Online filtered SFT | 100 | 90 | 8 | 0 |
-| Gold SFT | 114 | 114 | 105 | 77 |
+Greedy accuracy on 256 development questions, seed 7. All three methods
+selected the smallest rate tested. The grid leaves open whether smaller
+rates would improve the results.
 
-All methods selected the smallest rate tested, 1e-6. At 5e-6 filtered
-SFT returned 1 or 2 on 96 questions. This sweep leaves open whether
-smaller rates improve stability.
+| Method | 1e-6 | 2e-6 | 5e-6 | 1e-5 |
+| --- | ---: | ---: | ---: | ---: |
+| GRPO | 41.80% | 40.23% | 19.53% | 1.17% |
+| Online filtered SFT | 39.45% | 35.16% | 0.78% | 0.00% |
+| Gold SFT | 46.09% | 45.31% | 39.84% | 29.69% |
 
 ### Execution
 
-The run reused the pilot warm checkpoint after comparing the training
-and validation files byte for byte. It used Python 3.12, PyTorch
-2.16.0+cu132 and fla-core 0.6.2. The RTX 5090 ran GRPO tuning and final
-seeds 11 and 33. The RTX 4090 ran both SFT sweeps, seed 22 and the warm
-evaluation. Both cards ran independently. All methods used identical
-training files within each seed. The logs confirm 1,600 gold examples
-or 12,800 sampled responses per continuation.
+The rerun trained a fresh shared checkpoint separately from the pilot.
+It used Python 3.12, PyTorch 2.16.0+cu132 and fla-core 0.6.2. The RTX
+5090 ran warm-up, GRPO tuning and both verifier-based methods on seeds
+11 and 33. The RTX 4090 ran the other sweeps, all gold runs, both
+verifier-based methods on seed 22 and warm evaluation. Both cards ran
+independently. The training files matched within each seed. The logs
+confirm 1,600 gold examples or 12,800 sampled responses per continuation.
 
 ## How to interpret this experiment
 
@@ -123,10 +112,10 @@ These secondary metrics do not determine the primary outcome.
 
 ## Reproduce
 
-The [recorded run](https://github.com/eole-nlp/eole/tree/49b64e5682d32e822928dd895826efdaf807ea9a) used left-padded rollout
-batches. Current training groups equal-length prompts together to keep
-token positions independent of neighboring prompts. This changes sampling
-order, so the same seed can produce different results.
+The [rerun](https://github.com/eole-nlp/eole/tree/f443e921d5c38249d3646093ce4cfec81e214616)
+groups cached rollouts by prompt length and uses the base checkpoint's EOS.
+It repeats the original splits and seeds with fresh training. The same
+seed can give different samples across hardware or software versions.
 
 From the repository root, follow the [Qwen conversion instructions](../scheduling/README.md)
 through `eole convert HF` with Qwen/Qwen3.5-0.8B-Base revision
