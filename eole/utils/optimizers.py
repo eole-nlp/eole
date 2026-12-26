@@ -375,7 +375,16 @@ class Optimizer:
             optimizer._scaler = GradScaler(device_type)
 
         if optim_state_dict:
+            # Loading optimizer state also replaces parameter group settings.
+            settings = []
+            if config.training.reset_optim == "keep_states":
+                settings = [
+                    {key: value for key, value in group.items() if key != "params"}
+                    for group in optimizer._optimizer.param_groups
+                ]
             optimizer.load_state_dict(optim_state_dict)
+            for group, options in zip(optimizer._optimizer.param_groups, settings):
+                group.update(options)
 
         return optimizer
 
@@ -405,7 +414,11 @@ class Optimizer:
             result.pop("scaler", None)
             return result, ckpt_config
         elif reset_option == "keep_states":
-            # Reset options (use new config), keep optimizer state only
+            if running_config.optim != ckpt_config.optim:
+                raise ValueError(
+                    f"reset_optim=keep_states cannot change optimizer from {ckpt_config.optim} "
+                    f"to {running_config.optim}. Use reset_optim=all to switch optimizers."
+                )
             # Step counters are intentionally reset for new learning rate schedule
             return dict(ckpt_state_dict, training_step=1, decay_step=1), running_config
 

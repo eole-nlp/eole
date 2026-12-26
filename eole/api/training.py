@@ -106,6 +106,8 @@ class TrainingPipeline:
         if not running.single_pass and running.train_steps < 1:
             raise ValueError("train_steps must be positive for step-based training")
         if checkpoint is not None:
+            if running.reset_optim == "keep_states":
+                raise ValueError("resume requires the saved step counter. Use train() for reset_optim=keep_states.")
             running.resume_mode = mode
             if mode == "exact":
                 running.reset_optim = "none"

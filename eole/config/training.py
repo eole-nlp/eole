@@ -93,8 +93,9 @@ class OptimizerConfig(Config):
         default="none",
         description=(
             "When loading train_from, none restores everything, all starts fresh, "
-            "states resets optimizer and AMP scaler but keeps the schedule, and keep_states "
-            "restarts the schedule with saved optimizer and scaler state."
+            "states resets optimizer state and AMP scaler but keeps the checkpoint training config "
+            "(including learning rate) and step counters. keep_states restarts the schedule with the "
+            "new config and restores moments and AMP scaler for the same optimizer."
         ),
     )  # note: this is validated against update_vocab in TrainingConfig
 
