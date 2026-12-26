@@ -94,3 +94,61 @@ def test_frozen_modules_survive_strict_resume(saver, tmp_path):
     resumed = Model()
     CheckpointLoader(resumed).load(tmp_path, strict=True)
     torch.testing.assert_close(resumed.state_dict(), saver.model.state_dict())
+
+
+def test_best_checkpoint_outlives_window_until_replaced(saver, tmp_path):
+    saver.save_best(1)
+    saver.save(2)
+    assert (tmp_path / "step_1").is_dir()
+    with patch.object(saver, "_publish", side_effect=OSError("interrupted")), pytest.raises(OSError):
+        saver.save_best(3)
+    assert saver.best_step == 1 and (tmp_path / "step_1").is_dir()
+    saver.save_best(3)
+    saver.save(4)
+    assert saver.best_step == 3 and saver.last_saved_step == 4
+    assert {p.name for p in tmp_path.glob("step_*")} == {"step_3", "step_4"}
+
+
+def test_dpo_stops_after_tie_and_regression(saver, tmp_path):
+    from eole.config.training import TrainingConfig
+    from eole.training.trainer import Trainer
+    from eole.training.worker import _run_training
+    from eole.utils.earlystopping import EarlyStopping, scorers_from_config
+    from eole.utils.report_manager import CompositeReportMgr
+    from eole.utils.statistics import Statistics
+
+    cfg = TrainingConfig(
+        rl_algorithm="dpo", rl_reference_model="base", early_stopping=2, model_path=str(tmp_path), train_steps=6
+    )
+    optim = SimpleNamespace(training_step=1, learning_rate=lambda **kw: 0.001)
+    stopper = EarlyStopping(cfg.early_stopping, scorers_from_config(cfg), consecutive=True)
+    trainer = Trainer(
+        saver.model,
+        None,
+        None,
+        None,
+        {},
+        optim,
+        cfg,
+        0,
+        -1,
+        report_manager=CompositeReportMgr(2, []),
+        model_saver=saver,
+        earlystopper=stopper,
+        batch_objective=SimpleNamespace(batch_size=lambda batch: 1),
+    )
+
+    def advance(*args, step):
+        optim.training_step += 1
+
+    losses = [0.8, 0.5, 0.5, 0.7, 0.9]
+    validation = [Statistics(computed_metrics={"dpo_loss": x}) for x in losses]
+    progress = []
+    with patch.object(trainer, "_train_step", side_effect=advance), patch.object(
+        trainer, "validate", side_effect=validation
+    ):
+        result = _run_training(SimpleNamespace(training=cfg), trainer, [({}, 0)] * 6, [], 1, 5, progress.append)
+    assert result.stopped_early and result.step == 4 and result.best_step == 2
+    assert result.best_checkpoint == tmp_path / "step_2" and result.best_checkpoint.is_dir()
+    assert result.checkpoint == tmp_path / "step_4" and result.checkpoint.is_dir()
+    assert [event.validation_metrics["dpo_loss"] for event in progress] == losses[:4]

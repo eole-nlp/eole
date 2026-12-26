@@ -338,6 +338,13 @@ class Trainer:
 
                 # Check early stopping
                 stop = self._should_stop_early(valid_stats, step)
+                if (
+                    self.earlystopper is not None
+                    and self.config.rl_algorithm == "dpo"
+                    and self.earlystopper.current_step_best == step
+                    and self.model_saver is not None
+                ):
+                    self.model_saver.save_best(step, moving_average=self.moving_average)
 
             if on_progress is not None:
                 ppl = (
@@ -695,6 +702,7 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None, bat
         eole.utils.EarlyStopping(
             running_config.early_stopping,
             scorers=eole.utils.scorers_from_config(config),
+            consecutive=running_config.rl_algorithm == "dpo",
         )
         if running_config.early_stopping > 0
         else None

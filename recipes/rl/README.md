@@ -186,8 +186,18 @@ log likelihood ratios against the frozen reference. The objective averages
 negative log sigmoid of this margin over accumulated pairs. Validation
 reports mean loss, mean margin and the fraction of strictly positive margins.
 Identical starting weights give loss near 0.693 with dropout disabled.
-Keep `early_stopping: 0` for DPO. Its validation metrics describe pairs, so
-the token-based early stopping criteria do not apply.
+To stop after three consecutive validations without improvement, set
+`early_stopping: 3` and provide a nonempty `valid` preference file.
+DPO minimizes `dpo_loss` by default. To maximize a different metric set
+`early_stopping_criteria` to `preference_accuracy` or `reward_margin`.
+A tie consumes one validation of patience. Set `valid_steps` within the run.
+
+Each improvement saves a checkpoint even between periodic saves. With a
+positive `keep_checkpoint`, the best step survives outside the rolling window
+until replaced. With `keep_checkpoint: 0`, no files are saved. Python exposes
+`best_step` and `best_checkpoint` on the training result. The ordinary
+`checkpoint` still refers to the final step. Selection restarts on resume.
+Leave `early_stopping: 0` to disable selection.
 The four training pairs and one validation pair only exercise the workflow.
 
 ## Verifiable arithmetic rewards
