@@ -218,10 +218,16 @@ def train_worker(
     context, trainer = prepare_trainer(config, device_id)
 
     preferences = getattr(context.config.training, "rl_algorithm", None) == "dpo"
+    ordered = context.config.training.rl_ordered_stream
     if preferences:
+        train_iter, valid_iter = trainer.batch_objective.datasets(context.config)
+    elif ordered:
+        from eole.training.ordered_prompts import ordered_prompts
+
+        train_iter, valid_iter = ordered_prompts(context, trainer.model)
+    if preferences or ordered:
         from eole.training.ordered import input_identity
 
-        train_iter, valid_iter = trainer.batch_objective.datasets(context.config)
         train_iter.identity = input_identity(context.config)
         recovery_source = train_iter
     # Build data iterators
@@ -238,7 +244,7 @@ def train_worker(
             device_id=device_id,
         )
 
-    if valid_iter is None and not preferences:
+    if valid_iter is None and not (preferences or ordered):
         valid_iter = build_dynamic_dataset_iter(
             context.config,
             context.transforms,

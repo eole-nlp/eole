@@ -99,6 +99,10 @@ def test_filtered_step_gradient(rewards, expected):
 
     trainer = SimpleNamespace(
         model=torch.nn.Linear(1, 1),
+        counters=dict(
+            collected_groups=0, generated_responses=0, schedule_steps=0, applied_updates=0, skipped_updates=0
+        ),
+        collection_update=1,
         samples=[(answers, answers, rewards, first_success(rewards, 2), None, None)],
         _score=score,
         config=SimpleNamespace(rl_num_rollouts=2, rl_group_objective="filtered", rl_sft_coef=0.0, rl_kl_coef=0.0),
@@ -107,7 +111,7 @@ def test_filtered_step_gradient(rewards, expected):
             compute_dtype=torch.float32,
             zero_grad=lambda **kwargs: None,
             backward=lambda loss: loss.backward(),
-            step=lambda: calls.append("update"),
+            step_and_check=lambda: calls.append("update") or True,
             advance_step=lambda: calls.append("advance"),
         ),
         gradient_synchronizer=SimpleNamespace(synchronize=lambda: None),
@@ -215,6 +219,10 @@ def test_distributed_flat_rank_participates_and_follows_global_signal(monkeypatc
     rows = [torch.ones(1)] * 2
     trainer = SimpleNamespace(
         model=torch.nn.Linear(1, 1),
+        counters=dict(
+            collected_groups=0, generated_responses=0, schedule_steps=0, applied_updates=0, skipped_updates=0
+        ),
+        collection_update=1,
         samples=[(rows, rows, torch.zeros(2), torch.zeros(2), lp.detach(), None)],
         config=SimpleNamespace(
             rl_num_rollouts=2, rl_group_objective="grpo", rl_sft_coef=0.0, rl_kl_coef=0.0, rl_clip=0.2
@@ -224,7 +232,7 @@ def test_distributed_flat_rank_participates_and_follows_global_signal(monkeypatc
             compute_dtype=torch.float32,
             zero_grad=lambda **kw: None,
             backward=lambda loss: loss.backward(),
-            step=lambda: events.append("step"),
+            step_and_check=lambda: events.append("step") or True,
             advance_step=lambda: events.append("skip"),
         ),
         gradient_synchronizer=SimpleNamespace(synchronize=lambda: events.append("sync")),
@@ -234,3 +242,18 @@ def test_distributed_flat_rank_participates_and_follows_global_signal(monkeypatc
     GRPOTrainer._train_step(trainer, [], 1, stats, stats)
     assert lp.grad is not None and not lp.grad.any()
     assert events == ["sync", "step" if peer_signal else "skip"]
+
+
+def test_amp_overflow_counts_as_skipped():
+    from eole.utils.optimizers import Optimizer
+
+    weight = torch.nn.Parameter(torch.ones(1))
+    opt = Optimizer(torch.optim.AdamW([weight]), 0.1)
+    opt._scaler = torch.amp.GradScaler("cpu")
+    opt.backward(weight.sum() * float("inf"))
+    assert not opt.step_and_check()
+    assert opt.training_step == 2 and weight.item() == 1
+    opt.zero_grad()
+    opt.backward(weight.sum())
+    assert opt.step_and_check()
+    assert opt.training_step == 3 and weight.item() < 1
