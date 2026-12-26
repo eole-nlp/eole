@@ -4,10 +4,10 @@ set -euo pipefail
 export HF_HUB_OFFLINE=1 EOLE_TORCH_COMPILE=0
 case "$1" in
   training)
-    cases=(tests/test_conversation_resume.py
-           tests/test_post_training_gate.py::test_train_reload_validate_predict
+    cases=(tests/test_post_training_gate.py::test_train_reload_validate_predict
            tests/test_dpo_resume.py tests/test_grpo_resume.py
            tests/test_packed_resume.py::test_packed_checkpoint_publication_and_exact_resume)
+    cases+=(tests/test_conversation_resume.py)
     ;;
   gemma3) cases=(tests/test_translategemma.py) ;;
   cuda) cases=(tests/test_post_training_gate.py::test_cached_response_logprobs) ;;
