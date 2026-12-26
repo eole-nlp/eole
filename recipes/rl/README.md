@@ -343,3 +343,20 @@ counts as either `applied_updates` or `skipped_updates`. A flat collection
 without an auxiliary signal advances the schedule while leaving Adam moments
 and weights untouched. KL and supervised terms can still produce updates.
 Counters carry across exact resumes and start fresh on iterator restart.
+
+### Offline post-training checks
+
+From the repository root, run `bash tests/run_post_training.sh training`
+with the training extra and pytest installed. The fixtures build their own
+tiny decoder, tokenizer and data. They exercise SFT, DPO, REINFORCE and GRPO
+through checkpoint reload, validation and greedy generation, plus deterministic
+recovery. No Hub access is needed after dependency installation.
+
+Use `bash tests/run_post_training.sh gemma3` for both vision layouts with
+Transformers 5.25.1 and torchvision 0.29.2. Use `bash tests/run_post_training.sh cuda`
+for fixed-response cache parity on a GPU. The workflow pins PyTorch 2.15.0,
+records the device and versions in the job summary and fails on skipped cases.
+The cached rollout job checks the PyTorch fallback on CUDA. It skips building
+`eole._ops` and does not install FlashAttention, so it does not cover native kernels.
+The CUDA and distributed jobs follow the repository's `EOLE_GPU_CI` and
+`EOLE_DISTRIBUTED_CI` settings.
