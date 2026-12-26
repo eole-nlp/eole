@@ -1,0 +1,79 @@
+name: Post-training checks
+
+on:
+  workflow_call:
+  pull_request:
+    paths:
+      - eole/**
+      - tests/**
+      - recipes/rl/**
+      - recipes/fineweb-edu-and-more/**
+      - recipes/translategemma/**
+      - setup.py
+      - .github/workflows/post_training.yml
+      - .github/workflows/release.yml
+
+permissions:
+  contents: read
+
+env:
+  EOLE_SKIP_CUDA_BUILD: '1'
+  EOLE_TORCH_COMPILE: '0'
+  OMP_NUM_THREADS: '2'
+  HF_HUB_OFFLINE: '1'
+
+jobs:
+  cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [training, gemma3]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install supported CPU stack
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
+          if [[ "${{ matrix.suite }}" == gemma3 ]]; then
+            python -m pip install --index-url https://download.pytorch.org/whl/cpu torchvision==0.29.2
+            python -m pip install transformers==5.25.1
+          fi
+          python -m pip install '.[train]' pytest pytest-timeout
+      - name: Run offline checks
+        run: bash tests/run_post_training.sh "${{ matrix.suite }}" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+
+  cached-rollout:
+    if: >-
+      vars.EOLE_GPU_CI == 'true' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, linux, x64, gpu]
+    concurrency:
+      group: eole-gpu-runner
+      cancel-in-progress: false
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Compare cached and full-prefix response scores
+        shell: bash
+        run: |
+          venv="$(mktemp -d "$RUNNER_TEMP/rollout.XXXXXX")"
+          trap 'rm -rf -- "$venv"' EXIT
+          python3 -m venv "$venv"
+          source "$venv/bin/activate"
+          python -m pip install --index-url https://download.pytorch.org/whl/cu132 torch==2.15.0
+          python -m pip install '.[train]' pytest pytest-timeout
+          bash tests/run_post_training.sh cuda | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # PRs already trigger the distributed workflow directly.
+  distributed:
+    if: github.event_name != 'pull_request' && vars.EOLE_DISTRIBUTED_CI == 'true'
+    uses: ./.github/workflows/distributed_gpu.yml

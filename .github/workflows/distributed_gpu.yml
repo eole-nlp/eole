@@ -1,6 +1,7 @@
 name: Distributed GPU regressions
 
 on:
+  workflow_call:
   workflow_dispatch:
     inputs:
       python:
@@ -26,7 +27,8 @@ jobs:
     # Never schedule fork PRs automatically on the self-hosted runner.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (vars.EOLE_DISTRIBUTED_CI == 'true' && github.event.pull_request.head.repo.full_name == github.repository)
+      (vars.EOLE_DISTRIBUTED_CI == 'true' &&
+       (github.event_name == 'release' || github.event.pull_request.head.repo.full_name == github.repository))
     concurrency:
       group: eole-gpu-runner
       cancel-in-progress: false

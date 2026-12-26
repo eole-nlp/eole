@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 from unittest.mock import Mock
 
@@ -57,10 +58,12 @@ def test_gemma3_vision_layout(tmp_path, prefix):
     assert KEY_MAPS[hf.arch]["encoder_layer_prefix"] == "vision_tower.vision_model.encoder.layers."
 
 
-def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("prefix", ["vision_tower.", "vision_tower.vision_model."])
+def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch, prefix):
     """Optional offline integration test with mixed prompt lengths and a global attention layer."""
     pytest.importorskip("transformers", minversion="5.25")
     import torch
+    from safetensors.torch import load_file, save_file
     from tokenizers import Tokenizer, models
     from transformers import (
         Gemma3Config,
@@ -106,13 +109,25 @@ def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
     (snapshot / "special_tokens_map.json").write_text(json.dumps(specials))
     (snapshot / "tokenizer.model").touch()
     (snapshot / "chat_template.jinja").write_text("{{ bos_token }}")
+    # Keep the native snapshot for reference generation. Only re-key the conversion input.
+    source = shutil.copytree(snapshot, tmp_path / "source")
+    weights = source / "model.safetensors"
+    tensors = load_file(weights)
+
+    def layout(key):
+        if not key.startswith("vision_tower."):
+            return key
+        return prefix + key.removeprefix("vision_tower.").removeprefix("vision_model.")
+
+    tensors = {layout(key): value for key, value in tensors.items()}
+    save_file(tensors, weights, metadata={"format": "pt"})
     subprocess.run(
         [
             "eole",
             "convert",
             "HF",
             "--model_dir",
-            str(snapshot),
+            str(source),
             "--output",
             str(out),
             "--dtype",
@@ -125,6 +140,16 @@ def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):
     converted = json.loads((out / "config.json").read_text())
     assert converted["model"]["adapter"] == "gemma3"
     assert converted["model"]["share_decoder_embeddings"]
+    # Text-only generation cannot detect a missing vision encoder.
+    native = load_file(out / "model.00.safetensors")
+    assert len([key for key in native if key.startswith("encoder.")]) == 21
+    for target, original in (
+        ("patch_conv.weight", "embeddings.patch_embedding.weight"),
+        ("position_embeddings.weight", "embeddings.position_embedding.weight"),
+        ("transformer_layers.0.self_attn.linear_query.weight", "encoder.layers.0.self_attn.q_proj.weight"),
+        ("post_layernorm.bias", "post_layernorm.bias"),
+    ):
+        torch.testing.assert_close(native["encoder." + target], tensors[prefix + original], atol=0, rtol=0)
     rows = [[2, 6, 9, 10], [2, 11, 12]]
     ref = HFTranslator(snapshot, tok, 6, "cpu")
     engine = EoleTranslator(out, tok, 6, "cpu")

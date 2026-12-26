@@ -11,6 +11,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  post-training:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/post_training.yml
   cuda-wheels:
     # Build and validate the precompiled CUDA wheel for the release tag. Every
     # job of the called workflow needs only the read-only token; publishing
@@ -25,15 +29,21 @@ jobs:
       reuse_ops: true
       validate_gpu: ${{ vars.EOLE_GPU_CI == 'true' }}
   check-wheels:
-    needs: cuda-wheels
+    needs: [cuda-wheels, post-training]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
       - name: Check GPU validation status
         env:
           GPU_REQUIRED: ${{ vars.EOLE_GPU_CI == 'true' }}
+          DISTRIBUTED_REQUIRED: ${{ vars.EOLE_DISTRIBUTED_CI == 'true' }}
           GPU_VALIDATED: ${{ needs.cuda-wheels.outputs.validated }}
         run: |
+          {
+            echo "Post-training CPU and Gemma 3 passed."
+            echo "Cached CUDA rollout enabled: $GPU_REQUIRED"
+            echo "Distributed checks enabled: $DISTRIBUTED_REQUIRED"
+          } >> "$GITHUB_STEP_SUMMARY"
           if [[ "$GPU_REQUIRED" != "true" ]]; then
             echo "::warning::CUDA wheel build and verification passed. GPU smoke test skipped because EOLE_GPU_CI is disabled."
           elif [[ "$GPU_VALIDATED" != "true" ]]; then
