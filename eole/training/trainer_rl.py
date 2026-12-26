@@ -102,7 +102,6 @@ class RLTrainer(Trainer):
                 if not rewards.isfinite().all():
                     raise ValueError("Nonfinite reward")
                 baseline = rewards.mean() if len(rewards) > 1 and self.rl_loss_compute.baseline == "batch_mean" else 0
-                aggregate = {"reward": rewards.mean().item(), "reward_std": rewards.std(unbiased=False).item()}
                 for batch, (prompts, answers, reward) in zip(batches, samples):
 
                     def score(model):
@@ -127,14 +126,15 @@ class RLTrainer(Trainer):
                         out["token_log_probs"].float(), out["padding_mask"], reward, ref, baseline=baseline
                     )
                     self.optim.backward(loss * (len(reward) / len(rewards)))
-                    for key in ("pg_loss", "kl"):
-                        aggregate[key] = aggregate.get(key, 0) + metrics.get(key, 0) * len(reward) / len(rewards)
+                    metrics["reward"] = metrics.pop("reward_mean")
                     stats = eole.utils.Statistics(
                         loss=loss.item() * len(reward),
                         n_batchs=1,
                         n_sents=len(reward),
                         n_tokens=int(out["padding_mask"].sum()),
-                        computed_metrics=aggregate,
+                        loss_units=len(reward),
+                        computed_metrics=metrics,
+                        std_metrics={"reward_std": "reward"},
                     )
                     total_stats.update(stats)
                     report_stats.update(stats)

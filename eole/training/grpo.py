@@ -168,14 +168,19 @@ class GRPOTrainer(RLTrainer):
                     has_signal = True
                 self.optim.backward(loss * portion)
                 metrics["grpo_loss"] += loss.item() * portion
+            weights = {"flat_groups": len(groups)}
+            if filtered:
+                weights["accepted_groups"] = len(groups)
             if self.config.rl_sft_coef:
-                metrics["gold_nll"] = self._backward_gold(batches)
+                metrics["gold_nll"], weights["gold_nll"] = self._backward_gold(batches)
             stats = Statistics(
                 loss=(metrics["grpo_loss"] + self.config.rl_sft_coef * metrics.get("gold_nll", 0.0)) * len(rewards),
                 n_sents=len(rewards),
                 n_batchs=1,
                 n_tokens=sum(len(a) for chunk in self.samples for a in chunk[1]),
                 computed_metrics=metrics,
+                loss_units=len(rewards),
+                metric_weights=weights,
             )
             total_stats.update(stats)
             report_stats.update(stats)
@@ -202,4 +207,4 @@ class GRPOTrainer(RLTrainer):
                     nll = -out["sequence_log_probs"].sum() / count
                 self.optim.backward(self.config.rl_sft_coef * nll)
                 total += nll.item()
-        return total
+        return total, count

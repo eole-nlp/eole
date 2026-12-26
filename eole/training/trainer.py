@@ -311,6 +311,9 @@ class Trainer:
             if self.config.average_decay > 0 and i % self.config.average_every == 0:
                 self._update_average(step)
 
+            # Capture before the reporting manager resets the interval.
+            if on_progress is not None:
+                training_metrics = report_stats.scalars()
             # Report training progress
             report_stats = self._maybe_report_training(
                 step, train_steps, self.optim.learning_rate(step=step), report_stats
@@ -342,7 +345,16 @@ class Trainer:
                     if valid_stats is not None and valid_stats.n_tokens and self.batch_objective is None
                     else None
                 )
-                on_progress(TrainingProgress(step, train_steps or None, learning_rate, ppl))
+                on_progress(
+                    TrainingProgress(
+                        step,
+                        train_steps or None,
+                        learning_rate,
+                        ppl,
+                        training_metrics=training_metrics,
+                        validation_metrics=valid_stats.scalars() if valid_stats is not None else {},
+                    )
+                )
 
             if validation_due and self.n_gpu > 1 and self.earlystopper is not None:
                 stop = broadcast_stop(stop, torch.cuda.current_device())

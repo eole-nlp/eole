@@ -1,6 +1,6 @@
 """Small, serializable values shared by training workers and their caller."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -12,6 +12,8 @@ class TrainingProgress:
     train_steps: int | None
     learning_rate: float
     validation_perplexity: float | None = None
+    training_metrics: dict[str, float] = field(default_factory=dict)
+    validation_metrics: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
