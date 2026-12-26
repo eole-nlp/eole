@@ -90,7 +90,12 @@ class OptimizerConfig(Config):
         default="restart", description="Restart data iteration or restore a committed cursor and random state."
     )
     reset_optim: Literal["none", "all", "states", "keep_states"] = Field(
-        default="none", description="Optimization resetter when using train_from."
+        default="none",
+        description=(
+            "When loading train_from, none restores everything, all starts fresh, "
+            "states resets optimizer and AMP scaler but keeps the schedule, and keep_states "
+            "restarts the schedule with saved optimizer and scaler state."
+        ),
     )  # note: this is validated against update_vocab in TrainingConfig
 
 

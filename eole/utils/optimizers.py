@@ -402,11 +402,12 @@ class Optimizer:
             # Reset optimizer, but keep options and step counters from checkpoint
             result = ckpt_state_dict.copy()
             result.pop("optimizer", None)
+            result.pop("scaler", None)
             return result, ckpt_config
         elif reset_option == "keep_states":
             # Reset options (use new config), keep optimizer state only
             # Step counters are intentionally reset for new learning rate schedule
-            return {"optimizer": ckpt_state_dict.get("optimizer")}, running_config
+            return dict(ckpt_state_dict, training_step=1, decay_step=1), running_config
 
         return None, running_config
 
