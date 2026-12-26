@@ -354,10 +354,18 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
         default="text",
         description="Kind of data the model consumes: ``text`` or ``audio``.",
     )
-    chat_template: str | None = Field(
+    chat_template: str | dict[str, str] | None = Field(
         default=None,
         description="Chat template recorded by the conversion step, used to normalize messages for chat requests.",
     )
+
+    @field_validator("chat_template", mode="before")
+    @classmethod
+    def validate_chat_template(cls, value):
+        from eole.utils.chat_template import normalize_chat_template
+
+        return normalize_chat_template(value)
+
     optional_eos: List[str] | None = Field(
         default=[],
         description="Optional EOS tokens that stop generation, e.g. ``<|eot_id|>`` for Llama 3.",

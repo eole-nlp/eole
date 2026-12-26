@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pyonmttok
 
+from eole.utils.chat_template import normalize_chat_template
 from eole.constants import DefaultTokens
 from eole.inputters.vocab_io import get_sentencepiece_vocab
 
@@ -39,7 +40,7 @@ def check_tokenizer_config(hf):
     chat_template_value = hf.tokenizer_config.get("chat_template", None)
     if chat_template_value is None and hf.chat_template_jinja_path is not None:
         chat_template_value = hf.chat_template_jinja
-    chat_template = {"chat_template": chat_template_value}
+    chat_template = {"chat_template": normalize_chat_template(chat_template_value)}
     eos_token_id = config.get("eos_token_id", None)
     optional_eos = []
     if isinstance(eos_token_id, list) and "added_tokens_decoder" in hf.tokenizer_config:

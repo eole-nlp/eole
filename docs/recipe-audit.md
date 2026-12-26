@@ -1,4 +1,17 @@
-# README recipe audit — 2026-10-07
+# README recipe audit
+
+## Configuration recheck · 2026-12-26
+
+`python tests/test_recipes.py recipes` validated 69 configurations, including
+Qwen LoRA train and predict, FineWeb conversation SFT, DPO, GRPO and REINFORCE.
+This checks configuration loading. It does not run the recipes or measure model quality.
+
+| Conversation recipe | How prompts reach the model |
+| --- | --- |
+| [Qwen LoRA](../recipes/finetuning/README.md) | Paired text already contains Qwen turn markers. Keep them when replacing the sample prompts. |
+| [FineWeb SFT](../recipes/fineweb-edu-and-more/SFT.md) | The `sft_tokenize` transform formats message records during training and prediction. Served chats use the same transform. |
+
+## Historical workflow audit · 2026-10-07
 
 Scope: every recipe in the main README workflow table (19 recipe directories),
 the nested scoring examples, the Llama3 YAML referenced by MMLU, and the linked

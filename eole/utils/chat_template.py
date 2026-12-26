@@ -4,8 +4,44 @@ import datetime
 import json
 import os
 
+from jinja2.ext import Extension
 from jinja2.exceptions import TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
+
+
+class GenerationBlock(Extension):
+    """Render the contents of HF assistant spans, respecting Jinja whitespace control."""
+
+    tags = {"generation"}
+
+    def parse(self, parser):
+        next(parser.stream)
+        return parser.parse_statements(("name:endgeneration",), drop_needle=True)
+
+
+def normalize_chat_template(value):
+    """Convert tokenizer_config.json named entries into a template mapping."""
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, list):
+        if len(value) == 1 and isinstance(value[0], str):
+            return value[0]
+        named = {}
+        for entry in value:
+            if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+                raise ValueError("Expected named chat_template entries")
+            name = entry["name"]
+            if name in named:
+                raise ValueError(f"Duplicate chat_template name: {name}")
+            named[name] = entry.get("template")
+        value = named
+    if (
+        not isinstance(value, dict)
+        or not value
+        or not all(isinstance(k, str) and k and isinstance(v, str) and v for k, v in value.items())
+    ):
+        raise ValueError("Expected a chat_template string or nonempty named templates")
+    return value
 
 
 def _normalize_developer_role(messages: list, chat_template: str) -> list:
@@ -30,6 +66,7 @@ def render_chat_template(
     tool_choice=None,
     enable_thinking=False,
     reasoning_effort=None,
+    config=None,
 ):
     """
     Render the model input based on the model chat template
@@ -43,14 +80,18 @@ def render_chat_template(
     HuggingFace template compatibility:
     - ``strftime_now`` global is available for templates that embed the
       current date/time (e.g. Llama 3.3).
-    - ``{% generation %}`` blocks are stripped before rendering; they mark
-      where generation starts in HF's ``apply_chat_template`` but are not
-      standard Jinja2 and are not needed for inference.
+    - ``{% generation %}`` blocks render their contents for inference.
     - ``tojson`` filter is provided for templates that serialise objects.
     """
 
     def raise_exception(message):
         raise TemplateError(message)
+
+    if "sft_tokenize" in (getattr(config, "transforms", None) or []):
+        # The transform owns role headers, turn boundaries and tokenization.
+        if tools or tool_choice not in (None, "none"):
+            raise TemplateError("sft_tokenize does not support tool calls")
+        return json.dumps({"messages": _normalize_developer_role(inputs, "")}, ensure_ascii=False)
 
     if chat_template is None:
         # Fall back to a standalone chat_template.jinja file in the model
@@ -66,42 +107,18 @@ def render_chat_template(
                 "Set chat_template in the model's inference config or provide "
                 "a chat_template.jinja file in the model directory."
             )
-    # Modern HuggingFace models store chat_template as a list of named
-    # templates, e.g. [{"name": "default", "template": "..."}, ...].
-    # Extract the "default" entry, or fall back to the first entry.
-    if isinstance(chat_template, list):
-        # Use .get() to safely handle list items that may lack a "template" key.
-        template_str = next(
-            (t.get("template") for t in chat_template if isinstance(t, dict) and t.get("name") == "default"),
-            None,
-        )
-        if template_str is None and chat_template:
-            first = chat_template[0]
-            template_str = (
-                first.get("template") if isinstance(first, dict) else (first if isinstance(first, str) else None)
-            )
-        if not isinstance(template_str, str):
-            raise TemplateError(f"Model '{model_id}': chat_template list contains no usable template string.")
-        chat_template = template_str
-
-    # Guard against any remaining non-string value (e.g. dict or bytes from
-    # unexpected config formats) to give a clear error instead of a cryptic
-    # "Can't compile non template nodes" TypeError from Jinja2.
-    if not isinstance(chat_template, str):
-        raise TemplateError(
-            f"Model '{model_id}': chat_template has unexpected type "
-            f"'{type(chat_template).__name__}' — expected a string. "
-            "Check the model's config.json or chat_template.jinja file."
-        )
+    try:
+        chat_template = normalize_chat_template(chat_template)
+    except ValueError as exc:
+        raise TemplateError(f"Model '{model_id}': {exc}") from exc
+    if isinstance(chat_template, dict):
+        if tools is not None and "tool_use" in chat_template:
+            chat_template = chat_template["tool_use"]
+        else:
+            chat_template = chat_template.get("default", next(iter(chat_template.values())))
 
     inputs = _normalize_developer_role(inputs, chat_template)
-
-    # Strip HuggingFace {% generation %} markers — they are used by the
-    # HF tokenizer library to mark the generation boundary but are not
-    # valid Jinja2 tags and are not needed for inference rendering.
-    chat_template = chat_template.replace("{% generation %}", "")
-
-    jinja_env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True)
+    jinja_env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, extensions=[GenerationBlock])
     jinja_env.globals["raise_exception"] = raise_exception
     # HF templates often call strftime_now() to embed the current date.
     jinja_env.globals["strftime_now"] = datetime.datetime.now().strftime
@@ -111,8 +128,8 @@ def render_chat_template(
     template = jinja_env.from_string(chat_template)
     render_kwargs: dict = {
         "messages": inputs,
-        "bos_token": "",  # handled in numericalize
-        "eos_token": "",  # handled by stop conditions; use literal tokens in template
+        "bos_token": getattr(config, "bos_token", None) or "",
+        "eos_token": getattr(config, "eos_token", None) or "",
         "add_generation_prompt": True,
         # Many Qwen3 / "thinking" model templates gate on this value.
         "enable_thinking": enable_thinking,

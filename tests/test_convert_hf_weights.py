@@ -30,7 +30,7 @@ from eole.bin.convert.convert_HF import (
     build_shards,
     check_conversion_equality,
 )
-from eole.config.run import TrainConfig
+from eole.config.run import PredictConfig, TrainConfig
 from eole.models.hf_loader import HFLoader
 
 HIDDEN, FFN, LAYERS, VOCAB, HEADS, KV_HEADS = 8, 16, 2, 16, 2, 1
@@ -191,6 +191,8 @@ class ConvertHFWeightsTest(unittest.TestCase):
         command.load().run(args)
 
         converted_config = TrainConfig.model_validate_json((output / "config.json").read_text())
+        prediction = PredictConfig(model_path=str(output), src="in-memory")
+        self.assertEqual((prediction.bos_token, prediction.eos_token), ("<s>", "</s>"))
         self.assertEqual(direct_config.model.model_dump(), converted_config.model.model_dump())
         self.assertEqual(direct_config.training.compute_dtype, converted_config.training.compute_dtype)
         self.assertEqual(direct_config.transforms, converted_config.transforms)
