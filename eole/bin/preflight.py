@@ -155,6 +155,11 @@ def check_predict(build_config, args):
         raise ValueError("engine must be eole or ct2.")
     for value in config.model_path:
         _check_model_path(value, config.engine)
+    if config.vad_mode != "none":
+        path = Path(_path_setting("vad.model_path", config.vad.model_path))
+        print(f"  vad.model_path: {path.resolve()}")
+        if not path.is_file():
+            raise ValueError(f"vad.model_path is not a file: {path.resolve()}. Run eole convert silero first.")
     for field in ("src", "tgt", "ref", "src_subword_vocab"):
         value = getattr(config, field)
         if value is not None:

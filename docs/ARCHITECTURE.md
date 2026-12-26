@@ -152,8 +152,9 @@ streaming, CT2 and generation-time reranking still require one process.
   union's validator. `config/cli.py` turns a config class into argparse flags.
   Precedence, weakest to strongest: pydantic defaults, then the checkpoint's
   `config.json` (which only fills fields you did not set), then YAML, then a flag
-  passed explicitly on the command line. Nested fields cannot be overridden from
-  the CLI; `docs/source/Config/config.md` covers which ones can.
+  passed explicitly on the command line. The local `vad` detector and `vad_mode`
+  are operator settings, never checkpoint defaults. The CLI accepts `-vad` as a
+  JSON object. See `docs/source/Config/config.md` for general override rules.
 
 `eole/models/`
 : The assembly layer. `models/model.py` holds `BaseModel` plus one class per
@@ -220,7 +221,10 @@ streaming, CT2 and generation-time reranking still require one process.
   (`text_utils.py`), vocabulary construction (`inputter.py`), vocabulary I/O
   (`vocab_io.py`), and the dynamic batch iterator (`dynamic_iterator.py`).
   `audio_chunking.py` splits waveforms into absolute sample spans;
-  `audio_utils.py` extracts mel features and pads them into batches.
+  `audio_vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
+  into speech spans using the same `AudioChunk` type. `VAD_LOADERS` maps the
+  detector name in `VADConfig` to its lazy checkpoint loader. `audio_utils.py`
+  extracts mel features and pads them into batches.
   The package name is inherited from OpenNMT-py
   and no longer describes it well: nothing here "inputs".
 
@@ -255,17 +259,27 @@ streaming, CT2 and generation-time reranking still require one process.
   search; `prediction.py` holds the batched result type; `generator.py`,
   `translator.py`, `encoder.py` and the two scorer predictors are per-task
   drivers. Audio drivers reuse `Translator` search: `audio_predictor.py` handles
-  Whisper's timestamp seeking and `transcription.py` decodes prompted chunks
-  and rejoins them per recording. `audio_settings.py` resolves each request
-  from the configured defaults and passes only supported search options to
-  the generic predictor. `audio_timestamps.py` validates timestamp requests
-  and serializes captions in absolute recording seconds. Segment
-  selection and word alignment are separate: Whisper uses timestamp tokens
-  and cross-attention DTW. `alignment/cohere.py` maps generated or supplied
-  text to labels and uses `alignment/ctc.py` to find CTC paths and optionally
+  Whisper's timestamp seeking; `transcription.py` decodes Cohere's prompted
+  chunks and rejoins them per recording. Both can use a local speech detector,
+  loaded once per predictor on first use. `chunk_skip` skips silent windows
+  on Whisper's seek grid or filters Cohere's energy-based chunks. `segment`
+  groups speech spans with `audio_chunking.py` up to each model's chunk limit,
+  preserving internal gaps and absolute sample offsets.
+  `audio_settings.py` resolves each request from the configured defaults and
+  passes only supported search options to the generic predictor. `audio_timestamps.py`
+  validates timestamp requests and serializes captions in absolute recording
+  seconds. Segment selection and word alignment are separate: Whisper uses
+  timestamp tokens or speech spans for segments. `alignment/whisper.py` uses
+  cross-attention DTW for words, excluding encoder padding before smoothing
+  VAD windows. It retains trailing punctuation in word text without assigning
+  the punctuation's duration to speech. In `segment` mode, `alignment/vad.py`
+  trims word edges in pauses using the original, unmerged speech spans.
+  `alignment/cohere.py` maps generated or supplied text to labels and
+  uses `alignment/ctc.py` to find CTC paths and optionally
   refine word boundaries. `InferenceEnginePY.align_audio()` delegates reference
   alignment to the predictor: it stops the encoder at the last requested
-  alignment layer and aligns one transcript across chunks without decoding.
+  alignment layer and aligns one transcript across the full recording's
+  energy-based chunks without decoding or applying transcription VAD.
   Aligners convert frames to absolute time; the formatter never shifts timestamps.
   `continuous*.py` are the continuous-batching
   runners; `streamer.py` pushes tokens out while decoding.
@@ -304,7 +318,7 @@ streaming, CT2 and generation-time reranking still require one process.
   class because importing a command module costs seconds, and `main.py` imports
   only the selected one — that is what keeps `eole --help` free of torch. `run/`
   holds the four user-facing verbs (`train`, `predict`, `build_vocab`, `serve`);
-  `convert/` holds the HF/GGUF/COMET/MetricX checkpoint converters; `model/` holds
+  `convert/` holds the HF/GGUF/COMET/MetricX/Silero checkpoint converters; `model/` holds
   checkpoint utilities; `tools/` holds standalone evaluation scripts. **Note:**
   despite the name, `bin/convert/` and `bin/tools/` also contain reusable library
   code — see the deviations.

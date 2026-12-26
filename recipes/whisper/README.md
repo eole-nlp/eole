@@ -77,6 +77,91 @@ Use `timestamps: segment` for segment times. Word timestamps, conditioning
 on previous text or multiple fallback temperatures switch decoding back
 to one file at a time.
 
+## Voice activity detection
+
+By default Whisper transcribes the full recording. To skip silence, first
+[convert Silero VAD](../silero_vad/README.md#convert-once) and put the resulting
+file at `$EOLE_MODEL_DIR/silero_vad.safetensors`. Add these fields to your
+prediction YAML:
+
+```yaml
+vad:
+  model_path: "$EOLE_MODEL_DIR/silero_vad.safetensors"
+vad_mode: segment
+timestamps: both
+```
+
+For a **multilingual** checkpoint such as `whisper-base-eole`, also set the
+source language and task explicitly (for example, `language: en` and
+`task: transcribe`). VAD detects speech, not its language. See
+[Language and task](#language-and-task) below.
+
+Or use the existing English recipe from this directory:
+
+```bash
+eole predict -config whisper_predict.yaml -src ./audio_files.txt -output ./captions.jsonl \
+  -vad "{\"model_path\":\"$EOLE_MODEL_DIR/silero_vad.safetensors\"}" -vad_mode segment -timestamps both
+```
+
+| `vad_mode` | What Whisper decodes |
+|---|---|
+| `none` (default) | Normal timestamp seeking. The detector is neither loaded nor run. |
+| `chunk_skip` | Normal timestamp seeking, skipping whole windows with no speech before computing mel features. Partly silent windows are **not** trimmed. |
+| `segment` | Detected speech grouped into windows up to Whisper's chunk length (normally 30 s). Each window is decoded with the no-timestamps prompt; the window boundaries supply the segment times. |
+
+Both modes use a local CPU detector at the model's sample rate. No transform or
+runtime download is needed. Silence produces an empty transcript and empty
+caption lists, not a missing output row. This differs from `no_speech_threshold`,
+which controls retrying a window **after** Whisper has decoded it.
+
+The `vad.detector` default is `silero`. The Whisper checkpoint cannot supply
+`vad` or enable `vad_mode`. Configuring a detector path alone leaves it off.
+Under `vad`, optionally adjust `threshold` (0.5), `min_speech_duration_ms` (250),
+`min_silence_duration_ms` (100) and `speech_pad_ms` (30). In `segment` mode,
+`max_merge_gap_ms` (2000) limits the pause between padded spans grouped in one
+window. Internal pauses stay in the audio. Longer gaps separate windows, and
+continuous speech longer than one window is split without dropping the tail.
+A segment is a decoding window, not necessarily a sentence.
+
+All output modes below work with VAD. Word times still use Whisper's own
+cross-attention heads, not an external forced aligner. In `segment` mode the
+alignment excludes encoder padding and uses the original recording offsets.
+After alignment, Eole checks word edges against the **unmerged** speech spans.
+If an edge falls in a pause of at least 250 ms, it trims that edge to the
+adjacent speech boundary when at least 80 ms of the word would remain. This
+leaves the audio, decoding windows and segment times unchanged. `none` and
+`chunk_skip` do not apply this VAD refinement.
+
+With the Python API, configure the detector once. Only `vad_mode` is a
+per-request VAD setting. This example uses multilingual Whisper Base for
+English transcription:
+
+```python
+import os
+
+from eole.config.run import PredictConfig
+from eole.predict.engine import InferenceEnginePY
+
+root = os.environ["EOLE_MODEL_DIR"]
+config = PredictConfig(
+    model_path=f"{root}/whisper-base-eole",
+    data_type="audio",
+    language="en",
+    task="transcribe",
+    src="audio_files.txt",
+    compute_dtype="fp32",
+    vad={"model_path": f"{root}/silero_vad.safetensors"},
+)
+engine = InferenceEnginePY(config)
+try:
+    settings = {"vad_mode": "segment", "timestamps": "both"}
+    scores, _, captions = engine.infer_list(["clip.wav"], settings=settings)
+    # The next request uses the engine defaults again (no VAD, plain text).
+    scores, _, predictions = engine.infer_list(["other.wav"])
+finally:
+    engine.terminate()
+```
+
 ## Output modes
 
 ### Plain text (default)
@@ -101,14 +186,20 @@ Outputs JSON with per-word timing via cross-attention DTW alignment:
 eole predict -config whisper_predict.yaml -src ./audio_files.txt -output ./words.json -timestamps word
 ```
 
-Note: word-level timestamps require a model with `alignment_heads` in its `generation_config.json` (e.g. `whisper-base.en`, `whisper-small`, `whisper-large-v3`).
+Word-level timestamps require a model with `alignment_heads` in its
+`generation_config.json` (e.g. `whisper-base.en`, `whisper-small`,
+`whisper-large-v3`). In all VAD modes, trailing punctuation stays in the
+word text. When Whisper aligns it as a separate token after the word starts,
+the word can end at the punctuation rather than extending through a pause
+until the next word. Adjacent word timestamps need not touch.
 
 ### Combined timestamps
 
 Use `-timestamps both` for one JSON object per input line. `text`, `segments`
 and `words` come from the same decode. Times are in seconds from the start of
 that recording. `meta` includes `timestamps`, `language` and `task`.
-Whisper uses timestamp tokens for segments and cross-attention for words.
+Whisper uses timestamp tokens (or VAD windows in `segment` mode) for segments
+and cross-attention for words.
 [Cohere Transcribe](../cohere_asr_v2/README.md#timestamps)
 uses the same format with decoding chunks and native word alignment.
 
@@ -117,14 +208,20 @@ this can change the transcript slightly compared with batched plain-text decodin
 
 ## Language and task
 
-Multilingual Whisper models support specifying the source language and task.
+For multilingual Whisper, set **both** `language` and `task`, with or without
+VAD. Eole puts the requested tokens in the decoder prompt; it does not run
+an automatic language-detection pass. Omitting the task can produce repetitive
+text even when the language is set. English-only `.en` checkpoints do not need
+language or task hints.
 
-### Language hint
+### Transcription in the source language
 
-Force a specific source language (useful when auto-detection is unreliable):
+For French audio and a converted multilingual model, for example:
 
-```
-eole predict -config whisper_predict.yaml -src ./audio_files.txt -language fr
+```bash
+echo "samples/fr0.wav" > ./french_audio.txt
+eole predict -config whisper_predict.yaml -model_path "$EOLE_MODEL_DIR/whisper-small-eole" \
+  -src ./french_audio.txt -language fr -task transcribe
 ```
 
 ### Translation (to English)
@@ -156,6 +253,10 @@ The prompt text is prepended as previous context using the `<|startofprev|>` mec
 ```
 eole predict -config whisper_predict.yaml -src ./audio_files.txt -initial_prompt "This is a presidential radio address."
 ```
+
+With `condition_on_previous_text: true`, Whisper keeps the most recent prompt
+and transcript tokens that fit its history budget (at most half of `max_length`,
+including the previous-context marker). History resets between recordings.
 
 This can help with:
 - Spelling of proper nouns and domain-specific terms
@@ -225,6 +326,8 @@ The script normalises text using `EnglishTextNormalizer` from the `whisper-norma
 | `gpu_ranks` | list | []       | GPU device IDs                                                  |
 | `seed` | int  | -1       | Random seed. Set to 0+ for deterministic fallback sampling      |
 | `timestamps` | str  | "none"   | Output mode: "none", "segment", "word", "both"                  |
+| `vad` | mapping | null | [Local detector and speech boundary settings](#voice-activity-detection) |
+| `vad_mode` | str | "none" | `none`, `chunk_skip` or `segment` |
 | `language` | str  | null     | Source language code (e.g. "en", "fr", "zh")                    |
 | `task` | str  | null     | "transcribe" or "translate"                                     |
 | `initial_prompt` | str  | null     | Text prompt for decoder conditioning                            |

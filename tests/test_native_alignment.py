@@ -12,6 +12,66 @@ from eole.modules.alignment.heads import AudioAlignmentHead
 from eole.predict.alignment import ctc
 from eole.predict.alignment.cohere import CohereWordAligner
 from eole.predict.alignment.ctc import forced_align, label_spans, place_word_boundaries
+from eole.predict.alignment.vad import trim_word_pauses
+from eole.predict.alignment.whisper import align_words
+
+
+@pytest.mark.parametrize("exact_times", [False, True])
+def test_whisper_keeps_trailing_punctuation_text_but_not_its_duration(exact_times):
+    # A decimal point is internal; repeated marks and final punctuation are trailing.
+    pieces = [" 3", ".", "14", "?", "!", " next", "。"]
+    weights = torch.eye(len(pieces)).repeat_interleave(5, dim=1).unsqueeze(0)
+    words = align_words(
+        weights,
+        dict(enumerate(pieces)),
+        AudioChunk(16032, 27232),
+        sample_rate=16000,
+        resolution=0.02,
+        filter_width=1,
+        exact_times=exact_times,
+    )
+    assert [word["text"] for word in words] == ["3.14?!", "next。"]
+    times = [t for word in words for t in (word["start"], word["end"])]
+    assert times == ([1.002, 1.302, 1.502, 1.602] if exact_times else [1.0, 1.3, 1.5, 1.6])
+
+
+@pytest.mark.parametrize("pieces", [[" one", "."], ["?", "!"], [" word."]])
+def test_whisper_does_not_collapse_a_word_to_zero_at_a_punctuation_tie(pieces):
+    words = align_words(
+        torch.ones(1, len(pieces), 1),
+        dict(enumerate(pieces)),
+        AudioChunk(0, 320),
+        sample_rate=16000,
+        resolution=0.02,
+        filter_width=7,
+        exact_times=True,
+    )
+    assert words == [dict(text="".join(pieces).strip(), start=0.0, end=0.02)]
+
+
+@pytest.mark.parametrize("rate", [8000, 16000])
+def test_vad_trims_both_edges_across_consecutive_pauses(rate):
+    speech = [AudioChunk(0, rate), AudioChunk(rate * 5 // 4, rate * 2), AudioChunk(rate * 3, rate * 4)]
+    words = [dict(text="word", start=a, end=b) for a, b in [(0.92, 1.1), (1.1, 2.5), (2.5, 3.08)]]
+    trim_word_pauses(words, speech, rate)
+    assert [(w["start"], w["end"]) for w in words] == [(0.92, 1.0), (1.25, 2.0), (3.0, 3.08)]
+
+
+@pytest.mark.parametrize(
+    "start,end",
+    [
+        (0.5, 1.1),  # gap one sample short of 250 ms
+        (1.95, 2.3),  # would leave less than 80 ms before the gap
+        (2.5, 3.05),  # would leave less than 80 ms after the gap
+        (2.1, 2.9),  # neither edge touches speech
+        (1.7, 3.2),  # speech on both sides, no safe trim
+    ],
+)
+def test_vad_leaves_ambiguous_word_times_alone(start, end):
+    speech = [AudioChunk(0, 8000), AudioChunk(9999, 16000), AudioChunk(24000, 32000)]
+    words = [dict(text="word", start=start, end=end)]
+    trim_word_pauses(words, speech, 8000)
+    assert words == [dict(text="word", start=start, end=end)]
 
 
 @pytest.mark.parametrize("labels,path", [([1, 1], [2, 1, 2, 1]), ([0, 1], [0, 1, 1, 2]), ([], [2, 2])])

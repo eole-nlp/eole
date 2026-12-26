@@ -149,6 +149,19 @@ def test_predict_reports_missing_kernels_for_int4_vocab_head(monkeypatch, tmp_pa
     assert not output.exists()
 
 
+def test_predict_checks_local_vad_checkpoint_only_when_enabled(monkeypatch, tmp_path, capsys):
+    recipe = tmp_path / "predict.yaml"
+    recipe.write_text(
+        f"model_path: org/whisper\ndata_type: audio\nsrc: {recipe}\n"
+        f"vad:\n  model_path: {tmp_path / 'missing.safetensors'}\n"
+    )
+    run_cli(monkeypatch, "predict", "--check-config", "-c", recipe)
+    assert "vad.model_path" not in capsys.readouterr().out
+    for mode in ("chunk_skip", "segment"):
+        with pytest.raises(SystemExit, match="vad.model_path is not a file"):
+            run_cli(monkeypatch, "predict", "--check-config", "-c", recipe, "-vad_mode", mode)
+
+
 def test_predict_reports_remote_model_as_unverified(monkeypatch, tmp_path, capsys):
     src = tmp_path / "input.txt"
     src.write_text("Test\n")

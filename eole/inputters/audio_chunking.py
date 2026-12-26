@@ -11,6 +11,41 @@ class AudioChunk(NamedTuple):
     end_sample: int
 
 
+def merge_speech_chunks(speech, max_chunk_samples, max_gap_samples) -> list[AudioChunk]:
+    """Group ordered speech intervals without removing gaps or exceeding the decoder window."""
+    if max_chunk_samples <= 0 or max_gap_samples < 0:
+        raise ValueError("Expected a positive window and a non-negative gap.")
+    chunks = []
+    for start, end in speech:
+        if chunks:
+            previous = chunks[-1]
+            if end - previous.start_sample <= max_chunk_samples and start - previous.end_sample <= max_gap_samples:
+                chunks[-1] = AudioChunk(previous.start_sample, end)
+                continue
+        # Divide continuous speech evenly rather than leaving a tiny final window.
+        count = (end - start + max_chunk_samples - 1) // max_chunk_samples
+        for remaining in range(count, 0, -1):
+            stop = start + (end - start) // remaining
+            chunks.append(AudioChunk(start, stop))
+            start = stop
+    return chunks
+
+
+def chunks_with_speech(chunks, speech) -> list[AudioChunk]:
+    """Keep whole chunks that overlap speech. Both inputs are ordered by sample offset."""
+    spans = iter(speech)
+    span = next(spans, None)
+    kept = []
+    for chunk in chunks:
+        while span is not None and span.end_sample <= chunk.start_sample:
+            span = next(spans, None)
+        if span is None:
+            break
+        if span.start_sample < chunk.end_sample:
+            kept.append(chunk)
+    return kept
+
+
 def energy_chunks(waveform, max_chunk_samples, search_window_samples, energy_window_samples) -> list[AudioChunk]:
     """Split at quiet points near each window's end without dropping or duplicating samples."""
     if max_chunk_samples <= 0 or not 0 <= search_window_samples < max_chunk_samples or energy_window_samples <= 0:

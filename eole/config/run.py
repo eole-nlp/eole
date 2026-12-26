@@ -17,7 +17,7 @@ from eole.config.data import (
     NestedAllTransformsConfig,
 )
 from eole.transforms import get_transforms_cls
-from eole.constants import TransformType
+from eole.constants import TransformType, VADDefaults
 from eole.utils.logging import logger
 from pydantic import Field, field_validator, model_validator
 import torch
@@ -122,6 +122,22 @@ class RerankingConfig(Config):
     output_jsonl: str | None = Field(default=None, description="Write all candidates with original ranks and scores.")
 
 
+class VADConfig(Config):
+    """Local voice activity detector and speech boundary settings."""
+
+    detector: Literal["silero"] = Field(default="silero", description="Frame-level voice activity detector.")
+    model_path: str = Field(min_length=1, description="Local safetensors file from eole convert silero.")
+    threshold: float = Field(default=VADDefaults.THRESHOLD, gt=0, le=1, description="Speech probability threshold.")
+    min_speech_duration_ms: int = Field(
+        default=VADDefaults.MIN_SPEECH_DURATION_MS, ge=0, description="Discard speech no longer than this."
+    )
+    min_silence_duration_ms: int = Field(
+        default=VADDefaults.MIN_SILENCE_DURATION_MS, ge=0, description="Silence needed to end a speech interval."
+    )
+    speech_pad_ms: int = Field(default=VADDefaults.SPEECH_PAD_MS, ge=0, description="Pad each end of speech.")
+    max_merge_gap_ms: int = Field(default=2000, ge=0, description="Longest pause in ms to retain in one speech window.")
+
+
 class PredictConfig(
     CorpusReadingConfig,
     InferenceConfig,
@@ -159,6 +175,7 @@ class PredictConfig(
         description="HuggingFace access token for gated or private models. "
         "Only used when ``model_path`` is a HuggingFace model ID.",
     )
+    vad: VADConfig | None = Field(default=None, description="Local voice activity detector for audio transcription.")
     reranking: RerankingConfig | None = Field(default=None, description="Quality estimation for file predictions.")
     src: str = Field(description="Source file to decode (one line per sequence).")
     tgt: str | None = Field(
@@ -182,6 +199,11 @@ class PredictConfig(
         default="eole",
         description="engine to run inference: eole or ct2",
     )
+
+    @field_validator("vad", mode="before")
+    @classmethod
+    def _parse_vad(cls, value):
+        return VADConfig.model_validate_json(value) if isinstance(value, str) else value
 
     @field_validator("share_vocab", mode="before")
     @classmethod
@@ -210,6 +232,16 @@ class PredictConfig(
             self.engine != "eole" or self.gpu_ranks or self.compute_dtype != torch.float32
         ):
             raise ValueError("cpu_backend=onednn requires engine=eole, empty gpu_ranks and compute_dtype=fp32")
+        if self.vad_mode != "none" and self.vad is None:
+            raise ValueError("vad_mode requires a local detector configured with vad.model_path.")
+        if self.vad is not None and (
+            self.engine != "eole"
+            or self.data_type != "audio"
+            or (self.model and self.model.architecture not in ("whisper", "cohere_asr_v2"))
+        ):
+            raise ValueError(
+                "Voice activity detection requires Whisper or Cohere Transcribe with engine=eole and data_type=audio."
+            )
         if self.reranking:
             if self.reranking.return_n_best > self.n_best:
                 raise ValueError("reranking.return_n_best exceeds n_best")
@@ -317,8 +349,9 @@ class PredictConfig(
             transforms_configs = recursive_model_fields_set(self.transforms_configs)
             transforms_configs.update(config_dict.get("transforms_configs", {}))
             update_dict["transforms_configs"] = NestedAllTransformsConfig(**transforms_configs)
-        for key, value in config_dict.get("inference", {}).items():
-            if key not in self.model_fields_set:
+        # Only the operator may select or enable a local speech detector.
+        for key, value in (config_dict.get("inference") or {}).items():
+            if key not in self.model_fields_set and key not in ("vad", "vad_mode"):
                 update_dict[key] = value
         self.update(**update_dict)
 

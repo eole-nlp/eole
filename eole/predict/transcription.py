@@ -8,8 +8,9 @@ from unicodedata import category, east_asian_width
 
 import torch
 
-from eole.inputters.audio_chunking import build_audio_chunker
+from eole.inputters.audio_chunking import build_audio_chunker, chunks_with_speech, merge_speech_chunks
 from eole.inputters.audio_utils import NormalizedLogMel
+from eole.inputters.audio_vad import build_speech_detector
 from eole.predict.alignment.cohere import CohereWordAligner, is_han_or_kana
 from eole.predict.audio_settings import audio_defaults, audio_request, search_settings
 from eole.predict.audio_timestamps import format_transcription, wants_words
@@ -63,6 +64,9 @@ class PromptedTranscriptionPredictor(Translator):
         self.features = NormalizedLogMel(audio, model_config.encoder.num_mel_bins)
         self.sample_rate = audio.sample_rate
         self.chunker = build_audio_chunker(audio)
+        self.chunk_samples = round(audio.chunk_length * self.sample_rate)
+        self._vad_config = config.vad
+        self._detect_speech = build_speech_detector(config.vad, self.sample_rate)
         self.max_length_ratio = 0
         self.tgt_file_prefix = True
         self.prompt_template = model_config.decoder_prompt
@@ -89,7 +93,7 @@ class PromptedTranscriptionPredictor(Translator):
         return self.aligner
 
     def _audio_request(self, overrides):
-        request = audio_request(self._defaults, overrides)
+        request = audio_request(self._defaults, overrides, self._vad_config)
         if request.language not in (None, "auto") and request.language not in self.languages:
             raise ValueError(f"Unsupported transcription language: {request.language}")
         return request
@@ -114,14 +118,23 @@ class PromptedTranscriptionPredictor(Translator):
         super().update_settings(**search)
         self.language = language
         self.transcript_mode = request.transcript_mode
+        self.vad_mode = request.vad_mode
         self.timestamps_output = request.timestamps
         self.refine_word_timestamps = request.refine_word_timestamps
         self._prefix = prefix
 
-    def _chunks(self, waveform):
+    def _chunks(self, waveform, vad_mode):
         if len(waveform) < self.features.min_samples:
             raise ValueError("Audio must contain at least two feature hops.")
-        return self.chunker(waveform)
+        if vad_mode == "none":
+            return self.chunker(waveform)
+        speech = self._detect_speech(waveform)
+        if not speech:
+            return []
+        if vad_mode == "chunk_skip":
+            return chunks_with_speech(self.chunker(waveform), speech)
+        gap = self._vad_config.max_merge_gap_ms * self.sample_rate // 1000
+        return merge_speech_chunks(speech, self.chunk_samples, gap)
 
     def align_audio(self, waveform, text, *, language, refine_word_timestamps):
         """Project one chunk at a time, without decoding or changing transcription settings."""
@@ -129,7 +142,8 @@ class PromptedTranscriptionPredictor(Translator):
         request = self._audio_request({key: value for key, value in overrides.items() if value is not None})
         aligner = self._word_aligner()
         waveform = waveform.cpu()
-        chunks = self._chunks(waveform)
+        # Reference alignment needs the full timeline, regardless of transcription settings.
+        chunks = self._chunks(waveform, "none")
         refine = request.refine_word_timestamps
 
         def project(chunk, classes, length):
@@ -183,7 +197,7 @@ class PromptedTranscriptionPredictor(Translator):
 
     def _predict_waveforms(self, waveforms, attn_debug, streamer):
         waveforms = [waveform.cpu() for waveform in waveforms]
-        spans = [self._chunks(waveform) for waveform in waveforms]
+        spans = [self._chunks(waveform, self.vad_mode) for waveform in waveforms]
         captions = [[(0.0, [])] for _ in waveforms]
         for step in zip_longest(*spans):
             active = [(i, chunk) for i, chunk in enumerate(step) if chunk is not None]

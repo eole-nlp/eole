@@ -4,11 +4,17 @@ token suppression, and sequential timestamp-seeking for long audio."""
 import itertools
 import os
 import zlib
+from collections import deque
 from contextlib import contextmanager
-import torch
 from time import time
 
-from eole.inputters.audio_utils import MelSpectrogram, dynamic_time_warping, log_mel_spectrogram, median_filter
+import torch
+
+from eole.inputters.audio_chunking import AudioChunk, merge_speech_chunks
+from eole.inputters.audio_utils import MelSpectrogram, log_mel_spectrogram
+from eole.inputters.audio_vad import build_speech_detector
+from eole.predict.alignment.vad import trim_word_pauses
+from eole.predict.alignment.whisper import align_words, text_tokens
 from eole.predict.audio_settings import audio_defaults, audio_request, search_settings
 from eole.predict.audio_timestamps import format_transcription, wants_words
 from eole.predict.translator import Translator
@@ -22,6 +28,7 @@ class AudioPredictor(Translator):
       * Forced decoder prefix (SOT, language, task tokens)
       * Sequential timestamp-seeking: decodes audio windows using timestamp
         tokens to determine seek advancement.
+      * Optional voice activity detection before feature extraction.
       * Segment and word timestamps, separately or together.
     """
 
@@ -63,6 +70,8 @@ class AudioPredictor(Translator):
         self.chunk_samples = self.chunk_length * self.sample_rate
         self.n_frames = self.chunk_samples // self.hop_length
         self._defaults = audio_defaults(config)
+        self._vad_config = config.vad
+        self._detect_speech = build_speech_detector(config.vad, self.sample_rate)
 
         # Mel transform lives on CPU; output is moved to device in the seeking loop
         self._mel_transform = MelSpectrogram(
@@ -131,7 +140,7 @@ class AudioPredictor(Translator):
             )
 
     def update_settings(self, **kwargs):
-        request = audio_request(self._defaults, kwargs)
+        request = audio_request(self._defaults, kwargs, self._vad_config)
         if wants_words(request.timestamps) and not self.word_timestamp_heads:
             raise ValueError("Word-level timestamps require word_timestamp_heads in the Whisper model config.")
         # Validate the entire prefix before changing the request or its caption metadata.
@@ -144,23 +153,29 @@ class AudioPredictor(Translator):
                 if token_id == self._tgt_vocab.lookup_token("<unk>"):
                     raise ValueError(f"{key} token {token} not found in vocabulary.")
                 sot.append(token_id)
+        if request.vad_mode == "segment":
+            if self.no_timestamps_token_id is None:
+                raise ValueError("Whisper vad_mode='segment' requires no_timestamps_token_id.")
+            sot.append(self.no_timestamps_token_id)
         if prompt and self._tokenizer is None:
             raise ValueError("initial_prompt requires a tokenizer.json in the model directory.")
         prompt_ids = self._tokenizer.encode(prompt).ids if prompt else []
-        prefix = [self._startofprev_id, *prompt_ids, *sot] if prompt else sot
-
-        # Conditioned prompts are truncated before each window and checked again in predict_batch.
-        prefix_length = len(sot) if request.condition_on_previous_text else len(prefix)
-        self._validate_length(request.max_length, prefix_length)
+        # Reserve at most half the context for previous text, including <|startofprev|>.
+        prompt_budget = min(request.max_length // 2, request.max_length - len(sot))
+        max_prompt = max(0, prompt_budget - 1)
+        if request.condition_on_previous_text:
+            prompt_ids = prompt_ids[-max_prompt:] if max_prompt else []
+        prefix = [self._startofprev_id, *prompt_ids, *sot] if prompt_ids else sot
+        self._validate_length(request.max_length, len(prefix))
         super().update_settings(**search_settings(request, self._tgt_vocab))
         self.language, self.audio_task = request.language, request.task
         self.condition_on_previous_text = request.condition_on_previous_text
+        self.vad_mode = request.vad_mode
         self.timestamps_output = request.timestamps
-        self._max_prompt_length = self.max_length // 2 - 1
+        self._max_prompt_length = max_prompt
         self._initial_prompt_tokens = prompt_ids
         self._sot_sequence = sot
-        self._static_prefix_ids = prefix
-        self._decoder_prefix_ids = list(prefix)
+        self._decoder_prefix_ids = prefix
         self._tgt_start_with = prefix[0]
 
     def _can_batch_audio(self):
@@ -346,20 +361,17 @@ class AudioPredictor(Translator):
         ):
             self._no_speech_prob = log_probs[:, self._no_speech_token_id].exp().mean().item()
 
-        # Suppression is skipped in two cases:
-        # 1. During prefix-forcing (step < prefix_len): beam search forces
-        #    tokens via -10000 penalty; -inf here would override it.
-        # 2. During gold scoring (step is None): log_probs is 3D
-        #    (batch, tgt_len, vocab) so token-ID indexing hits the wrong dim.
-        # The step is not None guard is needed because prefix_active is also
-        # False after the prefix, so it alone can't distinguish case 2.
+        # Skip gold scoring (3-D logits) and prefix forcing, where -inf would
+        # override the search penalty used to force the prompt tokens.
         prefix_len = len(self._decoder_prefix_ids) - 1
-        prefix_active = step is not None and step < prefix_len
+        if step is None or step < prefix_len:
+            return log_probs, attn
 
-        if self.suppress_tokens and not prefix_active and step is not None:
+        if self.suppress_tokens:
             log_probs[:, self.suppress_tokens] = float("-inf")
-
-        if step is not None and step == prefix_len and self.begin_suppress_tokens:
+        if self.vad_mode == "segment":
+            log_probs[:, self.no_timestamps_token_id :] = float("-inf")
+        if step == prefix_len and self.begin_suppress_tokens:
             log_probs[:, self.begin_suppress_tokens] = float("-inf")
 
         return log_probs, attn
@@ -420,11 +432,7 @@ class AudioPredictor(Translator):
                     if self.verbose:
                         self._log(f"Transcribed {len(segments)} segments from {file_label}")
 
-                # Batched timestamp-seeking needs one uniform decoder prefix
-                # per row: previous-text conditioning, word timestamps and the
-                # per-file temperature ladder stay on the sequential path.
-                batched = len(waveforms) > 1 and self._can_batch_audio()
-                if batched:
+                if len(waveforms) > 1 and self._can_batch_audio():
                     for segments, file_label in zip(self._predict_with_timestamps_batched(waveforms, device), files):
                         record(segments, [], file_label)
                 else:
@@ -457,11 +465,69 @@ class AudioPredictor(Translator):
 
         return all_scores, all_estim, all_predictions
 
-    def _predict_with_timestamps(self, waveform, device):
-        """Sequential timestamp-seeking transcription.
+    def _speech_spans(self, waveform):
+        """None disables detection; an empty list means the recording is silent."""
+        if self.no_timestamps_token_id is None:
+            raise ValueError("Timestamp-seeking mode requires no_timestamps_token_id in the model config.")
+        return None if self.vad_mode == "none" else self._detect_speech(waveform)
 
-        Decodes audio windows, using timestamp tokens to determine
-        how far to advance the seek position.
+    def _speech_windows(self, spans):
+        """Queue merged windows for segment mode or raw spans for chunk skipping."""
+        if spans is None:
+            return None
+        if self.vad_mode == "segment":
+            gap = self._vad_config.max_merge_gap_ms * self.sample_rate // 1000
+            spans = merge_speech_chunks(spans, self.chunk_samples, gap)
+        return deque(spans)
+
+    def _next_window(self, seek, total, pending):
+        if self.vad_mode == "segment":
+            return pending.popleft() if pending else None
+        if pending is not None:
+            while pending and pending[0].end_sample <= seek:
+                pending.popleft()
+            if not pending:
+                return None
+            # Keep Whisper's seek grid and only skip whole non-overlapping windows.
+            skip = max(0, pending[0].start_sample - seek) // self.chunk_samples
+            seek += skip * self.chunk_samples
+        if seek >= total:
+            return None
+        return AudioChunk(seek, min(seek + self.chunk_samples, total))
+
+    def _padded_window(self, waveform, window):
+        start, end = window
+        chunk = waveform[start:end]
+        if len(chunk) < self.chunk_samples:
+            chunk = torch.nn.functional.pad(chunk, (0, self.chunk_samples - len(chunk)))
+        return chunk
+
+    def _window_batch(self, audio, device):
+        """Apply the same feature extraction to one window or a stack of active windows."""
+        mel = log_mel_spectrogram(audio, self._mel_transform, n_frames=self.n_frames)
+        if audio.ndim == 1:
+            mel = mel.unsqueeze(0)
+        return {
+            "src": mel.to(device=device, dtype=next(self.model.parameters()).dtype),
+            "srclen": torch.full((len(mel),), mel.shape[-1], dtype=torch.long, device=device),
+        }
+
+    def _window_result(self, token_ids, score, window):
+        start, end = window
+        if self.vad_mode == "segment":
+            text = self._decode_token_ids([tid for tid in token_ids if tid not in self._tgt_eos_idx]).strip()
+            if not text:
+                return [], end
+            segment = {"start": start / self.sample_rate, "end": end / self.sample_rate, "text": text, "score": score}
+            return [segment], end
+
+        segments, delta = self._parse_timestamp_tokens(token_ids, start, self.no_timestamps_token_id + 1)
+        for segment in segments:
+            segment["score"] = score
+        return segments, start + (delta if delta > 0 else self.chunk_samples)
+
+    def _predict_with_timestamps(self, waveform, device):
+        """Decode one recording using timestamp seeking or fixed speech intervals.
 
         Args:
             waveform: 1D float tensor of audio samples
@@ -475,90 +541,58 @@ class AudioPredictor(Translator):
                                "end": float}, ...] (empty if word
                               timestamps not requested)
         """
-        if self.no_timestamps_token_id is None:
-            raise ValueError("Timestamp-seeking mode requires no_timestamps_token_id in the model config.")
-        token_beg = self.no_timestamps_token_id + 1
         do_word_timestamps = wants_words(self.timestamps_output)
-
+        spans = self._speech_spans(waveform)
+        pending = self._speech_windows(spans)
         total_samples = waveform.shape[0]
         seek = 0
         all_segments = []
         word_segments = []
-        all_tokens = list(self._initial_prompt_tokens) if self.condition_on_previous_text else []
+        history = None
+        if self.condition_on_previous_text:
+            history = deque(self._initial_prompt_tokens, maxlen=self._max_prompt_length)
 
-        while seek < total_samples:
-            chunk = waveform[seek : seek + self.chunk_samples]
-            if chunk.shape[0] < self.chunk_samples:
-                chunk = torch.nn.functional.pad(chunk, (0, self.chunk_samples - chunk.shape[0]))
-
-            mel = log_mel_spectrogram(
-                chunk,
-                self._mel_transform,
-                n_frames=self.n_frames,
-            )
-
-            batch = {
-                "src": mel.unsqueeze(0).to(device=device, dtype=next(self.model.parameters()).dtype),
-                "srclen": torch.tensor([mel.shape[-1]], device=device),
-            }
-
-            # Build dynamic prefix if conditioning on previous text
-            if self.condition_on_previous_text:
-                if all_tokens:
-                    prefix = self._build_conditioned_prefix(all_tokens)
-                    batch["tgt"] = torch.tensor([prefix], dtype=torch.long, device=device)
-                    self._decoder_prefix_ids = prefix
-                    self._tgt_start_with = self._startofprev_id
-                else:
-                    self._decoder_prefix_ids = list(self._static_prefix_ids)
-                    self._tgt_start_with = self._static_prefix_ids[0]
-
-            with torch.no_grad():
+        while (window := self._next_window(seek, total_samples, pending)) is not None:
+            batch = self._window_batch(self._padded_window(waveform, window), device)
+            prefix = self._build_conditioned_prefix(history) if history else self._decoder_prefix_ids
+            with self._search_params(_decoder_prefix_ids=prefix, _tgt_start_with=prefix[0]), torch.no_grad():
                 token_ids, score = self._decode_with_fallback(batch)
 
-            segments, seek_delta = self._parse_timestamp_tokens(token_ids, seek, token_beg)
-            for seg in segments:
-                seg["score"] = score
+            segments, seek = self._window_result(token_ids, score, window)
             all_segments.extend(segments)
 
             if do_word_timestamps:
-                chunk_end_time = seek / self.sample_rate + float(self.chunk_length)
-                word_segs = self._extract_word_timestamps(token_ids, mel, seek, device, chunk_end_time)
-                word_segments.extend(word_segs)
+                if self.vad_mode == "chunk_skip" and segments:
+                    # Trailing text can extend past the last timestamp used for seeking.
+                    end = round(segments[-1]["end"] * self.sample_rate)
+                    window = AudioChunk(window.start_sample, min(window.end_sample, end))
+                word_segments.extend(self._extract_word_timestamps(token_ids, batch["src"][0], device, window, prefix))
 
-            # Accumulate tokens for next chunk's conditioning
-            # Filter out EOS — target_prefixing skips forcing EOS tokens,
-            # so an EOS in the middle of the prefix would let the model
-            # generate freely (likely ending the beam immediately).
-            if self.condition_on_previous_text:
-                all_tokens.extend(tid for tid in token_ids if tid not in self._tgt_eos_idx)
+            if history is not None:
+                # An EOS in the forced prefix lets search terminate before generating new text.
+                history.extend(tid for tid in token_ids if tid not in self._tgt_eos_idx)
 
-            if seek_delta <= 0:
-                seek_delta = self.chunk_samples
-            seek += seek_delta
-
-        # Restore static prefix state so the next file starts clean
-        if self.condition_on_previous_text:
-            self._decoder_prefix_ids = list(self._static_prefix_ids)
-            self._tgt_start_with = self._static_prefix_ids[0]
-
-        # Clamp the last segment's end time to actual audio duration
-        audio_duration = round(total_samples / self.sample_rate, 2)
-        if all_segments and all_segments[-1]["end"] > audio_duration:
-            all_segments[-1]["end"] = audio_duration
-        if word_segments and word_segments[-1]["end"] > audio_duration:
-            word_segments[-1]["end"] = audio_duration
-
+        if self.vad_mode == "segment":
+            if word_segments:
+                trim_word_pauses(word_segments, spans, self.sample_rate)
+        else:
+            self._clamp_last_end(all_segments, total_samples)
+            self._clamp_last_end(word_segments, total_samples)
         return all_segments, word_segments
 
+    def _clamp_last_end(self, entries, total_samples):
+        """Timestamp seeking can extend the final entry into the padded audio."""
+        duration = round(total_samples / self.sample_rate, 2)
+        if entries and entries[-1]["end"] > duration:
+            entries[-1]["end"] = duration
+
     def _predict_with_timestamps_batched(self, waveforms, device):
-        """Batched timestamp-seeking transcription.
+        """Batched transcription using timestamp seeking or fixed speech intervals.
 
         Decodes the still-active files together, one chunk window per row.
-        Every row advances by its own timestamp-derived seek delta; rows that
-        run out of audio leave the batch. All rows share the static decoder
-        prefix, so this path requires condition_on_previous_text=False (the
-        sequential path keeps full conditioning support).
+        Every row advances independently; finished rows leave the batch.
+        All rows share the static decoder prefix, so this path requires
+        condition_on_previous_text=False.
 
         Args:
             waveforms: list of 1D float tensors of audio samples
@@ -568,65 +602,36 @@ class AudioPredictor(Translator):
             List (one entry per input file) of segment lists, each segment a
             {"start", "end", "text", "score"} dict.
         """
-        if self.no_timestamps_token_id is None:
-            raise ValueError("Timestamp-seeking mode requires no_timestamps_token_id in the model config.")
-        token_beg = self.no_timestamps_token_id + 1
-        dtype = next(self.model.parameters()).dtype
-
         totals = [waveform.shape[0] for waveform in waveforms]
-        seeks = [0] * len(waveforms)
+        pending = [self._speech_windows(self._speech_spans(waveform)) for waveform in waveforms]
+        windows = [self._next_window(0, total, queue) for total, queue in zip(totals, pending)]
         segments_per_file = [[] for _ in waveforms]
 
         while True:
-            active = [i for i, seek in enumerate(seeks) if seek < totals[i]]
+            active = [i for i, window in enumerate(windows) if window is not None]
             if not active:
                 break
 
-            chunks = []
-            for i in active:
-                chunk = waveforms[i][seeks[i] : seeks[i] + self.chunk_samples]
-                if chunk.shape[0] < self.chunk_samples:
-                    chunk = torch.nn.functional.pad(chunk, (0, self.chunk_samples - chunk.shape[0]))
-                chunks.append(chunk)
-
-            mel = log_mel_spectrogram(
-                torch.stack(chunks),
-                self._mel_transform,
-                n_frames=self.n_frames,
-            )
-            batch = {
-                "src": mel.to(device=device, dtype=dtype),
-                "srclen": torch.full((len(active),), self.n_frames, dtype=torch.long, device=device),
-            }
+            chunks = [self._padded_window(waveforms[i], windows[i]) for i in active]
+            batch = self._window_batch(torch.stack(chunks), device)
 
             with torch.no_grad():
                 decoded_rows = self._decode_with_fallback_batch(batch)
 
             for row, i in enumerate(active):
                 token_ids, score = decoded_rows[row]
-                segments, seek_delta = self._parse_timestamp_tokens(token_ids, seeks[i], token_beg)
-                for seg in segments:
-                    seg["score"] = score
+                segments, seek = self._window_result(token_ids, score, windows[i])
                 segments_per_file[i].extend(segments)
-                if seek_delta <= 0:
-                    seek_delta = self.chunk_samples
-                seeks[i] += seek_delta
+                windows[i] = self._next_window(seek, totals[i], pending[i])
 
-        # Clamp each file's last segment end to its actual audio duration
-        for i, segments in enumerate(segments_per_file):
-            audio_duration = round(totals[i] / self.sample_rate, 2)
-            if segments and segments[-1]["end"] > audio_duration:
-                segments[-1]["end"] = audio_duration
-
+        if self.vad_mode != "segment":
+            for segments, total in zip(segments_per_file, totals):
+                self._clamp_last_end(segments, total)
         return segments_per_file
 
     def _build_conditioned_prefix(self, prev_tokens):
-        """Build decoder prefix with previous text conditioning.
-
-        Returns: [startofprev, prev_tokens[-max:], SOT, lang?, task?, ...]
-        """
-        truncated = prev_tokens[-self._max_prompt_length :]
-        return [self._startofprev_id] + truncated + self._sot_sequence
+        """Wrap the recording's bounded history in Whisper's prompt tokens."""
+        return [self._startofprev_id, *prev_tokens, *self._sot_sequence]
 
     def _parse_timestamp_tokens(self, token_ids, seek_samples, token_beg):
         """Parse timestamp tokens from decoder output into segments.
@@ -698,21 +703,22 @@ class AudioPredictor(Translator):
             self._tgt_vocab.lookup_index(t) for t in token_ids if not self._tgt_vocab.lookup_index(t).startswith("<|")
         )
 
-    def _collect_cross_attention(self, token_ids, mel, device):
+    def _collect_cross_attention(self, token_ids, mel, device, prefix):
         """Run a teacher-forcing decoder pass to collect cross-attention.
 
         Args:
             token_ids: list of decoded token IDs (text + timestamp tokens)
             mel: mel spectrogram tensor (n_mels, T)
             device: torch device
+            prefix: decoder prompt for alignment
 
         Returns:
             List of per-layer cross-attention tensors, each
             (1, heads, tgt_len, src_len).
         """
-        enc_out, _ = self.model.encoder(mel.unsqueeze(0).to(device=device, dtype=next(self.model.parameters()).dtype))
+        enc_out, _ = self.model.encoder(mel.unsqueeze(0))
 
-        tgt_ids = list(self._static_prefix_ids) + token_ids
+        tgt_ids = prefix + token_ids
         tgt = torch.tensor([tgt_ids], dtype=torch.long, device=device)
 
         emb = self.model.tgt_emb(tgt)
@@ -736,128 +742,40 @@ class AudioPredictor(Translator):
 
         return attns.get("cross_attns", [])
 
-    def _extract_word_timestamps(self, token_ids, mel, seek_samples, device, chunk_end_time):
-        """Extract word-level timestamps using cross-attention DTW.
-
-        Args:
-            token_ids: list of decoded token IDs from beam search
-            mel: mel spectrogram tensor (n_mels, T)
-            seek_samples: current seek position in samples
-            device: torch device
-            chunk_end_time: end time of current chunk in seconds
-
-        Returns:
-            List of word dicts: [{"text": str, "start": float, "end": float}]
-        """
-        token_beg = self.no_timestamps_token_id + 1
-        seek_offset = seek_samples / self.sample_rate
-
-        text_token_ids = []
-        text_token_indices = []
-        for i, tid in enumerate(token_ids):
-            if tid in self._tgt_eos_idx:
-                break
-            if tid >= token_beg:
-                continue
-            tok = self._tgt_vocab.lookup_index(tid)
-            if tok.startswith("<|") and tok.endswith("|>"):
-                continue
-            text_token_ids.append(tid)
-            text_token_indices.append(i)
-
-        if not text_token_ids:
+    @torch.no_grad()
+    def _extract_word_timestamps(self, token_ids, mel, device, window, prefix):
+        """Replay the window's decode prefix and align all generated text, including the last token."""
+        pieces = text_tokens(
+            token_ids, self._tgt_vocab, self._tokenizer, self._tgt_eos_idx, self.no_timestamps_token_id + 1
+        )
+        if not pieces:
             return []
 
-        with torch.no_grad():
-            cross_attns = self._collect_cross_attention(token_ids, mel, device)
+        segmented = self.vad_mode == "segment"
+        # Keep the original timestamp-token alignment when it fits. At capacity the
+        # final prediction cannot be fed back. As in no-timestamps mode, use the
+        # rows that predicted each token, starting with the last prompt row.
+        first_row = len(prefix)
+        capacity = getattr(self.model.decoder, "kvcache_maxsize", self.max_length)
+        if segmented or len(prefix) + len(token_ids) > capacity:
+            token_ids = token_ids[:-1]
+            first_row -= 1
+        elif self.vad_mode == "none":
+            # Preserve the padded DTW grid of ordinary timestamp-seeking decodes.
+            window = AudioChunk(window.start_sample, window.start_sample + self.chunk_samples)
 
-        if not cross_attns:
+        attention = self._collect_cross_attention(token_ids, mel, device, prefix)
+        heads = [
+            attention[layer][0, head, first_row:] for layer, head in self.word_timestamp_heads if layer < len(attention)
+        ]
+        if not heads:
             return []
-
-        prefix_len = len(self._static_prefix_ids)
-        weights_list = []
-        for layer_idx, head_idx in self.word_timestamp_heads:
-            if layer_idx < len(cross_attns):
-                w = cross_attns[layer_idx][0, head_idx]
-                weights_list.append(w)
-
-        if not weights_list:
-            return []
-
-        weights = torch.stack(weights_list)
-        weights = weights[:, prefix_len:, :]
-        std, mean = torch.std_mean(weights, dim=-2, keepdim=True)
-        weights = (weights - mean) / (std + 1e-6)
-
-        weights = median_filter(weights, self.median_filter_width)
-        weights = weights.mean(dim=0)
-
-        text_rows = torch.tensor(text_token_indices, device=device)
-        weights = weights[text_rows]
-        cost_matrix = -weights.cpu().float().numpy()
-        text_indices, time_indices = dynamic_time_warping(cost_matrix)
-
-        token_timestamps = []
-        prev_text_idx = -1
-        for path_pos in range(len(text_indices)):
-            if text_indices[path_pos] != prev_text_idx:
-                t = seek_offset + time_indices[path_pos] * self.timestamp_resolution
-                token_timestamps.append(t)
-                prev_text_idx = text_indices[path_pos]
-
-        while len(token_timestamps) < len(text_token_ids):
-            token_timestamps.append(token_timestamps[-1] if token_timestamps else seek_offset)
-
-        return self._group_tokens_to_words(text_token_ids, token_timestamps, chunk_end_time)
-
-    def _group_tokens_to_words(self, token_ids, token_timestamps, chunk_end_time):
-        """Group sub-word tokens into words using space boundaries.
-
-        Args:
-            token_ids: list of text token IDs
-            token_timestamps: list of start times for each token
-            chunk_end_time: end time of current chunk
-
-        Returns:
-            List of word dicts: [{"text": str, "start": float, "end": float}]
-        """
-        if not token_ids:
-            return []
-
-        token_texts = []
-        for tid in token_ids:
-            if self._tokenizer is not None:
-                text = self._tokenizer.decode([tid], skip_special_tokens=False)
-            else:
-                text = self._tgt_vocab.lookup_index(tid)
-            token_texts.append(text)
-
-        words = []
-        current_word = ""
-        current_start = token_timestamps[0]
-
-        for text, ts in zip(token_texts, token_timestamps):
-            if text.startswith(" ") and current_word:
-                next_start = ts
-                words.append(
-                    {
-                        "text": current_word.strip(),
-                        "start": round(current_start, 2),
-                        "end": round(next_start, 2),
-                    }
-                )
-                current_word = text
-                current_start = ts
-            else:
-                current_word += text
-
-        if current_word.strip():
-            words.append(
-                {
-                    "text": current_word.strip(),
-                    "start": round(current_start, 2),
-                    "end": round(chunk_end_time, 2),
-                }
-            )
-
-        return words
+        return align_words(
+            torch.stack(heads),
+            pieces,
+            window,
+            sample_rate=self.sample_rate,
+            resolution=self.timestamp_resolution,
+            filter_width=self.median_filter_width,
+            exact_times=segmented,
+        )

@@ -15,6 +15,7 @@ def predictor():
     p._fallback_temperatures = [0.0]
     p.condition_on_previous_text = False
     p.timestamps_output = "none"
+    p.vad_mode = "none"
     return p
 
 

@@ -37,6 +37,7 @@ below for the model, commands, and expected output.
 | Image understanding | [Pixtral](pixtral/README.md), [Qwen3.5](qwen35/README.md) |
 | OCR and document extraction | [HunyuanOCR](hunyuanocr/README.md), [DeepSeek-OCR](deepseekocr/README.md) |
 | Speech recognition and timestamps | [Whisper](whisper/README.md), [Cohere Transcribe 2 and Nano](cohere_asr_v2/README.md) |
+| Detect speech intervals | [Silero VAD](silero_vad/README.md) standalone or with [Whisper](whisper/README.md#voice-activity-detection) or [Cohere Transcribe](cohere_asr_v2/README.md#voice-activity-detection) |
 
 ## Training and fine-tuning
 

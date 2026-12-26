@@ -1,6 +1,7 @@
 """eole.modules: model building blocks, grouped in subpackages:
 
 - attention/: Attention backends, position encodings, KV caches (incl. FP8 KV and prefill cache).
+- vad/: Frame-level voice activity detectors.
 - mlp/: Feed-forward blocks, embeddings, LoRA and auxiliary heads.
 - moe/: Mixture-of-experts layer, executor interface/registry and expert placement/caching.
 - quant/: Quantized linear backends (GPTQ/AWQ/INT8/FP8/NVFP4/GGUF) and quantization selection.
