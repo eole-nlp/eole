@@ -72,8 +72,13 @@ class TrainingInitializer:
         self, config: TrainConfig, transforms_cls: Any, metadata: Optional[Dict[str, Any]]
     ) -> Tuple[Dict, Any]:
         """Prepare vocabularies and transforms."""
-        specials = get_specials(config, transforms_cls)
-        vocabs = build_vocab(config, specials)
+        # Use metadata vocabs if not updating
+        if config.training.train_from and not config.training.update_vocab:
+            logger.info("Keeping metadata vocabulary")
+            vocabs = dict_to_vocabs(metadata["vocab"])
+        else:
+            specials = get_specials(config, transforms_cls)
+            vocabs = build_vocab(config, specials)
 
         prepare_pretrained_embeddings(config, vocabs)
         transforms = make_transforms(config, transforms_cls, vocabs)
@@ -81,11 +86,6 @@ class TrainingInitializer:
         # Handle sample saving
         if config.n_sample != 0:
             self._save_sample_and_exit(config, transforms)
-
-        # Use metadata vocabs if not updating
-        if config.training.train_from and not config.training.update_vocab:
-            logger.info("Keeping metadata vocabulary")
-            vocabs = dict_to_vocabs(metadata["vocab"])
 
         return vocabs, transforms
 

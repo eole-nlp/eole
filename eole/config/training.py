@@ -317,7 +317,7 @@ class TrainingConfig(
     )
     rl_clip: float = Field(default=0.2, gt=0, lt=1, description="GRPO likelihood ratio clipping radius.")
     rl_score_batch_size: int = Field(default=2, ge=1, description="Maximum GRPO responses scored per microbatch.")
-    rl_gen_max_length: int = Field(default=256, description="Maximum generation length for RL rollouts.")
+    rl_gen_max_length: int = Field(default=256, ge=1, description="Maximum generation length for RL rollouts.")
     rl_gen_temperature: float = Field(default=1.0, description="Sampling temperature for RL rollouts.")
     rl_gen_top_k: int = Field(default=0, description="Top-k sampling for RL rollouts (0 disables it).")
     rl_gen_top_p: float = Field(default=0.0, description="Top-p (nucleus) sampling for RL rollouts (0 disables it).")

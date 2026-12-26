@@ -80,12 +80,12 @@ def test_paired_and_inference_match(tmp_path):
 @pytest.mark.parametrize("algorithm", ["reinforce", "grpo"])
 @pytest.mark.parametrize("limit", ["max_length", "max_completion_length"])
 def test_reward_references_must_be_complete(tmp_path, algorithm, limit):
-    transform = make_transform(tmp_path, loss_on="completion", **{limit: 2})
-    transform.full_config.training = SimpleNamespace(rl_algorithm=algorithm)
+    transform = make_transform(tmp_path, loss_on="completion", **{limit: 6 if limit == "max_length" else 2})
+    transform.full_config.training = SimpleNamespace(rl_algorithm=algorithm, rl_gen_max_length=2)
     assert transform.apply(dict(src="question", tgt="answer"))["src_ids"][-1] == VOCAB["eos"]
     # Dropping just EOS or cutting the answer itself both invalidate a reward reference.
     for answer in ("answer other", "answer other answer"):
-        with pytest.raises(ValueError, match="Truncated reward reference"):
+        with pytest.raises(ValueError, match="Truncated reward reference|exceeds the context"):
             transform.apply(dict(src="question", tgt=answer), is_train=True)
 
 
@@ -114,3 +114,91 @@ def test_sft_inherits_unlimited_context_unless_configured(tmp_path):
     assert item["tgt"]["tgt_ids"][-1] == VOCAB["answer"]
     with pytest.raises(ValueError, match="at least 2"):
         SFTConfig(max_length=1)
+
+
+def test_shared_prompt_across_training_rollout_and_eval(tmp_path, monkeypatch):
+    import runpy
+    from pathlib import Path
+    from eole.training.preference import Pairs
+    from eole.training.rollout import split_examples
+
+    transform = make_transform(tmp_path, loss_on="completion", max_completion_length=2)
+    question = "question 你好 🌱"
+    messages = [dict(role="user", content=question), CHAT[1]]
+    item = example(transform, messages=messages)
+    batch = tensorify(VOCABS, [(item, 0)], "cpu")
+    prompts, refs = split_examples(batch, transform.pad)
+    expected = [1, 0, 3, 0, 0, 2, 0]
+    assert item["src"]["src_ids"] == expected + [4]
+    assert prompts[0].tolist() == expected
+    assert refs[0].tolist() == [4, 5]
+    pairs = Pairs(tmp_path, 1, transform.tokenizer, "cpu", 5, transform.config, False, pad=7)
+    prompt, chosen, _ = pairs.encode(dict(prompt=question, chosen="answer", rejected="other"))
+    assert prompt.tolist() == expected
+    assert chosen.tolist() == [4, 5]
+
+    evaluate = runpy.run_path(str(Path(__file__).parents[1] / "recipes/rl/evaluate.py"))["evaluate"]
+
+    def generate(model, prompt, pad, eos, limit, greedy):
+        assert prompt.tolist() == expected
+        assert (pad, eos) == (7, 5)
+        return torch.tensor([4])
+
+    def score(*args, **kwargs):
+        return dict(entropy=torch.zeros(1), sequence_log_probs=torch.zeros(1))
+
+    monkeypatch.setitem(evaluate.__wrapped__.__globals__, "generate", generate)
+    monkeypatch.setitem(evaluate.__wrapped__.__globals__, "score_completions", score)
+    checkpoint = (torch.nn.Linear(1, 1), 7, 5, len(expected))
+    report = evaluate(
+        checkpoint, checkpoint, transform.tokenizer, [dict(prompt=question, answer="answer")], 42, 1, True
+    )
+    assert report["summary"]["accuracy"] == 1
+
+
+@pytest.mark.parametrize("algorithm", ["reinforce", "grpo"])
+def test_rollout_context_and_line_number(tmp_path, algorithm):
+    transform = make_transform(tmp_path, loss_on="completion", max_length=10)
+    cfg = transform.full_config
+    cfg.training = SimpleNamespace(rl_algorithm=algorithm, rl_gen_max_length=3)
+    cfg.model = SimpleNamespace(decoder=SimpleNamespace(max_position_embeddings=7))
+    row = dict(src="question", tgt="answer", cid="train", cid_line_number=3)
+    assert transform.apply(row.copy())["src_ids"] == [1, 0, 3, 2, 0, 4, 5]
+    cfg.training.rl_gen_max_length += 1
+    with pytest.raises(ValueError, match="train:4: .*8 positions.*limit of 7"):
+        transform.apply(row.copy())
+    with pytest.raises(ValueError, match="train:4: .*padding or EOS"):
+        transform.apply(dict(row, tgt="eos"))
+
+
+def test_resume_checks_loaded_vocab(tmp_path, monkeypatch):
+    from eole.training import worker
+
+    cfg = make_transform(tmp_path).full_config
+    cfg.training = SimpleNamespace(train_from="checkpoint", update_vocab=False)
+    cfg.n_sample = 0
+    monkeypatch.setattr(worker, "prepare_pretrained_embeddings", lambda *args: None)
+    tokens = list(VOCAB)
+    tokens[3], tokens[4] = tokens[4], tokens[3]
+    metadata = dict(vocab=dict(VOCABS, src=tokens, tgt=tokens))
+    initializer = object.__new__(worker.TrainingInitializer)
+    with pytest.raises(ValueError, match="src vocabulary"):
+        initializer._prepare_vocabs_and_transforms(cfg, {"sft_tokenize": SFTTokenizer}, metadata)
+
+
+@pytest.mark.parametrize("invalid", ["pad", "eos", "answer other"])
+def test_streaming_pair_error_location(tmp_path, invalid):
+    from eole.training.preference import Pairs
+
+    transform = make_transform(tmp_path, max_completion_length=2)
+    path = tmp_path / "pairs.jsonl"
+    row = dict(prompt="question", chosen="answer", rejected="other")
+    path.write_text(json.dumps(row) + "\n\n" + json.dumps(dict(row, chosen=invalid)))
+    pairs = Pairs(path, 1, transform.tokenizer, "cpu", 5, transform.config, False, pad=7, context=6)
+    stream = iter(pairs)
+    assert next(stream)[0]["pairs"][0][1].tolist() == [4, 5]
+    with pytest.raises(ValueError, match="pairs.jsonl:3: .*([Ee][Oo][Ss]|completion limit)"):
+        next(stream)
+    pairs.context = 5
+    with pytest.raises(ValueError, match="pairs.jsonl:1: .*exceeds"):
+        next(iter(pairs))

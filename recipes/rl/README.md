@@ -8,6 +8,21 @@ scorer reward. Run commands from the repository root on a source checkout after
 checkpoint, tokenizer/vocabulary, and aligned prompt/reference files before
 launching. It does not download a model or dataset.
 
+### Decoder input limits
+
+SFT, DPO and the evaluation scripts encode the user line and the assistant
+prefix separately. Rollouts use the same prompt from the completion mask.
+Use a tokenizer matching both sides of the loaded checkpoint and distinct
+padding and EOS IDs. The reference checkpoint must agree on those IDs.
+
+For DPO, both answers must fit including EOS. For decoder REINFORCE and
+GRPO, leave room for the complete reference and for `rl_gen_max_length`
+generated tokens. The prompt length plus the longer of those two lengths
+minus one must fit both `sft_tokenize.max_length` (when set) and the decoder
+context. The final token is predicted from the preceding tokens. Oversized
+reward inputs fail with a corpus or file and one-based line number as the
+stream is read. Ordinary SFT still supports truncation.
+
 ## Decoder-only smoke test
 
 From [the hybrid recipe](../fineweb-edu-and-more/SFT.md), set the same
