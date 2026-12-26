@@ -295,7 +295,7 @@ hardware before claiming a new combination is supported.
 ### RunPod deployment images
 
 Build the full Eole image from the **`0.7.4` tag** first. The image includes the
-current source, bundled CUDA ops, Torch 2.15.0, Triton 3.9.x, fla-core 0.6.0 and FlashInfer 0.7.5.post1.
+current source, bundled CUDA ops, Torch 2.15.0, Triton 3.9.x, fla-core 0.6.2 and FlashInfer 0.7.5.post1.
 The full-image workflow builds its matching base too; a separate base workflow
 run is unnecessary. Its **Summary** shows the full image tag for the next step.
 

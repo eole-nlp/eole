@@ -22,7 +22,7 @@ install FlashAttention and the hybrid-attention kernels used by Qwen:
 ```bash
 MAX_JOBS=2 python -m pip install -e . --no-build-isolation
 MAX_JOBS=2 python -m pip install flash-attn --no-build-isolation
-python -m pip install "fla-core==0.6.0"
+python -m pip install "fla-core==0.6.2"
 MAX_JOBS=2 python -m pip install causal-conv1d --no-build-isolation
 ```
 

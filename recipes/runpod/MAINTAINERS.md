@@ -31,7 +31,7 @@ publishing images does not update the live RunPod template.
    ghcr.io/eole-nlp/eole:0.7.4-torch2.15.0-ubuntu24.04-cuda13.2.1
    ```
 
-   The default stack includes FlashAttention 2.8.3, Triton 3.9.x, fla-core 0.6.0 and
+   The default stack includes FlashAttention 2.8.3, Triton 3.9.x, fla-core 0.6.2 and
    FlashInfer 0.7.5.post1. Eole CUDA ops are compiled into the image for the selected targets.
    The downloadable `eole-cuda-ops-*` artifact is **not** a container image.
 3. Run **Actions → Build RunPod Image** with the workflow branch on `main`:

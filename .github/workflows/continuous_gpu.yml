@@ -115,26 +115,15 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as env:
               print(f"TORCH_CUDA_ARCH_LIST={major}.{minor}", file=env)
           PY
-          "$GPU_PYTHON" -c 'import flash_attn, fla'
+          "$GPU_PYTHON" -c 'import flash_attn'
           venv="$(mktemp -d "$RUNNER_TEMP/eole-gpu-tests.XXXXXX")"
           "$GPU_PYTHON" -m venv --system-site-packages "$venv"
           echo "TEST_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
       - name: Install this checkout and build matching native ops
         id: install
         run: |
-          "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e .
+          "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e . 'fla-core==0.6.2'
           "$TEST_PYTHON" -m pip install pytest pytest-timeout "jiwer>=4,<5"
-      - name: Check both supported FLA layouts
-        id: fla
-        run: |
-          for version in 0.6.0 0.6.2; do
-            target="$(mktemp -d "$RUNNER_TEMP/fla.XXXXXX")"
-            "$TEST_PYTHON" -m pip install --target "$target" --no-deps "fla-core==$version"
-            PYTHONPATH="$target" "$(dirname "$TEST_PYTHON")/eole" doctor --require cuda --require fla
-            PYTHONPATH="$target" "$TEST_PYTHON" -m pytest -q -rs \
-              tests/test_gated_delta_net_dispatch.py tests/test_gdn_recurrent_compilation.py \
-              tests/test_continuous_gpu.py -m gpu --strict-markers
-          done
       - name: Run CUDA, kernel parity, and integration tests
         id: gpu_tests
         run: |
@@ -155,7 +144,6 @@ jobs:
           COMMIT_RESULT: ${{ steps.commit.outcome }}
           ENVIRONMENT_RESULT: ${{ steps.environment.outcome }}
           INSTALL_RESULT: ${{ steps.install.outcome }}
-          FLA_RESULT: ${{ steps.fla.outcome }}
           GPU_TEST_RESULT: ${{ steps.gpu_tests.outcome }}
           CHAT_SMOKE_RESULT: ${{ steps.chat_smoke.outcome }}
         run: |
@@ -176,7 +164,6 @@ jobs:
             printf '| Commit verification | %s |\n' "$COMMIT_RESULT"
             printf '| GPU environment | %s |\n' "$ENVIRONMENT_RESULT"
             printf '| Native ops build | %s |\n' "$INSTALL_RESULT"
-            printf '| FLA 0.6.0 and 0.6.2 | %s |\n' "$FLA_RESULT"
             printf '| CUDA, kernel parity, and integration tests | %s |\n' "$GPU_TEST_RESULT"
             printf '| Chat server smoke test | %s |\n' "$CHAT_SMOKE_RESULT"
           } >> "$GITHUB_STEP_SUMMARY"

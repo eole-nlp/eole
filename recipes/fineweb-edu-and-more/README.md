@@ -12,7 +12,7 @@ Start at the repository root with CUDA PyTorch and a BF16-capable GPU. Run
 the remaining commands from the recipe directory so the relative paths resolve.
 
 ```bash
-python -m pip install -e '.[train]' 'fla-core==0.6.0'
+python -m pip install -e '.[train]' 'fla-core==0.6.2'
 cd recipes/fineweb-edu-and-more
 python prep_tokenizer_vocab.py
 python packed_validation.py

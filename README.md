@@ -349,19 +349,12 @@ package alone does not reproduce that environment.
 
 PyTorch selects the compatible Triton version on Linux. The default Docker
 image uses PyTorch 2.15.0 and Triton 3.9.x.
-For Qwen3.5/Qwen3.8 fast gated-delta computation, install
+For Qwen3.5/Qwen3.8 fast gated-delta computation, use the `fla` extra or install
 [FLA kernels (`fla-core`)](https://pypi.org/project/fla-core/):
 
 ```bash
-python -m pip install "fla-core==0.6.0"
-eole doctor --require fla
+python -m pip install "fla-core==0.6.2"
 ```
-
-The GPU checks cover the Docker pin (0.6.0) and 0.6.2. The doctor checks
-that convolution, gated normalization and gated delta rule interfaces load
-and lists the default GDN providers for the visible device. It does not
-launch kernels. CPU execution uses PyTorch even when FLA is installed.
-Use `--require cuda --require fla` to require both capabilities.
 
 Eole also supports the separate CUDA convolution package:
 

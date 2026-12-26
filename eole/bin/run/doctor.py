@@ -10,7 +10,6 @@ By default the exit code is 1 only when the environment visibly cannot run
 the quantized routes, so a CPU installation is a healthy report. Deployment
 validation raises the bar explicitly with ``--require``:
 
-    eole doctor --require fla       # all FLA interfaces used by GDN load
     eole doctor --require cuda      # a usable CUDA device is visible
     eole doctor --require marlin    # the compiled Marlin kernels load
     eole doctor --require int8      # the runtime INT8 / W8A8 kernels load
@@ -90,6 +89,7 @@ def _optional_backends():
     """(module, install hint) pairs of the optional runtime backends."""
     return (
         ("flash_attn", "flash-attn"),
+        ("fla", "fla-core==0.6.2"),
         ("causal_conv1d", "causal-conv1d"),
         ("ctranslate2", '"eole[ct2]"'),
         ("torchcodec", '"eole[audio]"'),
@@ -112,41 +112,6 @@ def marlin_kernels_available():
         return False
     ops = _marlin_kernel_module()
     return ops is not None and all(hasattr(ops, name) for name in MARLIN_KERNELS)
-
-
-def fla_report(cuda_visible):
-    from eole.ops.fla_backend import INTERFACES, probe
-    from eole.modules.gdn import kernels as gdn
-
-    available = importlib.util.find_spec("fla") is not None
-    try:
-        version = metadata.version("fla-core")
-    except metadata.PackageNotFoundError:
-        version = "unknown"
-    issues = []
-    for name in INTERFACES:
-        functions, detail = probe(name)
-        if functions is None:
-            issues.append(f"{name} ({detail})")
-    if not available and version == "unknown":
-        status = "missing (pip install fla-core==0.6.0)"
-    elif issues:
-        status = f"{version} installed but incompatible: " + ", ".join(issues)
-    else:
-        status = f"{version} interfaces loaded"
-    providers = dict(convolution="PyTorch", norm="PyTorch", prefill="PyTorch", decode="PyTorch")
-    if cuda_visible:
-        if gdn.causal_conv1d_fn is not None:
-            providers["convolution"] = "FLA" if gdn.causal_conv1d_fn.__module__ == gdn.__name__ else "causal-conv1d"
-        if gdn._fla_rmsnorm_gated:
-            providers["norm"] = "FLA"
-        if gdn.chunk_gated_delta_rule is not None:
-            providers["prefill"] = "FLA"
-        if gdn.fused_recurrent_gated_delta_rule is not None:
-            providers["decode"] = "FLA"
-    device = "CUDA" if cuda_visible else "CPU"
-    routes = ", ".join(f"{key}={value}" for key, value in providers.items())
-    return [f"fla: {status}", f"GDN ({device}): {routes}"], available and not issues
 
 
 def collect_report():
@@ -214,7 +179,6 @@ def collect_report():
     marlin_status = "loaded" if marlin_kernels_available() else "not available"
     lines.append(f"Marlin kernels ({', '.join(MARLIN_KERNELS)}): {marlin_status}")
 
-    lines.extend(fla_report(cuda_visible)[0])
     for module, hint in _optional_backends():
         if importlib.util.find_spec(module) is None:
             lines.append(f"{module}: missing (pip install {hint})")
@@ -249,7 +213,6 @@ def collect_report():
 
 
 REQUIREMENTS = {
-    "fla": ("FLA convolution, gated norm and delta rule interfaces", lambda: fla_report(torch.cuda.is_available())[1]),
     "cuda": ("a visible, usable CUDA device", lambda: torch.cuda.is_available()),
     "marlin": ("the compiled Marlin kernels", marlin_kernels_available),
     "int8": ("the runtime INT8 / W8A8 kernels", lambda: _DYNAMIC_QUANT_OPS_AVAILABLE),
