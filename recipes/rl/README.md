@@ -211,7 +211,15 @@ Each improvement saves a checkpoint even between periodic saves. With a
 positive `keep_checkpoint`, the best step survives outside the rolling window
 until replaced. With `keep_checkpoint: 0`, no files are saved. Python exposes
 `best_step` and `best_checkpoint` on the training result. The ordinary
-`checkpoint` still refers to the final step. Selection restarts on resume.
+`checkpoint` still refers to the final step. Selection restarts with the default iterator restart.
+
+For exact DPO continuation use `pipeline.resume(step_path, mode="exact")`
+or set `training.train_from` to a completed step, `reset_optim: none` and
+`resume_mode: exact`. Keep the prior best step directory available.
+The saved byte offset, line and repeat count advance only after an update.
+The worker checks content hashes for both JSONL files, tokenizer and frozen
+reference metadata and weights, read once at startup. Keep those files
+immutable while training. Validation always starts from its first pair.
 Leave `early_stopping: 0` to disable selection.
 The four training pairs and one validation pair only exercise the workflow.
 

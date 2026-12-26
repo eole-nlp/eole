@@ -305,6 +305,8 @@ class Trainer:
             self._train_step(batches, normalization, total_stats, report_stats, step=step)
             if self.optim.training_step == step:
                 continue
+            if batches and isinstance(batches[-1], dict) and "_cursor" in batches[-1]:
+                train_iter.commit(batches[-1])
             self._maybe_clear_device_cache(step)
 
             # Update moving average
