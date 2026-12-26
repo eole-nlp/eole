@@ -319,3 +319,27 @@ fractions by prompt group. Gold NLL uses supervised tokens. Policy training
 reports loss and token throughput. Perplexity applies to teacher-forced
 validation. In Python, each progress event exposes `training_metrics` for the
 interval so far and `validation_metrics` for that step, empty between validations.
+
+### GRPO collection boundaries
+
+For reproducible single-worker GRPO, set `training.rl_ordered_stream: true`
+from the first run. Use sentence batches and local `train` and optional
+`valid` conversation JSONL with only `sft_tokenize`. This reader processes
+file order directly, without shuffling, bucketing or loader workers. The
+default dynamic reader still supports restarting the iterator.
+
+Choose a save interval divisible by `rl_updates_per_group`. With two updates
+per collection, steps 2, 4 and 6 are boundaries. Resume one of those steps
+using `pipeline.resume(path, mode="exact")` or the DPO resume settings above.
+Keep the data, tokenizer, reference, device and deterministic kernels unchanged.
+A separate rollout replica has independent random state and does not support
+exact recovery. A mid-collection checkpoint records why exact resume is
+unavailable in `recovery.json`. It can still initialize weights or restart
+iteration. Keep a boundary checkpoint if the final step falls mid-collection.
+
+GRPO reports cumulative `collected_groups` and `generated_responses` once per
+collection, even when responses are reused. Each `schedule_steps` increment
+counts as either `applied_updates` or `skipped_updates`. A flat collection
+without an auxiliary signal advances the schedule while leaving Adam moments
+and weights untouched. KL and supervised terms can still produce updates.
+Counters carry across exact resumes and start fresh on iterator restart.

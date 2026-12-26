@@ -55,6 +55,13 @@ def clipped_loss(current, old, mask, advantage, clip, reference=None, beta=0):
 class GRPOTrainer(RLTrainer):
     replica = None
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.counters = dict(
+            collected_groups=0, generated_responses=0, schedule_steps=0, applied_updates=0, skipped_updates=0
+        )
+        self.collection_update = 0
+
     def _generate(self, prompts, pad, eos):
         width = self.config.rl_rollout_batch_size
         self.behavior = None
@@ -83,7 +90,8 @@ class GRPOTrainer(RLTrainer):
     def _accum_batches(self, iterator):
         for batches, count in super()._accum_batches(iterator):
             self.samples = None
-            for _ in range(self.config.rl_updates_per_group):
+            for index in range(self.config.rl_updates_per_group):
+                self.collection_update = index + 1
                 yield batches, count
 
     def _score(self, model, prompts, answers):
@@ -182,16 +190,24 @@ class GRPOTrainer(RLTrainer):
                 loss_units=len(rewards),
                 metric_weights=weights,
             )
-            total_stats.update(stats)
-            report_stats.update(stats)
         finally:
             self.model.train(training)
         self.gradient_synchronizer.synchronize()
         if not has_signal:
             # Keep the prompt budget fixed without applying Adam momentum or weight decay.
             self.optim.advance_step()
+            applied = False
         else:
-            self.optim.step()
+            applied = self.optim.step_and_check()
+        if self.collection_update == 1:
+            self.counters["collected_groups"] += len(groups)
+            self.counters["generated_responses"] += len(rewards)
+        self.counters["schedule_steps"] += 1
+        self.counters["applied_updates" if applied else "skipped_updates"] += 1
+        # Cumulative gauges are copied after weighting the per-response means.
+        stats.computed_metrics.update(self.counters)
+        total_stats.update(stats)
+        report_stats.update(stats)
 
     def _backward_gold(self, batches):
         """Normalize over gold tokens across accumulated batches, once per prompt."""

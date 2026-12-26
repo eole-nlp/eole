@@ -90,21 +90,30 @@ def configure_recovery(config, trainer, source):
         reason = "distributed recovery needs per-rank state"
     elif running.average_decay or running.lora_layers or running.lora_embedding:
         reason = "averaged or partial weights are not the live training weights"
+    elif running.rl_rollout_device is not None:
+        reason = "rollout replicas need independent device RNG state"
     elif source is None:
         reason = "the training iterator has no committed cursor"
 
     signature = settings(config) if reason is None else None
 
     def snapshot(step):
+        unavailable = reason
+        grpo = None
+        if running.rl_algorithm == "grpo":
+            grpo = dict(counters=trainer.counters.copy(), collection_update=trainer.collection_update)
+            if trainer.collection_update != running.rl_updates_per_group:
+                unavailable = "mid-collection checkpoint lacks frozen responses and behavior scores"
         return dict(
+            grpo=grpo,
             version=1,
             step=step,
             decay_step=optim._decay_step,
             rng=capture_rng(),
             stopping=stopping_state(trainer.earlystopper),
             settings=signature,
-            unavailable=reason,
-            data=source.state_dict() if reason is None else None,
+            unavailable=unavailable,
+            data=source.state_dict() if unavailable is None else None,
         )
 
     saver.recovery_state = snapshot
@@ -122,6 +131,8 @@ def configure_recovery(config, trainer, source):
         raise ValueError("Recovery and optimizer steps disagree")
     if state["settings"] != signature:
         raise ValueError("Exact resume requires unchanged training, model and tokenizer settings")
+    if running.rl_algorithm == "grpo":
+        trainer.counters = state["grpo"]["counters"]
     source.load_state_dict(state["data"])
     restore_stopping(trainer.earlystopper, state["stopping"])
     # Replay only schedule transitions, before the first accumulation window.

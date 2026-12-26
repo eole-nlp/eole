@@ -504,6 +504,15 @@ class Optimizer:
 
         self.advance_step()
 
+    def step_and_check(self) -> bool:
+        """Report AMP skips only when requested, since reading the scale synchronizes CUDA."""
+        if self._scaler is None:
+            self.step()
+            return True
+        scale = self._scaler.get_scale()
+        self.step()
+        return self._scaler.get_scale() >= scale
+
     def advance_step(self):
         """Advance the training schedule without touching parameters or optimizer moments."""
         self._decay_step += 1
