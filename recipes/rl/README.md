@@ -203,6 +203,8 @@ even if wrong and correctness contributes the remaining 0.9.
 ## Group relative policy optimization
 
 See the [Qwen scheduling comparison](scheduling/README.md) for a one-step benchmark with supervised controls.
+See the [GSM8K comparison](gsm/README.md) for multi-step word problems, sampled answers and transfer to SVAMP.
+See [Countdown](countdown/README.md) for a verifier-only comparison with multiple valid expressions.
 
 Run `eole train -c ../rl/grpo.yaml` in the same environment with a fresh
 output. Each accumulated prompt gets four samples. Rewards are standardized

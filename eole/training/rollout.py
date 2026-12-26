@@ -33,11 +33,12 @@ def split_examples(batch, pad):
 
 @torch.no_grad()
 def cached_group(model, prompt, count, pad, eos, limit, greedy=False):
-    """One equal-length group. Retain the actual sampled log probabilities through EOS."""
+    """One shared prompt or a batch of left-padded prompts. Retain the actual sampled log probabilities through EOS."""
     decoder = model.decoder
     if count < 1 or limit < 1 or decoder.cache_seqlens is not None:
         raise ValueError("Expected positive rollout dimensions and an idle decoder")
     ids = prompt.expand(count, -1).contiguous()
+    prefix_length = ids.size(1)
     tokens = []
     scores = []
     done = torch.zeros(count, dtype=torch.bool, device=ids.device)
@@ -48,7 +49,7 @@ def cached_group(model, prompt, count, pad, eos, limit, greedy=False):
             elif index == 1:
                 decoder._extend_cache(threshold=limit, addzeros=limit)
             hidden, _, _ = model(
-                ids, None, ids.new_full((count,), ids.size(1)), step=0 if not index else len(prompt) + index - 1
+                ids, None, ids.new_full((count,), ids.size(1)), step=0 if not index else prefix_length + index - 1
             )
             logits = model.generator(hidden[:, -1]).float()
             logits[:, pad] = -torch.inf

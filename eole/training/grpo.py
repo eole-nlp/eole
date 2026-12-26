@@ -2,7 +2,7 @@
 
 import torch
 
-from eole.training.rollout import cached_group
+from eole.training.rollout import cached_group, split_examples
 from eole.training.completion import score_completions
 from eole.training.trainer_rl import RLTrainer
 from eole.utils.misc import get_autocast
@@ -17,14 +17,39 @@ def advantages(rewards, size):
     return ((groups - groups.mean(1, keepdim=True)) / scale.clamp_min(1e-8)).flatten()
 
 
+def first_success(rewards, size):
+    """Mark the first full-reward sample of each group. Groups without one stay empty."""
+    if not rewards.isfinite().all():
+        raise ValueError("Nonfinite reward")
+    hits = rewards.reshape(-1, size) >= 1
+    return (hits & (hits.cumsum(1) == 1)).float().flatten()
+
+
+def sampled_kl(current, reference, mask):
+    """Mean sampled KL per completion, averaged over all policy samples."""
+    delta = reference.detach() - current
+    penalty = (delta.expm1() - delta).masked_fill(~mask, 0)
+    return (penalty.sum(1) / mask.sum(1)).mean()
+
+
+def filtered_loss(out, selected, accepted, portion, reference=None, beta=0):
+    """Normalize imitation over accepted answers, KL over all answers."""
+    mask = out["padding_mask"]
+    nll = -out["sequence_log_probs"] / mask.sum(1)
+    loss = (nll * selected).sum() / max(accepted, 1)
+    if beta:
+        loss = loss + beta * portion * sampled_kl(out["token_log_probs"], reference, mask)
+    return loss
+
+
 def clipped_loss(current, old, mask, advantage, clip, reference=None, beta=0):
     ratio = (current - old.detach()).exp()
     weight = advantage.detach()[:, None]
     loss = -torch.minimum(ratio * weight, ratio.clamp(1 - clip, 1 + clip) * weight)
+    loss = (loss.masked_fill(~mask, 0).sum(1) / mask.sum(1)).mean()
     if beta:
-        delta = reference.detach() - current
-        loss = loss + beta * (delta.expm1() - delta)
-    return (loss.masked_fill(~mask, 0).sum(1) / mask.sum(1)).mean()
+        loss = loss + beta * sampled_kl(current, reference, mask)
+    return loss
 
 
 class GRPOTrainer(RLTrainer):
@@ -37,13 +62,21 @@ class GRPOTrainer(RLTrainer):
             return super()._generate(prompts, pad, eos)
         model = self.replica if self.replica is not None else self.model
         device = next(model.parameters()).device
-        size = self.config.rl_num_rollouts
-        rows = []
+        # Keep absolute positions independent of neighboring prompts. Restore the
+        # original order before matching rewards and behavior scores to groups.
+        buckets = {}
+        for index, prompt in enumerate(prompts):
+            buckets.setdefault(len(prompt), []).append(index)
+        rows = [None] * len(prompts)
         with torch.cuda.device(device) if device.type == "cuda" else torch.no_grad():
-            for i in range(0, len(prompts), size):
-                p = prompts[i].to(device)
-                for j in range(0, size, width):
-                    rows.extend(cached_group(model, p, min(width, size - j), pad, eos, self.config.rl_gen_max_length))
+            for indices in buckets.values():
+                for start in range(0, len(indices), width):
+                    part = indices[start : start + width]
+                    chunk = [prompts[i] for i in part]
+                    p = chunk[0] if all(x is chunk[0] for x in chunk) else torch.stack(chunk)
+                    samples = cached_group(model, p.to(device), len(chunk), pad, eos, self.config.rl_gen_max_length)
+                    for index, sample in zip(part, samples, strict=True):
+                        rows[index] = sample
         self.behavior = [lp.to(prompts[0].device) for _, lp in rows]
         return [row.to(prompts[0].device) for row, _ in rows]
 
@@ -64,11 +97,14 @@ class GRPOTrainer(RLTrainer):
         size = self.config.rl_score_batch_size
         for batch in batches:
             prompts, answers, rewards = self._rollout(batch)
-            adv = advantages(rewards, self.config.rl_num_rollouts)
+            weigh = first_success if self.config.rl_group_objective == "filtered" else advantages
+            adv = weigh(rewards, self.config.rl_num_rollouts)
             for i in range(0, len(prompts), size):
                 sl = slice(i, i + size)
                 p, a = prompts[sl], answers[sl]
-                if self.behavior is None:
+                if self.config.rl_group_objective == "filtered":
+                    old = None
+                elif self.behavior is None:
                     old = self._score(self.model, p, a)["token_log_probs"]
                 else:
                     old = torch.nn.utils.rnn.pad_sequence(self.behavior[sl], batch_first=True)
@@ -78,7 +114,7 @@ class GRPOTrainer(RLTrainer):
                     with torch.cuda.device(device) if device.type == "cuda" else torch.no_grad():
                         ref = self._score(self.reference_model, [x.to(device) for x in p], [x.to(device) for x in a])[
                             "token_log_probs"
-                        ].to(old.device)
+                        ].to(p[0].device)
                 chunks.append((p, a, rewards[sl], adv[sl], old, ref))
         return chunks
 
@@ -97,23 +133,45 @@ class GRPOTrainer(RLTrainer):
                 flat_groups=(groups.std(1, unbiased=False) == 0).float().mean().item(),
                 grpo_loss=0.0,
             )
+            filtered = self.config.rl_group_objective == "filtered"
+            local = not torch.distributed.is_initialized()
+            # All ranks still run backward, including ranks with only flat groups.
+            has_signal = bool(self.config.rl_kl_coef or self.config.rl_sft_coef)
+            if not local and not has_signal:
+                signal = torch.cat([chunk[3] for chunk in self.samples]).ne(0).any().int()
+                torch.distributed.all_reduce(signal, op=torch.distributed.ReduceOp.MAX)
+                has_signal = bool(signal)
+            if filtered:
+                accepted = sum(chunk[3].sum().item() for chunk in self.samples)
+                metrics["accepted_groups"] = accepted / len(groups)
             for prompts, answers, _, adv, old, ref in self.samples:
+                if local and not self.config.rl_kl_coef and not adv.any():
+                    continue
                 with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
                     out = self._score(self.model, prompts, answers)
-                    loss = clipped_loss(
-                        out["token_log_probs"],
-                        old,
-                        out["padding_mask"],
-                        adv,
-                        self.config.rl_clip,
-                        ref,
-                        self.config.rl_kl_coef,
-                    )
-                portion = len(prompts) / len(rewards)
+                    if filtered:
+                        loss = filtered_loss(
+                            out, adv, accepted, len(prompts) / len(rewards), ref, self.config.rl_kl_coef
+                        )
+                    else:
+                        loss = clipped_loss(
+                            out["token_log_probs"],
+                            old,
+                            out["padding_mask"],
+                            adv,
+                            self.config.rl_clip,
+                            ref,
+                            self.config.rl_kl_coef,
+                        )
+                portion = 1 if filtered else len(prompts) / len(rewards)
+                if local:
+                    has_signal = True
                 self.optim.backward(loss * portion)
                 metrics["grpo_loss"] += loss.item() * portion
+            if self.config.rl_sft_coef:
+                metrics["gold_nll"] = self._backward_gold(batches)
             stats = Statistics(
-                loss=metrics["grpo_loss"] * len(rewards),
+                loss=(metrics["grpo_loss"] + self.config.rl_sft_coef * metrics.get("gold_nll", 0.0)) * len(rewards),
                 n_sents=len(rewards),
                 n_batchs=1,
                 n_tokens=sum(len(a) for chunk in self.samples for a in chunk[1]),
@@ -124,4 +182,24 @@ class GRPOTrainer(RLTrainer):
         finally:
             self.model.train(training)
         self.gradient_synchronizer.synchronize()
-        self.optim.step()
+        if not has_signal:
+            # Keep the prompt budget fixed without applying Adam momentum or weight decay.
+            self.optim.advance_step()
+        else:
+            self.optim.step()
+
+    def _backward_gold(self, batches):
+        """Normalize over gold tokens across accumulated batches, once per prompt."""
+        examples = [split_examples(batch, self.rl_loss_compute.padding_idx) for batch in batches]
+        count = sum(len(r) for _, refs in examples for r in refs)
+        size = self.config.rl_score_batch_size
+        total = 0.0
+        for prompts, refs in examples:
+            for start in range(0, len(refs), size):
+                sl = slice(start, start + size)
+                with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
+                    out = self._score(self.model, prompts[sl], refs[sl])
+                    nll = -out["sequence_log_probs"].sum() / count
+                self.optim.backward(self.config.rl_sft_coef * nll)
+                total += nll.item()
+        return total

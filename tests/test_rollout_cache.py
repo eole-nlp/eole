@@ -54,3 +54,10 @@ def test_eval_rescoring_preserves_gradients(layer):
     x = torch.randn(2, 3, 128, device=device, requires_grad=True)
     norm(x).sum().backward()
     assert x.grad.abs().sum() > 0 and norm.weight.grad.abs().sum() > 0
+
+
+def test_left_padded_prompts_use_prefix_width_for_decode():
+    model = Policy()
+    ids = torch.tensor([[0, 0, 2], [2, 3, 4]])
+    rows = cached_group(model, ids, 2, 0, 1, 4, greedy=True)
+    assert [row.tolist() for row, _ in rows] == [[1], [2, 1]]
