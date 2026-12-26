@@ -219,7 +219,11 @@ def train_worker(
 
     preferences = getattr(context.config.training, "rl_algorithm", None) == "dpo"
     if preferences:
+        from eole.training.ordered import input_identity
+
         train_iter, valid_iter = trainer.batch_objective.datasets(context.config)
+        train_iter.identity = input_identity(context.config)
+        recovery_source = train_iter
     # Build data iterators
     if train_iter is None:
         offset, stride = data_partition(context.config.training, device_id)
@@ -320,6 +324,11 @@ def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_che
         best_step = best_checkpoint = None
         if config.training.rl_algorithm == "dpo" and trainer.earlystopper is not None:
             best_step = trainer.earlystopper.current_step_best or None
+            if trainer.model_saver.best_step is None and best_step and config.training.resume_mode == "exact":
+                previous = Path(config.training.train_from).resolve()
+                candidate = previous.parent / f"step_{best_step}"
+                if candidate.is_dir():
+                    best_checkpoint = candidate
             if trainer.model_saver.best_step is not None:
                 best_checkpoint = output / f"step_{trainer.model_saver.best_step}"
         return TrainingResult(

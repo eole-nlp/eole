@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+from eole.training.ordered import OrderedJSONL
+
 import torch
 from torch.nn import functional as F
 
@@ -18,17 +20,15 @@ def preference_loss(policy, reference, beta):
     return -F.logsigmoid(margin).sum(), margin.detach()
 
 
-class Pairs:
+class Pairs(OrderedJSONL):
     """Stream local JSONL in file order. Keep prompts identical for both answers."""
 
     def __init__(self, path, size, tokenizer, device, eos, spec, repeat, *, pad, context=None):
-        self.path = Path(path)
-        self.size = size
+        super().__init__(path, size, repeat)
         self.tok = tokenizer
         self.device = device
         self.eos = eos
         self.spec = spec
-        self.repeat = repeat
         self.pad = pad
         self.context = context
 
@@ -47,28 +47,13 @@ class Pairs:
             raise ValueError("Tokenized answers must differ")
         return [torch.tensor(ids, device=self.device) for ids in (p, c, r)]
 
-    def __iter__(self):
-        while True:
-            batch = []
-            seen = False
-            with self.path.open(encoding="utf-8") as file:
-                for number, line in enumerate(file, 1):
-                    if not line.strip():
-                        continue
-                    seen = True
-                    try:
-                        batch.append(self.encode(json.loads(line)))
-                    except (ValueError, TypeError, KeyError) as exc:
-                        raise ValueError(f"{self.path}:{number}: {exc}") from exc
-                    if len(batch) == self.size:
-                        yield dict(pairs=batch), 0
-                        batch = []
-            if not seen:
-                raise ValueError("Empty preference file")
-            if batch:
-                yield dict(pairs=batch), 0
-            if not self.repeat:
-                break
+    kind = "preference"
+
+    def record(self, line, number):
+        return self.encode(json.loads(line))
+
+    def collate(self, batch):
+        return dict(pairs=batch)
 
 
 class DPO:
