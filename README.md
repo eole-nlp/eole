@@ -247,6 +247,7 @@ Optional features install as extras:
 | `eole[train]` | Hugging Face `datasets` corpora and TensorBoard logging |
 | `eole[transforms]` | The terminology, inline tags, clean language-id, and fuzzymatch transforms |
 | `eole[ct2]` | The CTranslate2 inference backend |
+| `eole[fla]` | Gated DeltaNet GPU kernels from `fla-core==0.6.2` |
 | `eole[audio]` | Speech input with `torchcodec` |
 | `eole[ui]`, `eole[translation]`, `eole[ocr]`, `eole[rag]`, `eole[wer]`, `eole[trackio]`, `eole[nvfp4]` | Workspace, document, RAG, speech-evaluation, tracking, and NVFP4 extras |
 | `eole[all]` | Every optional extra above, including GPU-specific packages |

@@ -21,6 +21,20 @@ FAST_KERNELS = (
 )
 
 
+@pytest.mark.gpu
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA unavailable")
+def test_fla_fast_paths_loaded():
+    pytest.importorskip("fla")
+    from fla.modules.causal_conv1d import causal_conv1d_update
+    from eole.ops import fla as fla_ops
+
+    # The standalone causal-conv1d package can take precedence in eager dispatch.
+    assert fla_ops._fla_causal_conv1d_update is causal_conv1d_update
+    assert gdn_kernels._fla_rmsnorm_gated
+    assert gdn_kernels.chunk_gated_delta_rule is not None
+    assert gdn_kernels.fused_recurrent_gated_delta_rule is not None
+
+
 def new_layer():
     config = TransformerDecoderConfig(
         decoder_type="transformer",

@@ -94,7 +94,7 @@ configure the additional models.
 ## Build an image locally (optional)
 
 The default is Ubuntu 24.04 / Python 3.12, PyTorch **2.15.0+cu132**,
-CUDA **13.2.1**, FlashAttention **2.8.3**, Triton **3.9.x** (selected by PyTorch), FLA **0.6.0**, and FlashInfer
+CUDA **13.2.1**, FlashAttention **2.8.3**, Triton **3.9.x** (selected by PyTorch), FLA **0.6.2**, and FlashInfer
 **0.7.5.post1** for NVFP4 projections and FP8 KV cache. The base upgrades
 nvcc to **13.2.86**: the original CUDA 13.2.1 image has an older compiler.
 PyTorch wheels, CUDA toolkit and FlashAttention wheels must be compatible; do not
@@ -295,7 +295,7 @@ hardware before claiming a new combination is supported.
 ### RunPod deployment images
 
 Build the full Eole image from the **`0.7.4` tag** first. The image includes the
-current source, bundled CUDA ops, Torch 2.15.0, Triton 3.9.x, fla-core 0.6.2 and FlashInfer 0.7.5.post1.
+tagged source, bundled CUDA ops, Torch 2.15.0, Triton 3.9.x, fla-core 0.6.0 and FlashInfer 0.7.5.post1.
 The full-image workflow builds its matching base too; a separate base workflow
 run is unnecessary. Its **Summary** shows the full image tag for the next step.
 
