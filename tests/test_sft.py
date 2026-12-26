@@ -77,6 +77,18 @@ def test_paired_and_inference_match(tmp_path):
         transform.apply(dict(src=CHAT[:1]))
 
 
+@pytest.mark.parametrize("algorithm", ["reinforce", "grpo"])
+@pytest.mark.parametrize("limit", ["max_length", "max_completion_length"])
+def test_reward_references_must_be_complete(tmp_path, algorithm, limit):
+    transform = make_transform(tmp_path, loss_on="completion", **{limit: 2})
+    transform.full_config.training = SimpleNamespace(rl_algorithm=algorithm)
+    assert transform.apply(dict(src="question", tgt="answer"))["src_ids"][-1] == VOCAB["eos"]
+    # Dropping just EOS or cutting the answer itself both invalidate a reward reference.
+    for answer in ("answer other", "answer other answer"):
+        with pytest.raises(ValueError, match="Truncated reward reference"):
+            transform.apply(dict(src="question", tgt=answer), is_train=True)
+
+
 def test_truncation_preserves_first_answer_and_no_false_eos(tmp_path):
     transform = make_transform(tmp_path, max_length=3, max_completion_length=2)
     ex = example(transform, messages=CHAT[:3] + [dict(role="assistant", content="answer answer other")])

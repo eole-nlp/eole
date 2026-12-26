@@ -42,5 +42,7 @@ def test_dpo_config():
         TrainingConfig(**args)
     config = TrainingConfig(**args, rl_reference_model="base")
     assert config.dpo_beta == 0.1
+    with pytest.raises(ValueError, match="DPO early stopping"):
+        TrainingConfig(**args, rl_reference_model="base", early_stopping=2)
     with pytest.raises(ValueError):
         TrainingConfig(**args, rl_reference_model="base", dpo_beta=0)
