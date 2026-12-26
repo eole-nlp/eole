@@ -25,6 +25,16 @@ def reload_checkpoint(cfg, checkpoint, device=-1):
 
 @pytest.mark.parametrize("objective", ["sft", "dpo", "reinforce", "grpo"])
 def test_train_reload_validate_predict(tmp_path, objective, monkeypatch):
+    check_training(tmp_path, objective, monkeypatch, -1)
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_cuda_train_reload_validate_predict(tmp_path, monkeypatch):
+    check_training(tmp_path, "sft", monkeypatch, 0)
+
+
+def check_training(tmp_path, objective, monkeypatch, device):
     name = "decoder" if objective == "reinforce" else objective
     if objective == "sft":
         tokenizer(tmp_path)
@@ -37,8 +47,9 @@ def test_train_reload_validate_predict(tmp_path, objective, monkeypatch):
     cfg = recipe(tmp_path, name, "trained")
     if objective in ("reinforce", "grpo"):
         cfg["training"].update(rl_reward_metric="CHRF", rl_gen_max_length=4)
+    cfg["training"]["gpu_ranks"] = [] if device < 0 else [device]
     live = []
-    expected_prompt = torch.tensor([4, 6, 7, 5, 6])
+    expected_prompt = torch.tensor([4, 6, 7, 5, 6], device="cpu" if device < 0 else "cuda:0")
     weights = []
     predictions = []
     save = TrainingModelSaver._save_optimizer
@@ -57,7 +68,7 @@ def test_train_reload_validate_predict(tmp_path, objective, monkeypatch):
     monkeypatch.setattr(TrainingModelSaver, "_save_optimizer", capture)
     events = []
     result = TrainingPipeline(cfg).train(train_steps=2, on_progress=events.append)
-    context, trainer = reload_checkpoint(cfg, result.checkpoint)
+    context, trainer = reload_checkpoint(cfg, result.checkpoint, device)
     try:
         assert trainer.optim.training_step == 3
         state = trainer.optim.state_dict()["optimizer"]["state"]
@@ -70,7 +81,7 @@ def test_train_reload_validate_predict(tmp_path, objective, monkeypatch):
             key = "dpo_loss"
         else:
             valid = build_dynamic_dataset_iter(
-                context.config, context.transforms, context.vocabs, task=CorpusTask.VALID, device_id=-1
+                context.config, context.transforms, context.vocabs, task=CorpusTask.VALID, device_id=device
             )
             valid = list(valid)
             prompts, answers = split_examples(valid[0][0], 0)
