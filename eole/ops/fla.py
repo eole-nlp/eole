@@ -6,8 +6,10 @@ Model-level dispatch and pure-PyTorch fallbacks live in gated_delta_net.py.
 
 import torch
 
+from eole.ops.fla_backend import kernels
+
 try:
-    from fla.modules.convolution import causal_conv1d_update as _fla_causal_conv1d_update
+    _, _fla_causal_conv1d_update = kernels("convolution")
 
     @torch.library.custom_op("eole::_fla_causal_conv1d_update", mutates_args={"conv_state"})
     def _compiled_fla_causal_conv1d_update(
@@ -38,7 +40,7 @@ except ImportError:
     pass  # The model selects its pure-PyTorch fallback when this adapter is unavailable.
 
 try:
-    from fla.ops.gated_delta_rule import fused_recurrent_gated_delta_rule as _fla_fused_recurrent_gated_delta_rule
+    _, _fla_fused_recurrent_gated_delta_rule = kernels("delta rule")
 
     @torch.library.custom_op("eole::_fla_recurrent_gated_delta_rule", mutates_args=())
     def _compiled_fla_recurrent_gated_delta_rule(
@@ -76,7 +78,7 @@ except ImportError:
     pass  # The model selects its pure-PyTorch fallback when this adapter is unavailable.
 
 try:
-    from fla.modules.fused_norm_gate import rms_norm_gated as _fla_rms_norm_gated
+    _, _fla_rms_norm_gated = kernels("gated norm")
 
     @torch.library.custom_op("eole::_fla_rms_norm_gated", mutates_args=())
     def _compiled_fla_rms_norm_gated(

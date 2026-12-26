@@ -14,6 +14,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from eole.ops.fla_backend import kernels as fla_kernels
+
 # ---------------------------------------------------------------------------
 # Optional fast-path libraries (causal_conv1d and flash-linear-attention).
 # Both are optional; if not installed we fall back to pure-PyTorch kernels.
@@ -21,7 +23,7 @@ import torch.nn.functional as F
 try:
     from causal_conv1d import causal_conv1d_fn, causal_conv1d_update
 except ImportError:
-    # Fall back to fla.modules.convolution when the causal_conv1d package is absent
+    # Fall back to FLA convolution when the causal_conv1d package is absent
     # but fla-core is installed.  The FLA API differs in two ways:
     #   1. causal_conv1d (FLA) expects x in [B, L, D] (sequence-first) and returns
     #      (output, final_state); causal_conv1d_fn expects [B, D, L] and returns
@@ -32,8 +34,7 @@ except ImportError:
     #      with x shaped [B, D, 1] and returns just the output.
     # The wrappers below absorb those differences so the rest of the code is unchanged.
     try:
-        from fla.modules.convolution import causal_conv1d as _fla_causal_conv1d
-        from fla.modules.convolution import causal_conv1d_update as _fla_causal_conv1d_update
+        _fla_causal_conv1d, _fla_causal_conv1d_update = fla_kernels("convolution")
         from eole.ops.fla import _compiled_fla_causal_conv1d_update
 
         def causal_conv1d_fn(x, weight, bias=None, activation=None):
@@ -61,8 +62,7 @@ except ImportError:
         causal_conv1d_update = None
 
 try:
-    from fla.ops.gated_delta_rule import chunk_gated_delta_rule
-    from fla.ops.gated_delta_rule import fused_recurrent_gated_delta_rule as _fla_fused_recurrent_gated_delta_rule
+    chunk_gated_delta_rule, _fla_fused_recurrent_gated_delta_rule = fla_kernels("delta rule")
 
     # The installed FLA recurrent kernel applies GVA natively (q/k with H heads,
     # v with HV heads), so callers can skip materialising repeated Q/K.
@@ -365,7 +365,7 @@ class SigmoidRMSNormGated(nn.Module):
 # pure-PyTorch implementation that is behaviourally identical.
 
 try:
-    from fla.modules.fused_norm_gate import FusedRMSNormGated as _FLARMSNormGated
+    _FLARMSNormGated, _ = fla_kernels("gated norm")
     from eole.ops.fla import _compiled_fla_rms_norm_gated
 
     class RMSNormGated(_FLARMSNormGated):

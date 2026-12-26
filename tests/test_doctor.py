@@ -193,3 +193,37 @@ def test_require_flags_gate_on_the_requested_capabilities(monkeypatch, capsys):
     assert excinfo.value.code == 1
     problems = [line for line in capsys.readouterr().out.splitlines() if line.startswith("problem:")]
     assert problems == ["problem: --require int8 (the runtime INT8 / W8A8 kernels) is not satisfied"]
+
+
+def test_fla_diagnostics_and_requirement(monkeypatch, capsys):
+    from eole.ops import fla_backend
+
+    _cpu(monkeypatch)
+    monkeypatch.setattr(doctor.metadata, "version", lambda name: "unknown")
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: None)
+    monkeypatch.setattr(fla_backend, "probe", lambda name: (None, "missing symbol"))
+    lines, ok = doctor.fla_report(False)
+    assert not ok and "fla: missing" in lines[0]
+    assert "norm=PyTorch" in lines[1]
+    monkeypatch.setattr(doctor.importlib.util, "find_spec", lambda name: object())
+    with pytest.raises(SystemExit):
+        _run(monkeypatch, ["fla"])
+    output = capsys.readouterr().out
+    assert "installed but incompatible" in output and "gated norm (missing symbol)" in output
+    monkeypatch.setattr(fla_backend, "probe", lambda name: ((object, object), "found"))
+    _run(monkeypatch, ["fla"])
+
+
+def test_fla_legacy_alias_and_broken_install(monkeypatch):
+    from types import SimpleNamespace
+    from eole.ops import fla_backend
+
+    def load(path):
+        if path == "fla.modules.convolution":
+            return SimpleNamespace(causal_conv1d=int, causal_conv1d_update=float)
+        raise OSError("incompatible binary")
+
+    monkeypatch.setattr(fla_backend, "import_module", load)
+    assert fla_backend.probe.__wrapped__("convolution")[0] == (int, float)
+    functions, detail = fla_backend.probe.__wrapped__("gated norm")
+    assert functions is None and "incompatible binary" in detail

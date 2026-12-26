@@ -354,8 +354,14 @@ For Qwen3.5/Qwen3.8 fast gated-delta computation, install
 
 ```bash
 python -m pip install "fla-core==0.6.0"
-python -c 'from fla.ops.gated_delta_rule import chunk_gated_delta_rule, fused_recurrent_gated_delta_rule; print("FLA gated-delta interfaces loaded")'
+eole doctor --require fla
 ```
+
+The GPU checks cover the Docker pin (0.6.0) and 0.6.2. The doctor checks
+that convolution, gated normalization and gated delta rule interfaces load
+and lists the default GDN providers for the visible device. It does not
+launch kernels. CPU execution uses PyTorch even when FLA is installed.
+Use `--require cuda --require fla` to require both capabilities.
 
 Eole also supports the separate CUDA convolution package:
 

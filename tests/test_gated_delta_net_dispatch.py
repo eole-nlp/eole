@@ -344,3 +344,24 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.gpu
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+def test_fla_convolution_prefill_and_update():
+    from eole.ops.fla_backend import probe
+
+    functions, reason = probe("convolution")
+    if functions is None:
+        pytest.skip(reason)
+    prefill, update = functions
+    torch.manual_seed(17)
+    x = torch.randn(2, 8, 64, device="cuda")
+    w = torch.randn(64, 4, device="cuda")
+    y, _ = prefill(x, weight=w, activation="silu")
+    expected = F.silu(F.conv1d(F.pad(x.transpose(1, 2), (3, 0)), w[:, None], groups=64))
+    torch.testing.assert_close(y.transpose(1, 2), expected, atol=2e-5, rtol=2e-5)
+    cache = x[:, -5:-1].transpose(1, 2).contiguous()
+    value, _ = update(x[:, -1], cache, weight=w, activation="silu")
+    torch.testing.assert_close(value, expected[:, :, -1], atol=2e-5, rtol=2e-5)
+    torch.testing.assert_close(cache, x[:, -4:].transpose(1, 2))
