@@ -247,6 +247,7 @@ Optional features install as extras:
 | `eole[train]` | Hugging Face `datasets` corpora and TensorBoard logging |
 | `eole[transforms]` | The terminology, inline tags, clean language-id, and fuzzymatch transforms |
 | `eole[ct2]` | The CTranslate2 inference backend |
+| `eole[fla]` | Gated DeltaNet GPU kernels from `fla-core==0.6.2` |
 | `eole[audio]` | Speech input with `torchcodec` |
 | `eole[ui]`, `eole[translation]`, `eole[ocr]`, `eole[rag]`, `eole[wer]`, `eole[trackio]`, `eole[nvfp4]` | Workspace, document, RAG, speech-evaluation, tracking, and NVFP4 extras |
 | `eole[all]` | Every optional extra above, including GPU-specific packages |
@@ -349,12 +350,11 @@ package alone does not reproduce that environment.
 
 PyTorch selects the compatible Triton version on Linux. The default Docker
 image uses PyTorch 2.15.0 and Triton 3.9.x.
-For Qwen3.5/Qwen3.8 fast gated-delta computation, install
+For Qwen3.5/Qwen3.8 fast gated-delta computation, use the `fla` extra or install
 [FLA kernels (`fla-core`)](https://pypi.org/project/fla-core/):
 
 ```bash
-python -m pip install "fla-core==0.6.0"
-python -c 'from fla.ops.gated_delta_rule import chunk_gated_delta_rule, fused_recurrent_gated_delta_rule; print("FLA gated-delta interfaces loaded")'
+python -m pip install "fla-core==0.6.2"
 ```
 
 Eole also supports the separate CUDA convolution package:

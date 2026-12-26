@@ -16,7 +16,7 @@ RUN python -c 'import torch; print("torch==" + torch.__version__)' > /tmp/torch-
     export PIP_CONSTRAINT=/tmp/torch-constraint.txt && \
     bash /usr/local/bin/eole-install-vision && \
     python -m pip install -r requirements.opt.txt && \
-    python -m pip install 'fla-core==0.6.0' 'flashinfer-python[b12x]==0.7.5.post1' 'transformers>=5.20,<6' && \
+    python -m pip install 'fla-core==0.6.2' 'flashinfer-python[b12x]==0.7.5.post1' 'transformers>=5.20,<6' && \
     EOLE_SKIP_CUDA_BUILD=1 python -m pip install -e '.[train,transforms,ct2,audio,ui,translation,ocr,rag]' --no-build-isolation && \
     python -m pip check && \
     python -c 'import flashinfer; from flashinfer.gemm import mm_fp4' && \

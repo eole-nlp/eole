@@ -112,7 +112,7 @@ GPU. Use fresh directories. The original runs used Python 3.12 and PyTorch 2.15.
 can vary with GPU and software.
 
 ```bash
-python -m pip install -e '.[train]' 'fla-core==0.6.0'
+python -m pip install -e '.[train]' 'fla-core==0.6.2'
 source_dir=$(python - <<'PY'
 from huggingface_hub import snapshot_download
 print(snapshot_download("Qwen/Qwen3.5-0.8B-Base",

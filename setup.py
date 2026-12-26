@@ -112,6 +112,7 @@ ext_modules, cmdclass = get_ext_modules_and_cmdclass()
 # Optional dependency stacks: each extra restores one optional feature, and
 # "all" installs every stack at once, derived so it cannot drift from them.
 OPTIONAL_STACKS = {
+    "fla": ["fla-core==0.6.2"],
     "train": ["datasets", "tensorboard>=2.18.0"],
     "transforms": ["spacy", "pyahocorasick", "fasttext-wheel", "rapidfuzz"],
     "ct2": ["ctranslate2>=4,<5"],

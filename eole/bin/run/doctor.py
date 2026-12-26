@@ -89,7 +89,7 @@ def _optional_backends():
     """(module, install hint) pairs of the optional runtime backends."""
     return (
         ("flash_attn", "flash-attn"),
-        ("fla", "fla-core==0.6.0"),
+        ("fla", "fla-core==0.6.2"),
         ("causal_conv1d", "causal-conv1d"),
         ("ctranslate2", '"eole[ct2]"'),
         ("torchcodec", '"eole[audio]"'),

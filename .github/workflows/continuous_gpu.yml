@@ -115,14 +115,14 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as env:
               print(f"TORCH_CUDA_ARCH_LIST={major}.{minor}", file=env)
           PY
-          "$GPU_PYTHON" -c 'import flash_attn, fla'
+          "$GPU_PYTHON" -c 'import flash_attn'
           venv="$(mktemp -d "$RUNNER_TEMP/eole-gpu-tests.XXXXXX")"
           "$GPU_PYTHON" -m venv --system-site-packages "$venv"
           echo "TEST_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
       - name: Install this checkout and build matching native ops
         id: install
         run: |
-          "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e .
+          "$TEST_PYTHON" -m pip install --no-deps --no-build-isolation -e . 'fla-core==0.6.2'
           "$TEST_PYTHON" -m pip install pytest pytest-timeout "jiwer>=4,<5"
       - name: Run CUDA, kernel parity, and integration tests
         id: gpu_tests
