@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ $# == 1 && -f $1 ]] || { echo "Expected one CUDA wheel" >&2; exit 2; }
 wheel=$(realpath "$1")
-tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/eole-wheel.XXXXXX")
+tmp=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/eole-wheel.XXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 unset PYTHONPATH
 export PYTHONNOUSERSITE=1

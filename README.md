@@ -280,7 +280,8 @@ For 0.7.1, set `version=0.7.1` above to work around the remote index URL
 printed by that version of `eole doctor`.
 
 To validate a locally built CUDA wheel, run `bash tests/run_wheel_gpu.sh dist/*.whl`
-from the matching checkout with one wheel in `dist`. The script installs it in
+from the matching checkout with one wheel in `dist`. You need a compatible NVIDIA
+GPU and network access to download dependencies. The script installs the wheel in
 a temporary environment and runs Marlin, FLA, cached decoding and SFT checks
 outside the source tree. Set `GPU_PYTHON`, `TORCH_VERSION` and `CUDA_VERSION`
 for a different build (defaults are `python3`, `2.15.0` and `13.2.1`).
