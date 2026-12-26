@@ -44,6 +44,9 @@ jobs:
             echo "Cached CUDA rollout enabled: $GPU_REQUIRED"
             echo "Distributed checks enabled: $DISTRIBUTED_REQUIRED"
           } >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$DISTRIBUTED_REQUIRED" != "true" ]]; then
+            echo "::warning::Distributed GPU checks skipped because EOLE_DISTRIBUTED_CI is disabled."
+          fi
           if [[ "$GPU_REQUIRED" != "true" ]]; then
             echo "::warning::CUDA wheel build and verification passed. GPU smoke test skipped because EOLE_GPU_CI is disabled."
           elif [[ "$GPU_VALIDATED" != "true" ]]; then

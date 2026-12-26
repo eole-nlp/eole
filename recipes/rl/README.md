@@ -356,5 +356,7 @@ Use `bash tests/run_post_training.sh gemma3` for both vision layouts with
 Transformers 5.25.1 and torchvision 0.29.2. Use `bash tests/run_post_training.sh cuda`
 for fixed-response cache parity on a GPU. The workflow pins PyTorch 2.15.0,
 records the device and versions in the job summary and fails on skipped cases.
+The cached rollout job checks the PyTorch fallback on CUDA. It skips building
+`eole._ops` and does not install FlashAttention, so it does not cover native kernels.
 The CUDA and distributed jobs follow the repository's `EOLE_GPU_CI` and
 `EOLE_DISTRIBUTED_CI` settings.

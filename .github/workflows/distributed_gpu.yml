@@ -31,6 +31,7 @@ jobs:
        (github.event_name == 'release' || github.event.pull_request.head.repo.full_name == github.repository))
     concurrency:
       group: eole-gpu-runner
+      queue: max
       cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, gpu, multi-gpu]
     timeout-minutes: 45

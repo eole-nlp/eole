@@ -28,7 +28,12 @@ for i in range(torch.cuda.device_count()):
     print(f"- CUDA {torch.version.cuda} / {torch.cuda.get_device_name(i)}")
 PY
 report=$(mktemp)
-trap 'rm -f -- "$report"' EXIT
+cleanup() {
+    rm -f -- "$report"
+    echo '```'
+}
+trap cleanup EXIT
+echo '```text'
 python -m pytest -q -rs --disable-warnings --strict-markers --junitxml="$report" "${cases[@]}"
 python - "$report" <<'PY'
 import sys

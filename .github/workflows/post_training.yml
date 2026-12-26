@@ -10,6 +10,7 @@ on:
       - recipes/fineweb-edu-and-more/**
       - recipes/translategemma/**
       - setup.py
+      - pyproject.toml
       - .github/workflows/post_training.yml
       - .github/workflows/release.yml
 
@@ -56,6 +57,7 @@ jobs:
     runs-on: [self-hosted, linux, x64, gpu]
     concurrency:
       group: eole-gpu-runner
+      queue: max
       cancel-in-progress: false
     timeout-minutes: 30
     steps:

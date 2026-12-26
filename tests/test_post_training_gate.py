@@ -38,10 +38,20 @@ def test_train_reload_validate_predict(tmp_path, objective, monkeypatch):
     if objective in ("reinforce", "grpo"):
         cfg["training"].update(rl_reward_metric="CHRF", rl_gen_max_length=4)
     live = []
+    expected_prompt = torch.tensor([4, 6, 7, 5, 6])
+    weights = []
+    predictions = []
     save = TrainingModelSaver._save_optimizer
 
     def capture(saver):
         live.append(copy.deepcopy(saver.optim.state_dict()["optimizer"]["state"]))
+        model = saver.model
+        weights.append(copy.deepcopy(model.state_dict()))
+        training = model.training
+        try:
+            predictions.append(generate(model.eval(), expected_prompt, 0, 2, 4, greedy=True))
+        finally:
+            model.train(training)
         save(saver)
 
     monkeypatch.setattr(TrainingModelSaver, "_save_optimizer", capture)
@@ -67,12 +77,14 @@ def test_train_reload_validate_predict(tmp_path, objective, monkeypatch):
             prompt, answer = prompts[0], answers[0]
             key = "xent"
         # Independent literal IDs guard the two rendering calls and shifted EOS label.
-        assert prompt.tolist() == [4, 6, 7, 5, 6]
+        assert torch.equal(prompt, expected_prompt)
         assert answer.tolist() == [8, 2]
         stats = trainer.validate(valid).scalars()
         assert stats[key] == pytest.approx(events[-1].validation_metrics[key])
         model = trainer.model.eval()
+        torch.testing.assert_close(model.state_dict(), weights[-1], rtol=0, atol=0)
         predicted = generate(model, prompt, 0, 2, 4, greedy=True)
+        assert torch.equal(predicted, predictions[-1])
         assert 0 not in predicted and (len(predicted) == 4 or predicted[-1] == 2)
         assert 2 not in predicted[:-1]
     finally:

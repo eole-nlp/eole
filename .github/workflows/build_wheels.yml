@@ -211,6 +211,7 @@ jobs:
       validated: ${{ steps.smoke.outputs.validated }}
     concurrency:
       group: eole-gpu-runner
+      queue: max
       cancel-in-progress: false
     runs-on: [self-hosted, linux, x64, gpu]
     timeout-minutes: 45
