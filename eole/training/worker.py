@@ -222,6 +222,9 @@ def train_worker(
     if preferences:
         train_iter, valid_iter = trainer.batch_objective.datasets(context.config)
     elif ordered:
+        if train_iter is not None or valid_iter is not None:
+            raise ValueError("Ordered conversations cannot use custom iterators")
+
         from eole.training.ordered_prompts import ordered_prompts
 
         train_iter, valid_iter = ordered_prompts(context, trainer.model)
@@ -273,7 +276,9 @@ def prepare_trainer(config: TrainConfig, device_id: int):
     initializer = TrainingInitializer(config)
     context = initializer.initialize()
 
-    configure_cuda_backends()
+    # CUDA backend flags also affect CPU attention in subsequent calls.
+    if device_id >= 0 and torch.cuda.is_available():
+        configure_cuda_backends()
 
     # Configure validation transforms
     ValidationConfigurer.configure_validation_transforms(context.config)

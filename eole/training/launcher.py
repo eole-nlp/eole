@@ -17,6 +17,8 @@ def validate_training(config: TrainConfig):
     if running.comet_data is not None:
         if running.world_size != 1 or len(running.gpu_ranks) > 1:
             raise ValueError("COMET feature extraction and export require one process")
+        if running.rl_ordered_stream:
+            raise ValueError("COMET training does not support rl_ordered_stream")
         if not running.train_from or not running.model_path:
             raise ValueError("COMET training requires training.train_from and training.model_path")
         if running.compute_dtype != torch.float16 or running.save_format != "safetensors":

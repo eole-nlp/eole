@@ -1,4 +1,4 @@
-"""Opt-in sequential SFT conversations for reproducible GRPO collections."""
+"""Opt-in sequential SFT conversations for reproducible decoder training."""
 
 import json
 
@@ -15,7 +15,7 @@ class OrderedPrompts(OrderedJSONL):
         running = config.training
         spec = config.data[name]
         if spec.path_tgt or (spec.transforms or config.transforms) != ["sft_tokenize"]:
-            raise ValueError("Ordered GRPO requires JSONL conversations with only sft_tokenize")
+            raise ValueError("Ordered training requires JSONL conversations with only sft_tokenize")
         train = name == "train"
         super().__init__(
             spec.path_src, running.batch_size if train else running.valid_batch_size, train and not running.single_pass
@@ -38,9 +38,11 @@ class OrderedPrompts(OrderedJSONL):
 
 
 def ordered_prompts(context, model):
+    if not model.is_decoder_only:
+        raise ValueError("Ordered conversations require a decoder-only model")
     data = context.config.data
     if "train" not in data or set(data) - {"train", "valid"}:
-        raise ValueError("Ordered GRPO requires train and optional valid files")
+        raise ValueError("Ordered training requires train and optional valid files")
     device = next(model.parameters()).device
     return OrderedPrompts(context, "train", device), (
         OrderedPrompts(context, "valid", device) if "valid" in data else None
