@@ -1,4 +1,4 @@
-"""Restart before a partial batch and accumulate across the epoch boundary."""
+"""Resume before and after the partial batch at the end of an epoch."""
 
 import json
 
@@ -11,7 +11,8 @@ from tests.recovery_utils import assert_same_checkpoint, base_model, recipe
 
 
 @pytest.mark.parametrize("name", ["sft", "decoder"])
-def test_conversation_resume(tmp_path, name, monkeypatch):
+@pytest.mark.parametrize("stop_step", [1, 3])
+def test_conversation_resume(tmp_path, name, stop_step, monkeypatch):
     base_model(tmp_path)
     (tmp_path / f"{name}.jsonl").write_text(
         "".join(
@@ -51,13 +52,13 @@ def test_conversation_resume(tmp_path, name, monkeypatch):
     monkeypatch.setattr(RLTrainer, "_rollout", sample)
     full = pipeline("full").train(train_steps=4)
     expected_rows, expected_samples = rows.copy(), samples.copy()
-    assert rows[:4] == [[0, 1], [2, 3], [4], [0, 1]]
+    assert rows == [[0, 1], [2, 3], [4], [0, 1], [2, 3], [4], [0, 1], [2, 3]]
     if name == "decoder":
         assert samples
     rows.clear()
     samples.clear()
     split = pipeline("split")
-    partial = split.train(train_steps=1)
+    partial = split.train(train_steps=stop_step)
     actual = split.resume(partial.checkpoint, mode="exact", train_steps=4)
     assert rows == expected_rows
     assert samples == expected_samples

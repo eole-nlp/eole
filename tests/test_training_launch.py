@@ -68,6 +68,14 @@ def test_device_count_and_comet_checks(monkeypatch):
         launcher.validate_training(config)
 
 
+def test_comet_rejects_ordered_stream():
+    config = job(1, [])
+    config.training.comet_data = "features"
+    config.training.rl_ordered_stream = True
+    with pytest.raises(ValueError, match="COMET.*rl_ordered_stream"):
+        launcher.validate_training(config)
+
+
 @pytest.mark.parametrize("ranks,device", [([], -1), ([0], 0)])
 def test_single_worker_launcher(ranks, device, monkeypatch):
     config = job(1, ranks)
