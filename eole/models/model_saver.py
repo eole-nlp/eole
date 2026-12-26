@@ -128,6 +128,7 @@ class TrainingModelSaver(ModelSaverBase):
         self.optim = optim
         self.last_saved_step = None
         self.best_step = None
+        self.recovery_state = None
         self.keep_checkpoint = keep_checkpoint
         self.save_format = save_format
         self.device_id = device_id
@@ -340,6 +341,8 @@ class TrainingModelSaver(ModelSaverBase):
                 self._save_transforms_artifacts()
                 self._save_vocab()
                 self._save_config()
+                if self.recovery_state is not None:
+                    (checkpoint / "recovery.json").write_text(json.dumps(self.recovery_state(step)))
                 checkpoint.rename(destination)
                 try:
                     self._publish(staging, destination)

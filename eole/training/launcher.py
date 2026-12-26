@@ -10,6 +10,10 @@ from eole.utils.misc import set_random_seed
 
 def validate_training(config: TrainConfig):
     running = config.training
+    if running.resume_mode == "exact" and (
+        not running.train_from or running.reset_optim != "none" or running.world_size != 1 or running.comet_data
+    ):
+        raise ValueError("Exact resume requires one native worker, train_from and reset_optim=none")
     if running.comet_data is not None:
         if running.world_size != 1 or len(running.gpu_ranks) > 1:
             raise ValueError("COMET feature extraction and export require one process")

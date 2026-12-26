@@ -152,3 +152,13 @@ def test_dpo_stops_after_tie_and_regression(saver, tmp_path):
     assert result.best_checkpoint == tmp_path / "step_2" and result.best_checkpoint.is_dir()
     assert result.checkpoint == tmp_path / "step_4" and result.checkpoint.is_dir()
     assert [event.validation_metrics["dpo_loss"] for event in progress] == losses[:4]
+
+
+def test_recovery_failure_leaves_previous_state(saver, tmp_path):
+    saver.recovery_state = lambda step: {"step": step}
+    saver.save(1)
+    with patch.object(saver, "recovery_state", side_effect=OSError("interrupted")), pytest.raises(OSError):
+        saver.save(2)
+    assert (tmp_path / "recovery.json").resolve() == tmp_path / "step_1/recovery.json"
+    assert (tmp_path / "optimizer.pt").resolve() == tmp_path / "step_1/optimizer.pt"
+    assert not (tmp_path / "step_2").exists()

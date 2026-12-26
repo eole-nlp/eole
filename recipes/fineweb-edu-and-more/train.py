@@ -7,7 +7,6 @@ import math
 import random
 from pathlib import Path
 
-import numpy as np
 import torch
 import yaml
 from tokenizers import Tokenizer
@@ -15,30 +14,11 @@ from tokenizers import Tokenizer
 from eole.config.run import TrainConfig
 from eole.training.launcher import validate_training
 from eole.training.worker import train_worker
+from eole.training.recovery import capture_rng, restore_rng
 from prep_tokenizer_vocab import REVISIONS, streams, build_vocab_tokens
 from packed_validation import validation_sets
 
 TARGETS = 7_000_000_000
-
-
-def capture_rng():
-    # Keep the sidecar JSON-only, including the NumPy Gaussian cache.
-    algorithm, keys, index, cached, value = np.random.get_state()
-    return dict(
-        python=random.getstate(),
-        numpy=[algorithm, keys.tolist(), index, cached, value],
-        torch=torch.get_rng_state().tolist(),
-        cuda=torch.cuda.get_rng_state().tolist() if torch.cuda.is_initialized() else None,
-    )
-
-
-def restore_rng(state):
-    version, keys, cached = state["python"]
-    random.setstate((version, tuple(keys), cached))
-    np.random.set_state(tuple(state["numpy"]))
-    torch.set_rng_state(torch.tensor(state["torch"], dtype=torch.uint8))
-    if state["cuda"] is not None:
-        torch.cuda.set_rng_state(torch.tensor(state["cuda"], dtype=torch.uint8))
 
 
 class PackedStream:
@@ -65,31 +45,42 @@ class PackedStream:
         ]
         if resume:
             state = json.loads((resume.parent / f"{resume.name}.stream.json").read_text())
-            if state.get("revisions", REVISIONS) != REVISIONS:
-                raise ValueError("Restore the original dataset revisions")
-            if state["tokenizer"] != self.signature:
-                raise ValueError("Restore the original tokenizer before resuming")
-            if state.get("mixture", self.mixture) != self.mixture:
-                raise ValueError("Restore the original data sources, weights, order and seed")
-            self.rng = state.get("rng")
-            for (dataset, _, _), cursor in zip(self.sources, state["sources"], strict=True):
-                dataset.load_state_dict(cursor)
-            # HF applies load_state_dict lazily on the first read.
-            self.restored_cursors = state["sources"]
-            self.pending = state["pending"]
-            self.position = state["position"]
+            self.load_state_dict(state)
+        else:
+            self._open_rows()
+
+    def load_state_dict(self, state):
+        if state.get("revisions", REVISIONS) != REVISIONS:
+            raise ValueError("Restore the original dataset revisions")
+        if state["tokenizer"] != self.signature:
+            raise ValueError("Restore the original tokenizer before resuming")
+        if state.get("mixture", self.mixture) != self.mixture:
+            raise ValueError("Restore the original data sources, weights, order and seed")
+        self.rng = state.get("rng")
+        for (dataset, _, _), cursor in zip(self.sources, state["sources"], strict=True):
+            dataset.load_state_dict(cursor)
+        # HF applies load_state_dict lazily on the first read.
+        self.restored_cursors = state["sources"]
+        self.pending = state["pending"]
+        self.position = state["position"]
+        self._open_rows()
+
+    def _open_rows(self):
         self.rows = [(iter(dataset), field, weight) for dataset, field, weight in self.sources]
 
-    def save(self, path):
-        state = dict(
+    def state_dict(self):
+        return dict(
             tokenizer=self.signature,
             revisions=REVISIONS,
             mixture=self.mixture,
-            rng=self.rng or capture_rng(),
             pending=self.pending,
             position=self.position,
             sources=self.restored_cursors or [dataset.state_dict() for dataset, _, _ in self.sources],
         )
+
+    def save(self, path):
+        # Compatibility with the original standalone stream format.
+        state = dict(self.state_dict(), rng=self.rng or capture_rng())
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(state))
         tmp.replace(path)
@@ -143,7 +134,10 @@ def main():
     config = TrainConfig(**raw)
     training = config.training
     root = Path(training.model_path)
+    exact = args.resume and (args.resume / "recovery.json").is_file()
     if args.resume:
+        if exact:
+            training.resume_mode = "exact"
         training.train_from = str(args.resume.resolve())
     elif root.exists():
         raise FileExistsError(f"Use --resume or choose a fresh model directory: {root}")
@@ -155,8 +149,8 @@ def main():
     if math.ceil(TARGETS / per_step) != training.train_steps:
         raise ValueError("Set train_steps to match the packed target budget")
     validation = validation_sets(raw)
-    stream = PackedStream(raw, args.resume)
-    if args.resume and args.resume.name != f"step_{stream.position // per_step}":
+    stream = PackedStream(raw, None if exact else args.resume)
+    if args.resume and not exact and args.resume.name != f"step_{stream.position // per_step}":
         raise ValueError("Stream position does not match the checkpoint step")
     if stream.position % per_step:
         raise ValueError("Expected a complete optimizer step before resuming")
@@ -169,9 +163,6 @@ def main():
                 f"Step {event.step} completed {stream.position:,} / {TARGETS:,} targets",
                 flush=True,
             )
-        if event.step % training.save_checkpoint_steps == 0 or stream.position == TARGETS:
-            root.mkdir(parents=True, exist_ok=True)
-            stream.save(root / f"step_{event.step}.stream.json")
 
     try:
         result = train_worker(
@@ -180,6 +171,7 @@ def main():
             on_progress=progress,
             train_iter=stream.batches(length, TARGETS, training.batch_size, per_step),
             valid_iter=validation,
+            recovery_source=stream,
         )
     finally:
         for rows, _, _ in stream.rows:

@@ -86,6 +86,9 @@ class OptimizerConfig(Config):
         default="none", description="Custom decay method to use."
     )
     warmup_steps: int = Field(default=4000, description="Number of warmup steps for custom decay.")
+    resume_mode: Literal["restart", "exact"] = Field(
+        default="restart", description="Restart data iteration or restore a committed cursor and random state."
+    )
     reset_optim: Literal["none", "all", "states", "keep_states"] = Field(
         default="none", description="Optimization resetter when using train_from."
     )  # note: this is validated against update_vocab in TrainingConfig
