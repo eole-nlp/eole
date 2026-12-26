@@ -29,7 +29,7 @@ class FakeModel:
     def get_model_limits(self):
         return 128, 1024
 
-    def count_tokens(self, text):
+    def count_tokens(self, text, *, is_chat_prompt=False):
         return len(text.split())
 
     def apply_chat_template(self, messages, **kwargs):
@@ -74,6 +74,50 @@ class TestResponsesAPI(unittest.TestCase):
         self.assertEqual(deltas, ["Hello ", "world"])
         self.assertEqual(events[-1]["response"]["output"][0]["content"][0]["text"], "".join(deltas))
         self.assertEqual(self.post().json()["output"][0]["content"][0]["text"], "".join(deltas))
+
+    def test_sft_stream_counts_json_output_as_text(self):
+        from eole.server.model import Model
+        from tests.test_sft import make_transform
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+
+        with TemporaryDirectory() as directory:
+            transform = make_transform(Path(directory))
+        model = Model()
+        model.config = SimpleNamespace(transforms=["sft_tokenize"], chat_template=None)
+        model.loaded = True
+        model.engine = SimpleNamespace(transform_pipe=SimpleNamespace(transforms=[transform]))
+        self.model.apply_chat_template = model.apply_chat_template
+        self.model.count_tokens = model.count_tokens
+        for output in ('{"messages": []}', '{"messages": ["hi"]}'):
+            self.model.chunks = [output]
+            event = self.events()[-1]
+            self.assertEqual(event["type"], "response.completed")
+            self.assertEqual(event["response"]["usage"]["output_tokens"], len(transform.tokenize_string(output)[0]))
+
+    def test_invalid_sft_chat_returns_400_before_streaming(self):
+        from eole.server.model import Model
+
+        model = Model()
+        model.config = SimpleNamespace(transforms=["sft_tokenize"], chat_template=None)
+        self.model.apply_chat_template = model.apply_chat_template
+        user = {"role": "user", "content": "hello"}
+        response = self.post(input=[user, user], stream=True)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("alternating", response.text)
+
+    def test_stream_uses_reported_output_count_even_when_zero(self):
+        self.model.chunks = ['{"messages": []}']
+        self.model.stats = {"output_tokens": 0}
+
+        def count_prompt(text, *, is_chat_prompt=False):
+            self.assertTrue(is_chat_prompt)
+            return 1
+
+        self.model.count_tokens = count_prompt
+        event = self.events()[-1]
+        self.assertEqual(event["type"], "response.completed")
+        self.assertEqual(event["response"]["usage"]["output_tokens"], 0)
 
     def test_decode_metrics_are_opt_in_and_use_server_token_times(self):
         self.model.stats = dict(output_tokens=7, stream_first_token_time=100.0, stream_last_token_time=102.0)

@@ -498,7 +498,7 @@ class Model(object):
         max_input_tokens = max(0, context_length - max_tokens)
         return max_tokens, max_input_tokens
 
-    def count_tokens(self, text: str) -> int:
+    def count_tokens(self, text: str, *, is_chat_prompt: bool = False) -> int:
         """
         Count the number of tokens in *text* using the model's tokenizer.
 
@@ -509,6 +509,7 @@ class Model(object):
 
         Args:
             text (str): The text to tokenize.
+            is_chat_prompt: Apply conversation formatting to rendered SFT prompts.
 
         Returns:
             int: Token count.
@@ -522,14 +523,8 @@ class Model(object):
         transform_pipe = getattr(self.engine, "transform_pipe", None)
         if transform_pipe is not None:
             for transform in getattr(transform_pipe, "transforms", []):
-                if isinstance(transform, SFTTokenizer):
-                    # Output text also comes through here. Only transform conversation records.
-                    try:
-                        record = json.loads(text)
-                    except ValueError:
-                        record = None
-                    if isinstance(record, dict) and "messages" in record:
-                        return len(transform.apply({"src": record, "cid": "infer"})["src_ids"])
+                if is_chat_prompt and isinstance(transform, SFTTokenizer):
+                    return len(transform.apply({"src": text, "cid": "infer"})["src_ids"])
                 if isinstance(transform, HuggingfaceTokenizer):
                     return len(transform.tokenize_string(text, side="src")[0])
                 if isinstance(transform, TokenizerTransform):

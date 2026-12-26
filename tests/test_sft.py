@@ -216,4 +216,6 @@ def test_served_conversation_matches_training_prefix(tmp_path):
     assert training["src_ids"] == prompt["src_ids"] + [6, 5]
     model.loaded = True
     model.engine = SimpleNamespace(transform_pipe=SimpleNamespace(transforms=[transform]))
-    assert model.count_tokens(served) == len(prompt["src_ids"])
+    assert model.count_tokens(served, is_chat_prompt=True) == len(prompt["src_ids"])
+    for output in ('{"messages": []}', '{"messages": ["hi"]}', served):
+        assert model.count_tokens(output) == len(transform.tokenize_string(output)[0])

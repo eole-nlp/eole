@@ -128,8 +128,8 @@ class PredictConfig(
     LoggingConfig,
     MiscConfig,
 ):
-    bos_token: str | None = None
-    eos_token: str | None = None
+    bos_token: str | None = Field(default=None, description="Beginning-of-sequence token supplied to chat templates.")
+    eos_token: str | None = Field(default=None, description="End-of-sequence token supplied to chat templates.")
     transforms: List[str] | None = Field(default=[], description="Transforms applied to the input before decoding.")
     transforms_configs: NestedAllTransformsConfig | None = Field(
         default_factory=NestedAllTransformsConfig,

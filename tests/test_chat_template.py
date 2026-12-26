@@ -62,3 +62,23 @@ def test_chat_special_tokens(tmp_path):
     transform.warm_up({"specials": vars(config)})
     assert transform.tokenize_string(text)[0] == [0, 2, 1, 3]
     assert transform.tokenize_string("a")[0] == [0, 2]
+
+
+def test_onmt_chat_bos_is_a_single_decoder_start():
+    from eole.constants import ModelType
+    from eole.inputters.text_utils import Numericalizer
+    from eole.transforms.tokenize import ONMTTokenizerConfig, ONMTTokenizerTransform
+
+    config = SimpleNamespace(
+        seed=0, share_vocab=True, transforms_configs=SimpleNamespace(onmt_tokenize=ONMTTokenizerConfig())
+    )
+    vocabs = dict(
+        src=SimpleNamespace(tokens_to_ids={"<s>": 1, "a": 2}), specials={"bos_token": "<s>"}, decoder_start_token="<s>"
+    )
+    transform = ONMTTokenizerTransform(config)
+    transform.warm_up(vocabs)
+    text = render("{{ bos_token }}{{ messages[0].content }}", config=SimpleNamespace(bos_token="<s>"))
+    tokens = transform._tokenize(text)
+    assert tokens == ["<s>", "a"]
+    ids = [vocabs["src"].tokens_to_ids[t] for t in tokens]
+    assert Numericalizer(vocabs, ModelType.DECODER)._add_decoder_start_token(ids) == [1, 2]

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fastapi import HTTPException
+from jinja2.exceptions import TemplateError
 
 from eole.server.model import Model, QueuedRequest
 
@@ -36,6 +37,24 @@ class BatchCancellationTests(unittest.IsolatedAsyncioTestCase):
         retry = await asyncio.wait_for(model.request_queue.get(), 1)
         retry.future.set_result("ok")
         self.assertEqual(await task, "ok")
+
+    async def test_invalid_sft_chat_does_not_fail_neighbour(self):
+        model = Model(model_id="test")
+        model.config = SimpleNamespace(transforms=["sft_tokenize"], chat_template=None)
+        user = {"role": "user", "content": "hello"}
+        bad, good = self.request([user, user]), self.request([user])
+        bad.is_chat = good.is_chat = True
+        with ThreadPoolExecutor(1) as pool:
+
+            def infer(inputs, settings):
+                self.assertEqual(inputs, [model.apply_chat_template([user])])
+                return [[0]], None, [["ok"]]
+
+            model.engine = SimpleNamespace(_thread_pool=pool, infer_list=infer)
+            await model._process_batch([bad, good])
+        with self.assertRaisesRegex(TemplateError, "alternating"):
+            await bad.future
+        self.assertEqual(await good.future, ([[0]], [["ok"]]))
 
     async def test_cancelled_queued_request_is_not_dispatched(self):
         model = Model(model_id="test")

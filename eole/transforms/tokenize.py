@@ -167,16 +167,15 @@ class TokenizerTransform(Transform):
     def _tokenize(self, sentence, side="src", is_train=False, preserve_trailing_space=True):
         """Tokenize a list of words."""
         assert isinstance(sentence, str), "Tokenizers input need to be a string"
-        # This method embeds a custom logic to correctly handle certain placeholders
-        # in case the tokenizer doesn't preserve them.
-        # We need to split sentence on EOS and mapped_tokens
-        # to make sure sentencepiece add a joiner just after special tokens
-        if getattr(self, "mapped_tokens", None) is not None:
-            delim_list = [mapped_toks[0] for mapped_toks in self.mapped_tokens] + [self.eos_token]
-        else:
-            delim_list = [self.eos_token]
+        # Keep template special tokens intact so the numericalizer can
+        # recognize an existing decoder start token.
+        delim_list = [src for src, _ in (getattr(self, "mapped_tokens", None) or [])]
+        if self.eos_token:
+            delim_list.append(self.eos_token)
+        if side == "src" and getattr(self, "bos_token", None):
+            delim_list.append(self.bos_token)
         pattern = f"({'|'.join(map(re.escape, delim_list))})"
-        sent_list = re.split(pattern, sentence)
+        sent_list = re.split(pattern, sentence) if delim_list else [sentence]
         # remove empty elements
         sent_list = [item for item in sent_list if item]
 
@@ -447,7 +446,10 @@ class ONMTTokenizerTransform(TokenizerTransform):
 
     def warm_up(self, vocabs=None):
         """Initialize Tokenizer models."""
-        super().warm_up(None)
+        super().warm_up(vocabs)
+        self.bos_token = (vocabs or {}).get("specials", {}).get("bos_token") or getattr(
+            self.full_config, "bos_token", None
+        )
         import pyonmttok
 
         src_subword_kwargs = self._get_subword_kwargs(side="src")

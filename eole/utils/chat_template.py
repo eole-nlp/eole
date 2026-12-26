@@ -89,9 +89,18 @@ def render_chat_template(
 
     if "sft_tokenize" in (getattr(config, "transforms", None) or []):
         # The transform owns role headers, turn boundaries and tokenization.
-        if tools or tool_choice not in (None, "none"):
+        if tools or tool_choice not in (None, "none", "auto"):
             raise TemplateError("sft_tokenize does not support tool calls")
-        return json.dumps({"messages": _normalize_developer_role(inputs, "")}, ensure_ascii=False)
+        from eole.transforms.sft import validate_sft_messages
+
+        if not isinstance(inputs, list) or not all(isinstance(m, dict) for m in inputs):
+            raise TemplateError("Expected a list of message objects")
+        messages = _normalize_developer_role(inputs, "")
+        try:
+            validate_sft_messages(messages, infer=True)
+        except (KeyError, ValueError) as exc:
+            raise TemplateError(str(exc)) from exc
+        return json.dumps({"messages": messages}, ensure_ascii=False)
 
     if chat_template is None:
         # Fall back to a standalone chat_template.jinja file in the model

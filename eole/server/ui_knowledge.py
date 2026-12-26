@@ -501,7 +501,8 @@ class KnowledgeRoutes:
                         while (
                             sources
                             and input_limit
-                            and model.count_tokens(prompt) + request.max_tokens > input_limit + limit
+                            and model.count_tokens(prompt, is_chat_prompt=True) + request.max_tokens
+                            > input_limit + limit
                         ):
                             sources.pop()
                             prompt = build_prompt(model, request, sources)

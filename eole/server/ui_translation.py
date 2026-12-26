@@ -167,7 +167,7 @@ class TranslationRoutes:
                         )
                         value = ""
                         async for item in self.workspace.generate(
-                            model, prompt, self._settings(model, request, raw), cancel, row
+                            model, prompt, self._settings(model, request, raw), cancel, row, is_chat_prompt=not raw
                         ):
                             if item["type"] == "stats":
                                 stats = item["stats"]

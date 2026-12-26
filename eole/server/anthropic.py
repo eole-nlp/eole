@@ -372,7 +372,7 @@ class AnthropicRoutes:
             tools=template_tools,
             tool_choice=template_tool_choice,
         )
-        input_tokens = model_obj.count_tokens(chat_input)
+        input_tokens = model_obj.count_tokens(chat_input, is_chat_prompt=True)
         return {"input_tokens": input_tokens}
 
     async def anthropic_messages(self, request: AnthropicMessagesRequest):
@@ -466,7 +466,7 @@ class AnthropicRoutes:
             # ----------------------------------------------------------------
             _max_tokens, _max_input_tokens = model_obj.get_model_limits()
             if _max_input_tokens > 0:
-                input_token_count = model_obj.count_tokens(chat_input)
+                input_token_count = model_obj.count_tokens(chat_input, is_chat_prompt=True)
                 if input_token_count > _max_input_tokens:
                     return JSONResponse(
                         status_code=400,
