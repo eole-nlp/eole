@@ -75,6 +75,7 @@ def test_dpo_requires_validation_only_for_selection(tmp_path):
 
     objective = object.__new__(DPO)
     objective.tokenizer, objective.device, objective.eos = None, "cpu", 2
+    objective.pad = 0
     data = {"train": SimpleNamespace(path_src=tmp_path / "train", path_tgt=None)}
     cfg = SimpleNamespace(
         data=data,
