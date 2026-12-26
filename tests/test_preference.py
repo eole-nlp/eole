@@ -26,7 +26,7 @@ def test_pair_boundaries_and_partial_batch(tmp_path):
     file = tmp_path / "pairs.jsonl"
     file.write_text('{"prompt":"Q","chosen":"Y","rejected":"N"}\n' * 3)
     spec = SimpleNamespace(max_completion_length=2, max_length=3)
-    pairs = Pairs(file, 2, tok, "cpu", 5, spec, False)
+    pairs = Pairs(file, 2, tok, "cpu", 5, spec, False, pad=0)
     for _ in range(2):
         batches = [b["pairs"] for b, _ in pairs]
         assert list(map(len, batches)) == [2, 1]

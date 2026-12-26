@@ -10,6 +10,7 @@ import torch
 from sacrebleu import corpus_chrf
 from tokenizers import Tokenizer
 
+from eole.inputters.decoder_text import check_context, decoder_context, encode_prompt, prepare_tokenizer
 from eole.inputters.inputter import dict_to_vocabs
 from eole.models.model_saver import get_metadata
 from eole.models.registry import get_model_class
@@ -21,11 +22,10 @@ def load(path, tok):
     metadata = get_metadata(str(path))
     config = metadata["config"]
     vocabs = dict_to_vocabs(metadata["vocab"])
-    if vocabs["src"].tokens_to_ids != tok.get_vocab():
-        raise ValueError("Use the original tokenizer for every checkpoint")
+    pad, eos = prepare_tokenizer(tok, vocabs["specials"], vocabs)
     config.training.train_from = str(path)
     model = get_model_class(config.model).for_training(config.model, vocabs, config.training, metadata, device_id=0)
-    return model.requires_grad_(False).eval()
+    return model.requires_grad_(False).eval(), pad, eos, decoder_context(config)
 
 
 def summarize(rows):
@@ -41,13 +41,16 @@ def summarize(rows):
 
 @torch.no_grad()
 def evaluate(model, reference, tok, examples, seed, limit, greedy):
-    pad, eos = (tok.token_to_id(t) for t in ("<|pad|>", "<|endoftext|>"))
+    model, pad, eos, context = model
+    reference, ref_pad, ref_eos, ref_context = reference
+    if (pad, eos) != (ref_pad, ref_eos):
+        raise ValueError("Reference padding or EOS mismatch")
     rows = []
     for i, example in enumerate(examples):
         torch.manual_seed(seed + i)
-        ids = tok.encode("user: " + example["prompt"] + "\n", add_special_tokens=False).ids
-        ids += tok.encode("assistant:", add_special_tokens=False).ids
-        prompt = torch.tensor(ids, device="cuda")
+        ids = encode_prompt(tok, example["prompt"], pad, eos)
+        check_context(len(ids), limit, context, ref_context)
+        prompt = torch.tensor(ids, device=next(model.parameters()).device)
         answer = generate(model, prompt, pad, eos, limit, greedy)
         out = score_completions(model, [prompt], [answer], pad, entropy=True, exclude_pad=True)
         ref = score_completions(reference, [prompt], [answer], pad, exclude_pad=True)
@@ -77,9 +80,6 @@ def main():
     parser.add_argument("--limit", type=int, default=16)
     args = parser.parse_args()
     tok = Tokenizer.from_file(str(args.tokenizer))
-    tok.no_truncation()
-    tok.no_padding()
-    tok.encode_special_tokens = True
     examples = [json.loads(line) for line in args.data.read_text().splitlines() if line.strip()]
     if not examples:
         parser.error("Empty evaluation data")

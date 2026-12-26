@@ -6,6 +6,7 @@ from pathlib import Path
 import torch
 from torch.nn import functional as F
 
+from eole.inputters.decoder_text import check_context, decoder_context, encode_prompt, encode_text
 from eole.training.completion import score_completions
 from eole.utils.statistics import Statistics
 from eole.utils.logging import logger
@@ -20,7 +21,7 @@ def preference_loss(policy, reference, beta):
 class Pairs:
     """Stream local JSONL in file order. Keep prompts identical for both answers."""
 
-    def __init__(self, path, size, tokenizer, device, eos, spec, repeat):
+    def __init__(self, path, size, tokenizer, device, eos, spec, repeat, *, pad, context=None):
         self.path = Path(path)
         self.size = size
         self.tok = tokenizer
@@ -28,22 +29,20 @@ class Pairs:
         self.eos = eos
         self.spec = spec
         self.repeat = repeat
+        self.pad = pad
+        self.context = context
 
     def encode(self, row):
         prompt, chosen, rejected = (row[k] for k in ("prompt", "chosen", "rejected"))
         if not all(isinstance(x, str) and x.strip() for x in (prompt, chosen, rejected)) or chosen == rejected:
             raise ValueError("Expected a prompt and two different nonempty answers")
 
-        def encode(text):
-            return self.tok.encode(text, add_special_tokens=False).ids
-
-        p = encode(f"user: {prompt}\n") + encode("assistant:")
-        c, r = encode(chosen) + [self.eos], encode(rejected) + [self.eos]
+        p = encode_prompt(self.tok, prompt, self.pad, self.eos)
+        c, r = (encode_text(self.tok, text, self.pad, self.eos) + [self.eos] for text in (chosen, rejected))
         width = max(len(c), len(r))
-        if (self.spec.max_completion_length and width > self.spec.max_completion_length) or (
-            self.spec.max_length and len(p) + width - 1 > self.spec.max_length
-        ):
-            raise ValueError("Preference pair exceeds configured context or completion limit")
+        if self.spec.max_completion_length and width > self.spec.max_completion_length:
+            raise ValueError("Preference pair exceeds configured completion limit")
+        check_context(len(p), width, self.spec.max_length, self.context)
         if c == r:
             raise ValueError("Tokenized answers must differ")
         return [torch.tensor(ids, device=self.device) for ids in (p, c, r)]
@@ -53,11 +52,14 @@ class Pairs:
             batch = []
             seen = False
             with self.path.open(encoding="utf-8") as file:
-                for line in file:
+                for number, line in enumerate(file, 1):
                     if not line.strip():
                         continue
                     seen = True
-                    batch.append(self.encode(json.loads(line)))
+                    try:
+                        batch.append(self.encode(json.loads(line)))
+                    except (ValueError, TypeError, KeyError) as exc:
+                        raise ValueError(f"{self.path}:{number}: {exc}") from exc
                     if len(batch) == self.size:
                         yield dict(pairs=batch), 0
                         batch = []
@@ -77,9 +79,6 @@ class DPO:
         self.eos = vocabs["tgt"][vocabs["specials"]["eos_token"]]
         self.tokenizer = tokenizer
         self.device = next(model.parameters()).device
-        tokenizer.no_padding()
-        tokenizer.no_truncation()
-        tokenizer.encode_special_tokens = True
 
     def datasets(self, config):
         if set(config.data) - {"train", "valid"} or "train" not in config.data:
@@ -105,6 +104,8 @@ class DPO:
                 self.eos,
                 config.transforms_configs.sft_tokenize,
                 name == "train" and not config.training.single_pass,
+                pad=self.pad,
+                context=decoder_context(config),
             )
 
         return pairs("train"), pairs("valid") if "valid" in config.data else None

@@ -792,7 +792,10 @@ def _build_rl_trainer(
             running_config.rl_gen_temperature != 1 or running_config.rl_gen_top_k or running_config.rl_gen_top_p
         ):
             raise ValueError("Decoder REINFORCE requires unfiltered unit-temperature sampling")
+        from eole.inputters.decoder_text import prepare_tokenizer
+
         tokenizer = Tokenizer.from_file(spec.path)
+        special_ids = prepare_tokenizer(tokenizer, vocabs["specials"], vocabs)
     if n_gpu > 1:
         raise ValueError("Use one device for post-training")
     reference_model = None
@@ -804,6 +807,8 @@ def _build_rl_trainer(
         ref_vocab = dict_to_vocabs(_ref_meta["vocab"])
         if any(ref_vocab[k].tokens_to_ids != vocabs[k].tokens_to_ids for k in ("src", "tgt")):
             raise ValueError("Reference vocabulary mismatch")
+        if model.is_decoder_only and prepare_tokenizer(tokenizer, ref_vocab["specials"], ref_vocab) != special_ids:
+            raise ValueError("Reference padding or EOS mismatch")
         settings = running_config.model_copy(update=dict(train_from=running_config.rl_reference_model))
         reference_model = _ref_model_class.for_training(
             _ref_meta["config"].model,
