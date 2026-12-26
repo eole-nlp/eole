@@ -219,7 +219,6 @@ jobs:
       TRITON_CACHE_DIR: ${{ github.workspace }}/.cache/triton-${{ github.run_id }}-${{ github.run_attempt }}
       TORCHINDUCTOR_CACHE_DIR: ${{ github.workspace }}/.cache/inductor-${{ github.run_id }}-${{ github.run_attempt }}
       GPU_PYTHON: python3
-      EOLE_REQUIRE_GPU_TESTS: '1'
     steps:
       - name: Checkout requested source
         uses: actions/checkout@v7
@@ -231,34 +230,12 @@ jobs:
           pattern: cuda-wheel-*
           merge-multiple: true
           path: dist
-      - name: Install the wheel into the prepared environment
-        run: |
-          venv="$(mktemp -d "$RUNNER_TEMP/eole-wheel.XXXXXX")"
-          "$GPU_PYTHON" -m venv --system-site-packages "$venv"
-          echo "GPU_PYTHON=$venv/bin/python" >> "$GITHUB_ENV"
-          "$venv/bin/python" -m pip install -q pytest pytest-timeout
-          "$venv/bin/python" -m pip install --no-deps --ignore-installed dist/*.whl
-      - name: Confirm the compiled extension loads
-        run: |
-          cd "$RUNNER_TEMP"
-          "$GPU_PYTHON" - <<'PY'
-          import torch
-
-          import eole.ops as ops
-          from eole import _ops
-
-          assert torch.cuda.is_available(), "no visible CUDA device"
-          assert ops._CPP_OPS_AVAILABLE, "the wheel's compiled extension did not load"
-          print("extension loaded from", _ops.__file__)
-          print("visible capability:", torch.cuda.get_device_capability())
-          PY
-      - name: Run the Marlin launch smoke against the wheel
+      - name: Validate the installed wheel outside the checkout
         id: smoke
-        # Run the tests from a copy outside the checkout so `import eole`
-        # resolves to the installed wheel instead of the repository tree.
+        env:
+          TORCH_VERSION: ${{ inputs.torch_version }}
+          CUDA_VERSION: ${{ inputs.cuda_version }}
         run: |
-          smoke="$(mktemp -d "$RUNNER_TEMP/eole-wheel-tests.XXXXXX")"
-          cp tests/{conftest,test_marlin_launch}.py "$smoke/"
-          cd "$smoke"
-          "$GPU_PYTHON" -m pytest test_marlin_launch.py -q
+          set -o pipefail
+          bash tests/run_wheel_gpu.sh dist/*.whl | tee -a "$GITHUB_STEP_SUMMARY"
           echo "validated=true" >> "$GITHUB_OUTPUT"

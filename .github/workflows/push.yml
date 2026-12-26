@@ -25,7 +25,7 @@ jobs:
     - name: Lint workflows
       run: docker run --rm -v "$PWD:/repo:ro" -w /repo rhysd/actionlint:1.7.12
     - name: Lint test scripts
-      run: shellcheck .github/scripts/install_ffmpeg.sh tests/{check,rebuild_test_models,run_distributed_gpu,run_post_training}.sh
+      run: shellcheck .github/scripts/install_ffmpeg.sh tests/{check,rebuild_test_models,run_distributed_gpu,run_post_training,run_wheel_gpu}.sh
     - name: Run contributor checks
       env:
         PYTEST_ADDOPTS: --junitxml=tests_outputs/results.xml --durations=15 -rs --cov=eole --cov-branch --cov-report=xml:tests_outputs/coverage.xml
