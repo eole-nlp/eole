@@ -277,3 +277,12 @@ Start with cached generation on one GPU. Reference offload saved 0.69 GiB
 on the policy GPU. Five updates are too few to establish a reliable speed
 advantage between the cached placements. Remeasure with your context length
 and group size before choosing a placement.
+
+## Reading training reports
+
+Progress metrics cover the current reporting interval. DPO loss and accuracy
+are weighted by pair count, reward by sampled response, and flat and accepted
+fractions by prompt group. Gold NLL uses supervised tokens. Policy training
+reports loss and token throughput. Perplexity applies to teacher-forced
+validation. In Python, each progress event exposes `training_metrics` for the
+interval so far and `validation_metrics` for that step, empty between validations.

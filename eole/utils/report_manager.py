@@ -230,7 +230,7 @@ class StdoutReportMgr(ReportMgrBase):
         report_stats.output(step, num_steps, learning_rate, self.start_time)
 
     def _report_step(self, lr, patience, step, valid_stats=None, train_stats=None):
-        if train_stats is not None and train_stats.n_tokens:
+        if train_stats is not None and train_stats.has_token_loss:
             self.log("Train perplexity: %g" % train_stats.ppl())
             self.log("Train accuracy: %g" % train_stats.accuracy())
             self.log("Sentences processed: %g" % train_stats.n_sents)
@@ -243,12 +243,13 @@ class StdoutReportMgr(ReportMgrBase):
                     train_stats.n_sents / train_stats.n_batchs,
                 )
             )
-        elif train_stats is not None and train_stats.n_batchs:
-            self.log("Train loss: %.6f" % (train_stats.loss / train_stats.n_batchs))
-        if valid_stats is not None and valid_stats.n_tokens:
+        elif train_stats is not None:
+            for name, value in train_stats.scalars().items():
+                self.log("Train %s: %.6g" % (name, value))
+        if valid_stats is not None and valid_stats.has_token_loss:
             self.log("Validation perplexity: %g" % valid_stats.ppl())
             self.log("Validation accuracy: %g" % valid_stats.accuracy())
-        elif valid_stats is not None:
+        if valid_stats is not None:
             for name, value in valid_stats.computed_metrics.items():
                 self.log("Validation %s: %.6f" % (name, value))
 

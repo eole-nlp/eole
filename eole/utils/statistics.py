@@ -31,6 +31,9 @@ class Statistics(object):
         n_attention_samples=0,
         mtp_loss=0.0,
         mtp_ntokens=0,
+        loss_units=0,
+        metric_weights=None,
+        std_metrics=None,
     ):
         self.loss = loss
         self.auxloss = auxloss
@@ -39,7 +42,15 @@ class Statistics(object):
         self.n_tokens = n_tokens
         self.n_correct = n_correct
         self.n_src_tokens = 0
-        self.computed_metrics = computed_metrics if computed_metrics is not None else {}
+        # Pair and policy losses count examples independently of token throughput.
+        self.loss_units = loss_units
+        self.computed_metrics = dict(computed_metrics or {})
+        self.metric_weights = dict(metric_weights or {})
+        self.std_metrics = dict(std_metrics or {})
+        if loss_units:
+            for name in self.computed_metrics:
+                if name not in self.std_metrics:
+                    self.metric_weights.setdefault(name, loss_units)
         self.data_stats = data_stats if data_stats is not None else {}
         self.attention_entropy = attention_entropy
         self.n_attention_samples = n_attention_samples
@@ -111,7 +122,8 @@ class Statistics(object):
         self.n_attention_samples += stat.n_attention_samples
         self.mtp_loss += stat.mtp_loss
         self.mtp_ntokens += stat.mtp_ntokens
-        self.computed_metrics = stat.computed_metrics
+        self.loss_units += stat.loss_units
+        self._merge_metrics(stat)
         for cid in stat.data_stats.keys():
             if cid in self.data_stats.keys():
                 self.data_stats[cid]["count"] += stat.data_stats[cid]["count"]
@@ -122,6 +134,48 @@ class Statistics(object):
 
         if update_n_src_tokens:
             self.n_src_tokens += stat.n_src_tokens
+
+    def _merge_metrics(self, stat):
+        # Pool population variances before updating their corresponding means.
+        for std, mean in stat.std_metrics.items():
+            n = self.metric_weights.get(mean, 0)
+            m = stat.metric_weights[mean]
+            delta = stat.computed_metrics[mean] - self.computed_metrics.get(mean, 0)
+            ss = n * self.computed_metrics.get(std, 0) ** 2 + m * stat.computed_metrics[std] ** 2
+            self.computed_metrics[std] = math.sqrt((ss + delta**2 * n * m / (n + m)) / (n + m))
+            self.std_metrics[std] = mean
+        for name, value in stat.computed_metrics.items():
+            if name in stat.std_metrics:
+                continue
+            weight = stat.metric_weights.get(name)
+            if weight is not None:
+                previous = self.metric_weights.get(name, 0)
+                value = (self.computed_metrics.get(name, 0) * previous + value * weight) / (previous + weight)
+                self.metric_weights[name] = previous + weight
+            # Corpus scores and gauges are already reduced. Keep their latest value.
+            self.computed_metrics[name] = value
+
+    @property
+    def has_token_loss(self):
+        return bool(self.n_tokens and not self.loss_units)
+
+    def scalars(self):
+        """Snapshot of the metrics for this interval or validation set."""
+        values = {}
+        if self.has_token_loss:
+            values.update(
+                xent=self.xent(),
+                ppl=self.ppl(),
+                attention_entropy=self.avg_attention_entropy(),
+                mtp_xent=self.mtp_xent(),
+                accuracy=self.accuracy(),
+            )
+        elif self.loss_units or self.n_batchs:
+            values["loss"] = self.loss / (self.loss_units or self.n_batchs)
+        if self.n_tokens:
+            values["tgtper"] = self.n_tokens / (self.elapsed_time() + 1e-5)
+        values.update(self.computed_metrics)
+        return values
 
     def computed_metric(self, metric):
         """check if metric(TER/BLEU) is computed and return it"""
@@ -171,8 +225,9 @@ class Statistics(object):
         step_fmt = "%2d" % step
         if num_steps > 0:
             step_fmt = "%s/%5d" % (step_fmt, num_steps)
-        if not self.n_tokens:
-            logger.info("Step %s; loss: %.6f; lr: %.2e", step_fmt, self.loss / max(self.n_batchs, 1), learning_rate)
+        if not self.has_token_loss:
+            fields = "; ".join(f"{key}: {value:.6g}" for key, value in self.scalars().items())
+            logger.info("Step %s; %s; lr: %.2e", step_fmt, fields, learning_rate)
             return
         logger.info(
             (
@@ -203,18 +258,8 @@ class Statistics(object):
 
     def log_tensorboard(self, prefix, writer, learning_rate, patience, step):
         """display statistics to tensorboard"""
-        if self.n_tokens:
-            t = self.elapsed_time()
-            writer.add_scalar(prefix + "/xent", self.xent(), step)
-            writer.add_scalar(prefix + "/ppl", self.ppl(), step)
-            writer.add_scalar(prefix + "/attention_entropy", self.avg_attention_entropy(), step)
-            writer.add_scalar(prefix + "/mtp_xent", self.mtp_xent(), step)
-            writer.add_scalar(prefix + "/accuracy", self.accuracy(), step)
-            writer.add_scalar(prefix + "/tgtper", self.n_tokens / t, step)
-        elif self.n_batchs:
-            writer.add_scalar(prefix + "/loss", self.loss / self.n_batchs, step)
-        for k, v in self.computed_metrics.items():
-            writer.add_scalar(prefix + "/" + k, round(v, 4), step)
+        for name, value in self.scalars().items():
+            writer.add_scalar(prefix + "/" + name, value, step)
         writer.add_scalar(prefix + "/lr", learning_rate, step)
         if patience is not None:
             writer.add_scalar(prefix + "/patience", patience, step)
@@ -223,22 +268,8 @@ class Statistics(object):
         """Log statistics to trackio."""
         import trackio
 
-        metrics = {f"{prefix}/lr": learning_rate}
-        if self.n_tokens:
-            metrics.update(
-                {
-                    f"{prefix}/xent": self.xent(),
-                    f"{prefix}/ppl": self.ppl(),
-                    f"{prefix}/attention_entropy": self.avg_attention_entropy(),
-                    f"{prefix}/mtp_xent": self.mtp_xent(),
-                    f"{prefix}/accuracy": self.accuracy(),
-                    f"{prefix}/tgtper": self.n_tokens / (self.elapsed_time() + 1e-5),
-                }
-            )
-        elif self.n_batchs:
-            metrics[f"{prefix}/loss"] = self.loss / self.n_batchs
-        for k, v in self.computed_metrics.items():
-            metrics[f"{prefix}/{k}"] = round(v, 4)
+        metrics = {f"{prefix}/{name}": value for name, value in self.scalars().items()}
+        metrics[f"{prefix}/lr"] = learning_rate
         if patience is not None:
             metrics[f"{prefix}/patience"] = patience
         trackio.log(metrics, step=step)

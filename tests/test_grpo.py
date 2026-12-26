@@ -63,7 +63,7 @@ def test_gold_gradient_across_batches():
         {"src": torch.tensor([[5, 1], [6, 2]]), "tgt": torch.tensor([[1, 0], [2, 3]])},
         {"src": torch.tensor([[7, 4]]), "tgt": torch.tensor([[4, 0]])},
     ]
-    assert GRPOTrainer._backward_gold(trainer, batches) == pytest.approx(2.5)
+    assert GRPOTrainer._backward_gold(trainer, batches) == pytest.approx((2.5, 4))
     assert weight.grad.item() == pytest.approx(0.25)
     assert lengths == [1, 1, 1]
 

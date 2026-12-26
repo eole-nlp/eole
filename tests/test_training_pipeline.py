@@ -114,6 +114,8 @@ def test_train_and_resume_cpu(tmp_path):
     assert first.checkpoint == tmp_path / "model/step_2"
     assert first.world_size == 1 and not first.stopped_early
     assert events[-1].validation_perplexity > 0
+    assert events[-1].validation_metrics["ppl"] == events[-1].validation_perplexity
+    assert events[0].validation_metrics == {} and events[0].training_metrics["ppl"] > 0
     assert events[0].validation_perplexity is None
     with pytest.raises(ValueError, match="completed step 2"):
         pipeline.resume(first.checkpoint, train_steps=2)

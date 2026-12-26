@@ -118,16 +118,14 @@ class DPO:
             reward_margin=gap.mean().item(),
             dpo_loss=loss.item() / len(gap),
         )
-        return loss, Statistics(loss=loss.item(), n_sents=len(gap), n_batchs=1, computed_metrics=metrics)
+        return loss, Statistics(
+            loss=loss.item(), n_sents=len(gap), loss_units=len(gap), n_batchs=1, computed_metrics=metrics
+        )
 
     def validate(self, model, iterator, step):
         total = Statistics()
-        sums = {}
         for batch, _ in iterator:
             _, stats = self.loss(model, batch)
             total.update(stats)
-            for k, v in stats.computed_metrics.items():
-                sums[k] = sums.get(k, 0) + v * stats.n_sents
-        total.computed_metrics = {k: v / total.n_sents for k, v in sums.items()}
         logger.info("DPO validation step %d: %s", step, total.computed_metrics)
         return total
