@@ -195,36 +195,21 @@ class HuggingfaceFiles:
         raise NotImplementedError("Vocabulary size could not be determined.")
 
     @cached_property
-    def gemma3_weights(self):
-        """Resolve the SigLIP layout per checkpoint, including indexed shards."""
-        mappings = KEY_MAPS[self.arch]
-        keys = self.source_keys()
-        if (
-            mappings["encoder.patch_conv.weight"] in keys
-            or "vision_tower.embeddings.patch_embedding.weight" not in keys
-        ):
-            return mappings
-        # Some Transformers exports omit the nested vision_model module.
-        return {
-            target: (
-                source.replace("vision_tower.vision_model.", "vision_tower.", 1) if isinstance(source, str) else source
-            )
-            for target, source in mappings.items()
-        }
+    def key_map(self):
+        """Resolve the checkpoint's tensor names once for shard planning and loading."""
+        return KEY_MAPS.for_checkpoint(self)
 
     @property
     def encoder_layer_prefix(self):
-        if self.arch == "Gemma3ForConditionalGeneration":
-            return self.gemma3_weights["encoder_layer_prefix"]
-        return KEY_MAPS[self.arch].get("encoder_layer_prefix", None)
+        return self.key_map.get("encoder_layer_prefix")
 
     @property
     def encoder_sam_layer_prefix(self):
-        return KEY_MAPS[self.arch].get("encoder_sam_layer_prefix", None)
+        return self.key_map.get("encoder_sam_layer_prefix", None)
 
     @property
     def decoder_layer_prefix(self):
-        return KEY_MAPS[self.arch].get("decoder_layer_prefix", None)
+        return self.key_map.get("decoder_layer_prefix", None)
 
     @property
     def mtp_layer_prefix(self):
@@ -242,7 +227,7 @@ class HuggingfaceFiles:
                     keys = f.keys()
             if any(key.startswith("mtp.layers.") for key in keys):
                 return "mtp.layers."
-        return KEY_MAPS[self.arch].get("mtp_layer_prefix", None)
+        return self.key_map.get("mtp_layer_prefix", None)
 
     @property
     def base_dir(self):

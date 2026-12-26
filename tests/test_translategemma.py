@@ -39,7 +39,7 @@ def test_stopping_and_parity():
 @pytest.mark.parametrize("prefix", ["vision_tower.", "vision_tower.vision_model."])
 def test_gemma3_vision_layout(tmp_path, prefix):
     from eole.models.hf_checkpoint import HuggingfaceFiles
-    from eole.models.hf_mappings import global_weights
+    from eole.models.hf_mappings import KEY_MAPS, global_weights
 
     config = tmp_path / "config.json"
     config.write_text(json.dumps({"architectures": ["Gemma3ForConditionalGeneration"]}))
@@ -47,11 +47,14 @@ def test_gemma3_vision_layout(tmp_path, prefix):
     patch = prefix + "embeddings.patch_embedding.weight"
     index.write_text(json.dumps({"weight_map": {patch: "vision.safetensors"}}))
     hf = HuggingfaceFiles(str(tmp_path), "", str(config), "", wmap_path=str(index))
+    hf.source_keys = Mock(wraps=hf.source_keys)
     assert hf.encoder_layer_prefix == prefix + "encoder.layers."
     weights = dict(global_weights(hf, {}))
     assert weights["encoder.patch_conv.weight"] == patch
     assert weights["encoder.post_layernorm.bias"] == prefix + "post_layernorm.bias"
     assert weights["decoder_layer_prefix"] == "language_model.model.layers."
+    hf.source_keys.assert_called_once_with()
+    assert KEY_MAPS[hf.arch]["encoder_layer_prefix"] == "vision_tower.vision_model.encoder.layers."
 
 
 def test_tiny_gemma_conversion_and_generation(tmp_path, monkeypatch):

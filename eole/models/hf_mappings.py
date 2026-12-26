@@ -617,6 +617,27 @@ MODEL_OVERRIDES["Gemma4ForCausalLM"] = {
     ),
 }
 
+
+def _gemma3_vision_keys(prefix):
+    return {
+        "encoder_layer_prefix": prefix + "encoder.layers.",
+        "encoder.patch_conv.weight": prefix + "embeddings.patch_embedding.weight",
+        "encoder.patch_conv.bias": prefix + "embeddings.patch_embedding.bias",
+        "encoder.post_layernorm.weight": prefix + "post_layernorm.weight",
+        "encoder.post_layernorm.bias": prefix + "post_layernorm.bias",
+        "encoder.position_embeddings.weight": prefix + "embeddings.position_embedding.weight",
+    }
+
+
+def _resolve_gemma3_keys(mappings, keys):
+    """Some Transformers exports omit the SigLIP vision_model wrapper."""
+    patch = "encoder.patch_conv.weight"
+    flat = _gemma3_vision_keys("vision_tower.")
+    if mappings[patch] not in keys and flat[patch] in keys:
+        return mappings | flat
+    return mappings
+
+
 MODEL_OVERRIDES["Gemma3ForConditionalGeneration"] = {
     "decoder_layer_prefix": "language_model.model.layers.",
     "tgt_emb.embeddings.weight": "language_model.model.embed_tokens.weight",
@@ -628,13 +649,8 @@ MODEL_OVERRIDES["Gemma3ForConditionalGeneration"] = {
         ".pre_feedforward_layernorm.": ".pre_feedforward_layernorm.",
         ".post_feedforward_layernorm.": ".post_feedforward_layernorm.",
     },
-    "encoder_layer_prefix": "vision_tower.vision_model.encoder.layers.",
-    "encoder.patch_conv.weight": "vision_tower.vision_model.embeddings.patch_embedding.weight",
-    "encoder.patch_conv.bias": "vision_tower.vision_model.embeddings.patch_embedding.bias",
-    "encoder.post_layernorm.weight": "vision_tower.vision_model.post_layernorm.weight",
-    "encoder.post_layernorm.bias": "vision_tower.vision_model.post_layernorm.bias",
-    "encoder.position_embeddings.weight": "vision_tower.vision_model.embeddings.position_embedding.weight",
-    # "encoder.ln_pre.weight": "vision_tower.ln_pre.weight", # no ln_pre in Gemma3
+    **_gemma3_vision_keys("vision_tower.vision_model."),
+    "resolve_keys": _resolve_gemma3_keys,
     # encoder layers modules
     "encoder": {
         ".self_attn.linear_query.": ".self_attn.q_proj.",
@@ -1939,6 +1955,12 @@ class _LazyKeyMaps(dict):
         self[arch] = value
         return value
 
+    def for_checkpoint(self, hf):
+        """Apply optional layout overrides without changing the shared architecture map."""
+        mappings = self[hf.arch]
+        resolve = MODEL_OVERRIDES.get(hf.arch, {}).get("resolve_keys")
+        return resolve(mappings, hf.source_keys()) if resolve else mappings
+
     def __contains__(self, arch):
         # All known arches are "in" the map, even if not yet built
         return arch in MODEL_OVERRIDES
@@ -1949,8 +1971,7 @@ KEY_MAPS = _LazyKeyMaps()
 
 def global_weights(hf, model_config):
     """Share static and config-dependent tensor mappings across both HF loaders."""
-    mappings = hf.gemma3_weights if hf.arch == "Gemma3ForConditionalGeneration" else KEY_MAPS[hf.arch]
-    yield from mappings.items()
+    yield from hf.key_map.items()
     extra = MODEL_OVERRIDES.get(hf.arch, {}).get("extra_weights")
     if extra is not None:
         keys = hf.source_keys()
