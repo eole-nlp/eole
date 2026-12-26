@@ -11,7 +11,9 @@ from eole.training import launcher, parallel
 
 def job(world_size, ranks, mode="data_parallel"):
     return SimpleNamespace(
-        training=SimpleNamespace(world_size=world_size, gpu_ranks=ranks, parallel_mode=mode, comet_data=None),
+        training=SimpleNamespace(
+            resume_mode="restart", world_size=world_size, gpu_ranks=ranks, parallel_mode=mode, comet_data=None
+        ),
         seed=42,
         log_file=None,
         _validate_vocab_config=Mock(),

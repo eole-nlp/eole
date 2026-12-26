@@ -119,6 +119,8 @@ def test_train_and_resume_cpu(tmp_path):
     assert events[0].validation_perplexity is None
     with pytest.raises(ValueError, match="completed step 2"):
         pipeline.resume(first.checkpoint, train_steps=2)
+    with pytest.raises(ValueError, match="no committed cursor"):
+        pipeline.resume(first.checkpoint, mode="exact", train_steps=4)
     last = pipeline.resume(first.checkpoint, train_steps=4, on_progress=events.append)
     assert [event.step for event in events] == [1, 2, 3, 4]
     assert [event.train_steps for event in events] == [2, 2, 4, 4]

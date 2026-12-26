@@ -72,3 +72,58 @@ def test_resume_across_shards(tmp_path, monkeypatch):
     assert resumed.pending == stream.pending
     with pytest.raises(ValueError, match="seed"):
         packed(dict(config, seed=10), Path("step_3"))
+
+
+def test_packed_checkpoint_publication_and_exact_resume(tmp_path, monkeypatch):
+    from eole.config.run import TrainConfig
+    from eole.training.worker import train_worker
+    from tests.recovery_utils import assert_same_checkpoint, recipe, tokenizer
+
+    monkeypatch.syspath_prepend(str(RECIPE))
+    monkeypatch.chdir(tmp_path)
+    packed = runpy.run_path(str(RECIPE / "train.py"))["PackedStream"]
+    tokens = tokenizer(tmp_path)
+    Path("sft.jsonl").touch()
+
+    class Documents:
+        index = 0
+
+        def __iter__(self):
+            while True:
+                self.index += 1
+                yield {"text": tokens[10 + self.index % 6]}
+
+        def state_dict(self):
+            return self.index
+
+        def load_state_dict(self, index):
+            self.index = index
+
+    monkeypatch.setitem(packed.__init__.__globals__, "streams", lambda cfg: [(Documents(), "text", 1)])
+
+    def run(output, steps, previous=None):
+        cfg = recipe(tmp_path, "sft", output)
+        cfg["data"].pop("valid")
+        cfg["data"]["train"]["weight"] = 1
+        cfg["src_vocab_size"] = len(tokens)
+        cfg["training"].update(train_steps=steps, dropout=[0.3], batch_size=1)
+        if previous:
+            cfg["training"].update(train_from=str(previous), reset_optim="none", resume_mode="exact")
+        stream = packed(cfg)
+        seen = []
+
+        def batches():
+            for batch, index in stream.batches(4, 32, 8, 8, device="cpu"):
+                seen.append(batch["src"].tolist())
+                yield batch, index
+
+        events = []
+        result = train_worker(TrainConfig(**cfg), -1, events.append, batches(), recovery_source=stream)
+        return result.checkpoint, seen, [e.training_metrics["xent"] for e in events]
+
+    expected, rows, losses = run("full", 4)
+    partial, _, _ = run("split", 2)
+    actual, remaining, replayed = run("split", 4, partial)
+    assert remaining == rows[2:]
+    assert replayed == losses[2:]
+    assert_same_checkpoint(expected, actual)

@@ -81,6 +81,7 @@ class TrainingPipeline:
         self,
         checkpoint: str | Path,
         *,
+        mode: Literal["restart", "exact"] = "restart",
         train_steps: int | None = None,
         on_progress: Callable[[TrainingProgress], None] | None = None,
     ) -> TrainingResult:
@@ -89,9 +90,11 @@ class TrainingPipeline:
         for filename in ("config.json", "vocab.json", "model.00.safetensors", "optimizer.pt"):
             if not (path / filename).is_file():
                 raise ValueError(f"Cannot resume from {path}: missing {filename}")
-        return self._run(path, train_steps, on_progress)
+        if mode not in ("restart", "exact"):
+            raise ValueError("Expected restart or exact resume mode")
+        return self._run(path, train_steps, on_progress, mode)
 
-    def _run(self, checkpoint, train_steps, on_progress):
+    def _run(self, checkpoint, train_steps, on_progress, mode=None):
         config = self.config
         running = config.training
         if on_progress is not None and not callable(on_progress):
@@ -103,6 +106,9 @@ class TrainingPipeline:
         if not running.single_pass and running.train_steps < 1:
             raise ValueError("train_steps must be positive for step-based training")
         if checkpoint is not None:
+            running.resume_mode = mode
+            if mode == "exact":
+                running.reset_optim = "none"
             if running.comet_data is not None or running.reset_optim in ("all", "states"):
                 raise ValueError("resume requires a training job that restores optimizer state")
             running.train_from = str(checkpoint)

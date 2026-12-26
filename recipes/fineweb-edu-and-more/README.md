@@ -137,8 +137,7 @@ The pretraining stream state is only needed to resume pretraining.
 
 ## Resume a saved run
 
-From the same directory, choose a completed checkpoint and keep its adjacent
-`step_N.stream.json` file. For example, after the first save run
+From the same directory, choose a completed checkpoint. After the first save run
 
 ```bash
 python train.py --resume model_fineweb_350m_49k/step_500
@@ -149,14 +148,23 @@ dataset cursors, buffered tokens and target count. Use the original tokenizer,
 configuration and library versions. Changes to upstream shards can affect
 reproducibility. Earlier architectures have incompatible checkpoint shapes.
 
-New stream checkpoints also store the Python, NumPy, PyTorch CPU and active
-CUDA random states. The first batch restores them after model initialization.
-Older sidecars still load but cannot restore missing random states. The loader
-checks source order, weights, seed and pinned revisions for new sidecars.
-For older runs, verify that the original shard order matches and the cursors
-are still in the training half before switching. Keep sidecars private as
-they include buffered corpus tokens. Repeatability requires
-unchanged source shards and deterministic kernels on the same hardware.
+Each new step directory publishes versioned `recovery.json` alongside the
+weights and optimizer. It contains buffered corpus tokens, so keep it private.
+The worker checks the source order, weights, seed, pinned revisions and tokenizer
+and restores Python, NumPy, CPU and active CUDA randomness after construction.
+Keep the adjacent `step_N.stream.json` for pre-0.7.5 checkpoints. The recipe
+still accepts those files but cannot restore fields absent from older versions.
+Repeatability requires unchanged shards and deterministic kernels on the same hardware.
+
+In the Python training API, `pipeline.resume(path)` restores the optimizer
+and restarts data iteration. Use `pipeline.resume(path, mode="exact")` or
+`training.resume_mode: exact` with `reset_optim: none` for a supported
+single-worker cursor. Exact mode refuses legacy checkpoints, ordinary dynamic
+iterators, distributed runs, moving averages and partial weights. To initialize
+from weights with a fresh optimizer use `training.train_from` and
+`reset_optim: all` with `train()`. Keep the original schedule horizon for
+cosine decay. Callbacks should avoid consuming training RNG.
+
 Run `python -m pytest tests/test_packed_resume.py` from the repository root
 with the training dependencies installed to compare uninterrupted and resumed
 CPU training with dropout across local Parquet shards.

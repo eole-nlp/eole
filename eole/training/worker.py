@@ -120,7 +120,17 @@ class TrainingInitializer:
         updated_config = recursive_update_dict(metadata_non_defaults, new_config, defaults)
         # A checkpoint describes the previous launch. The current process
         # group has already been created using this job's topology.
-        for key in ("world_size", "gpu_ranks", "parallel_mode", "master_ip", "master_port", "gpu_backend", "timeout"):
+        for key in (
+            "resume_mode",
+            "reset_optim",
+            "world_size",
+            "gpu_ranks",
+            "parallel_mode",
+            "master_ip",
+            "master_port",
+            "gpu_backend",
+            "timeout",
+        ):
             updated_config["training"][key] = getattr(self.config.training, key)
         config = TrainConfig(**updated_config)
         config._config_file = self.config._config_file
@@ -177,7 +187,9 @@ def configure_process(config: TrainConfig, device_id: int):
     set_random_seed(config.seed, device_id >= 0)
 
 
-def train_worker(config: TrainConfig, device_id: int, on_progress=None, train_iter=None, valid_iter=None):
+def train_worker(
+    config: TrainConfig, device_id: int, on_progress=None, train_iter=None, valid_iter=None, recovery_source=None
+):
     """Start training on `device_id`."""
     configure_process(config, device_id)
     if device_id == -1 or config.training.gpu_ranks[device_id] == 0:
@@ -231,6 +243,9 @@ def train_worker(config: TrainConfig, device_id: int, on_progress=None, train_it
             device_id=device_id,
         )
 
+    from eole.training.recovery import configure_recovery
+
+    configure_recovery(context.config, trainer, recovery_source)
     return _run_training(
         context.config,
         trainer,

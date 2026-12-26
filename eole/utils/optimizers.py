@@ -441,6 +441,7 @@ class Optimizer:
     def state_dict(self) -> dict[str, Any]:
         """Get optimizer state for checkpointing."""
         return {
+            **({"scaler": self._scaler.state_dict()} if self._scaler is not None else {}),
             "training_step": self._training_step,
             "decay_step": self._decay_step,
             "optimizer": self._optimizer.state_dict(),
@@ -450,6 +451,8 @@ class Optimizer:
         """Load optimizer state from checkpoint."""
         self._training_step = state_dict["training_step"]
 
+        if self._scaler is not None and "scaler" in state_dict:
+            self._scaler.load_state_dict(state_dict["scaler"])
         if "decay_step" in state_dict:
             self._decay_step = state_dict["decay_step"]
 
