@@ -127,6 +127,7 @@ class TrainingModelSaver(ModelSaverBase):
         self.vocabs = vocabs
         self.optim = optim
         self.last_saved_step = None
+        self.best_step = None
         self.keep_checkpoint = keep_checkpoint
         self.save_format = save_format
         self.device_id = device_id
@@ -139,18 +140,31 @@ class TrainingModelSaver(ModelSaverBase):
         if keep_checkpoint > 0:
             self.checkpoint_queue = deque([], maxlen=keep_checkpoint)
 
+    def _remove_checkpoint(self, name):
+        try:
+            shutil.rmtree(Path(self.model_path) / name)
+        except FileNotFoundError:
+            pass
+
     def cleanup(self):
         if self.keep_checkpoint > 0:
             if len(self.checkpoint_queue) == self.checkpoint_queue.maxlen:
-                step_dir_to_delete = os.path.join(self.model_path, self.checkpoint_queue.popleft())
-                try:
-                    shutil.rmtree(step_dir_to_delete)
-                except FileNotFoundError:
-                    pass
-                except Exception:
-                    raise
-
+                oldest = self.checkpoint_queue.popleft()
+                if oldest != f"step_{self.best_step}":
+                    self._remove_checkpoint(oldest)
             self.checkpoint_queue.append(self.step_dir)
+
+    def save_best(self, step, moving_average=None):
+        """Keep the best validation checkpoint in addition to the rolling window."""
+        if self.keep_checkpoint == 0:
+            return
+        previous = self.best_step
+        self.save(step, moving_average=moving_average)
+        self.best_step = step
+        if self.keep_checkpoint > 0 and previous is not None and previous != step:
+            name = f"step_{previous}"
+            if name not in self.checkpoint_queue:
+                self._remove_checkpoint(name)
 
     def _maybe_lora(self, model):
         if (hasattr(self.config.training, "lora_layers") and len(self.config.training.lora_layers) > 0) or (

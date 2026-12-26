@@ -7,6 +7,8 @@ from eole.config.config import Config, get_config_dict
 from eole.config.common import RunningConfig, LoRaConfig, QuantizeConfig
 from eole.utils.logging import logger
 
+DPO_METRICS = {"dpo_loss": False, "preference_accuracy": True, "reward_margin": True}  # higher is better
+
 
 class OptimizerConfig(Config):
     """
@@ -429,8 +431,14 @@ class TrainingConfig(
         ):
             raise ValueError("Rollout and reference placement require GRPO")
         if self.rl_algorithm == "dpo":
-            if self.early_stopping > 0:
-                raise ValueError("DPO early stopping is unsupported. Set early_stopping to 0.")
+            if self.early_stopping > 0 and self.early_stopping_criteria is not None:
+                criteria = self.early_stopping_criteria
+                if isinstance(criteria, str):
+                    criteria = [criteria]
+                if len(criteria) != 1 or criteria[0] not in DPO_METRICS:
+                    raise ValueError(
+                        "DPO early stopping requires one of dpo_loss, preference_accuracy or reward_margin"
+                    )
             if not self.rl_reference_model or self.batch_type != "sents" or self.rl_kl_coef or self.rl_reward_metric:
                 raise ValueError("DPO requires rl_reference_model, sentence batches and no external KL or reward")
         elif self.rl_algorithm is not None:

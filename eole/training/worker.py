@@ -302,7 +302,20 @@ def _run_training(config, trainer, train_iter, valid_iter, valid_steps, save_che
         checkpoint = None
         if config.training.comet_data is None and trainer.model_saver.last_saved_step == step:
             checkpoint = output / f"step_{step}"
-        return TrainingResult(step, output, checkpoint, trainer.stopped_early, config.training.world_size)
+        best_step = best_checkpoint = None
+        if config.training.rl_algorithm == "dpo" and trainer.earlystopper is not None:
+            best_step = trainer.earlystopper.current_step_best or None
+            if trainer.model_saver.best_step is not None:
+                best_checkpoint = output / f"step_{trainer.model_saver.best_step}"
+        return TrainingResult(
+            step,
+            output,
+            checkpoint,
+            trainer.stopped_early,
+            config.training.world_size,
+            best_step=best_step,
+            best_checkpoint=best_checkpoint,
+        )
     finally:
         trainer.report_manager.close()
 

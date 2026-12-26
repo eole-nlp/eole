@@ -106,6 +106,11 @@ def scorers_from_config(config):
     criteria = getattr(config, "early_stopping_criteria", None)
     if criteria is None and getattr(config, "training", None) is not None:
         criteria = config.training.early_stopping_criteria
+    if getattr(getattr(config, "training", config), "rl_algorithm", None) == "dpo":
+        from eole.config.training import DPO_METRICS
+
+        name = criteria[0] if isinstance(criteria, list) else criteria or "dpo_loss"
+        return [ComputedMetricScorer(name, higher_is_better=DPO_METRICS[name])]
     if criteria is None:
         return DEFAULT_SCORERS
 
@@ -130,7 +135,7 @@ def scorers_from_config(config):
 
 
 class EarlyStopping(object):
-    def __init__(self, tolerance, scorers=DEFAULT_SCORERS):
+    def __init__(self, tolerance, scorers=DEFAULT_SCORERS, *, consecutive=False):
         """
         Callable class to keep track of early stopping.
 
@@ -139,6 +144,7 @@ class EarlyStopping(object):
             scorer(fn): list of scorers to validate performance on dev
         """
 
+        self.consecutive = consecutive
         self.tolerance = tolerance
         self.stalled_tolerance = self.tolerance
         self.current_tolerance = self.tolerance
@@ -169,7 +175,8 @@ class EarlyStopping(object):
         if all([scorer.is_improving(valid_stats) for scorer in self.early_stopping_scorers]):
             self._update_increasing(valid_stats, step)
 
-        elif all([scorer.is_decreasing(valid_stats) for scorer in self.early_stopping_scorers]):
+        # In consecutive mode a tie and a regression consume the same patience budget.
+        elif self.consecutive or all([scorer.is_decreasing(valid_stats) for scorer in self.early_stopping_scorers]):
             self._update_decreasing()
 
         else:

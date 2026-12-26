@@ -25,3 +25,5 @@ class TrainingResult:
     checkpoint: Path | None
     stopped_early: bool
     world_size: int
+    best_step: int | None = None
+    best_checkpoint: Path | None = None

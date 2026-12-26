@@ -85,6 +85,14 @@ class DPO:
         if set(config.data) - {"train", "valid"} or "train" not in config.data:
             raise ValueError("Use train and optional valid preference files")
 
+        if config.training.early_stopping > 0:
+            if "valid" not in config.data or not config.data["valid"].path_src:
+                raise ValueError("DPO early stopping requires a valid preference file")
+            path = Path(config.data["valid"].path_src)
+            with path.open(encoding="utf-8") as file:
+                if not any(line.strip() for line in file):
+                    raise ValueError(f"Empty DPO validation file: {path}")
+
         def pairs(name):
             spec = config.data[name]
             if spec.path_tgt:
@@ -127,5 +135,7 @@ class DPO:
         for batch, _ in iterator:
             _, stats = self.loss(model, batch)
             total.update(stats)
+        if not total.n_sents:
+            raise ValueError("Empty DPO validation set")
         logger.info("DPO validation step %d: %s", step, total.computed_metrics)
         return total
