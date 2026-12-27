@@ -512,19 +512,19 @@ class AudioPredictor(Translator):
             "srclen": torch.full((len(mel),), mel.shape[-1], dtype=torch.long, device=device),
         }
 
-    def _window_result(self, token_ids, score, window):
+    def _window_result(self, token_ids, score, window, pending):
         start, end = window
         if self.vad_mode == "segment":
             text = self._decode_token_ids([tid for tid in token_ids if tid not in self._tgt_eos_idx]).strip()
             if not text:
-                return [], end
+                return [], end, token_ids
             segment = {"start": start / self.sample_rate, "end": end / self.sample_rate, "text": text, "score": score}
-            return [segment], end
+            return [segment], end, token_ids
 
-        segments, delta = self._parse_timestamp_tokens(token_ids, start, self.no_timestamps_token_id + 1)
+        segments, seek, committed = self._parse_timestamp_tokens(token_ids, window, pending)
         for segment in segments:
             segment["score"] = score
-        return segments, start + (delta if delta > 0 else self.chunk_samples)
+        return segments, seek, committed
 
     def _predict_with_timestamps(self, waveform, device):
         """Decode one recording using timestamp seeking or fixed speech intervals.
@@ -558,33 +558,22 @@ class AudioPredictor(Translator):
             with self._search_params(_decoder_prefix_ids=prefix, _tgt_start_with=prefix[0]), torch.no_grad():
                 token_ids, score = self._decode_with_fallback(batch)
 
-            segments, seek = self._window_result(token_ids, score, window)
+            segments, seek, committed = self._window_result(token_ids, score, window, pending)
             all_segments.extend(segments)
 
-            if do_word_timestamps:
-                if self.vad_mode == "chunk_skip" and segments:
-                    # Trailing text can extend past the last timestamp used for seeking.
+            if do_word_timestamps and segments:
+                if self.vad_mode != "segment":
                     end = round(segments[-1]["end"] * self.sample_rate)
                     window = AudioChunk(window.start_sample, min(window.end_sample, end))
-                word_segments.extend(self._extract_word_timestamps(token_ids, batch["src"][0], device, window, prefix))
+                word_segments.extend(self._extract_word_timestamps(committed, batch["src"][0], device, window, prefix))
 
             if history is not None:
                 # An EOS in the forced prefix lets search terminate before generating new text.
-                history.extend(tid for tid in token_ids if tid not in self._tgt_eos_idx)
+                history.extend(tid for tid in committed if tid not in self._tgt_eos_idx)
 
-        if self.vad_mode == "segment":
-            if word_segments:
-                trim_word_pauses(word_segments, spans, self.sample_rate)
-        else:
-            self._clamp_last_end(all_segments, total_samples)
-            self._clamp_last_end(word_segments, total_samples)
+        if self.vad_mode == "segment" and word_segments:
+            trim_word_pauses(word_segments, spans, self.sample_rate)
         return all_segments, word_segments
-
-    def _clamp_last_end(self, entries, total_samples):
-        """Timestamp seeking can extend the final entry into the padded audio."""
-        duration = round(total_samples / self.sample_rate, 2)
-        if entries and entries[-1]["end"] > duration:
-            entries[-1]["end"] = duration
 
     def _predict_with_timestamps_batched(self, waveforms, device):
         """Batched transcription using timestamp seeking or fixed speech intervals.
@@ -620,80 +609,54 @@ class AudioPredictor(Translator):
 
             for row, i in enumerate(active):
                 token_ids, score = decoded_rows[row]
-                segments, seek = self._window_result(token_ids, score, windows[i])
+                segments, seek, _ = self._window_result(token_ids, score, windows[i], pending[i])
                 segments_per_file[i].extend(segments)
                 windows[i] = self._next_window(seek, totals[i], pending[i])
 
-        if self.vad_mode != "segment":
-            for segments, total in zip(segments_per_file, totals):
-                self._clamp_last_end(segments, total)
         return segments_per_file
 
     def _build_conditioned_prefix(self, prev_tokens):
         """Wrap the recording's bounded history in Whisper's prompt tokens."""
         return [self._startofprev_id, *prev_tokens, *self._sot_sequence]
 
-    def _parse_timestamp_tokens(self, token_ids, seek_samples, token_beg):
-        """Parse timestamp tokens from decoder output into segments.
-
-        Audio models generate: <|0.00|> text text <|5.00|> text <|10.00|>
-        Each timestamp pair delimits a segment. The last timestamp
-        determines the seek advancement for the next window.
-
-        Args:
-            token_ids: List of decoded token IDs
-            seek_samples: Current seek position in samples
-            token_beg: First timestamp token ID
-
-        Returns:
-            segments: list of {"start": float, "end": float, "text": str}
-            seek_delta_samples: how many audio samples to advance
-        """
-        seek_offset = seek_samples / self.sample_rate
+    def _parse_timestamp_tokens(self, token_ids, window, pending):
+        """Return the committed segments, next sample and tokens for alignment and history."""
+        start, end = window
+        token_beg = self.no_timestamps_token_id + 1
         segments = []
-        current_text_tokens = []
-        segment_start_time = seek_offset
-        last_timestamp_id = None
+        seek = start
+        text_start = 0
 
-        for tid in token_ids:
-            if tid >= token_beg:
-                timestamp = (tid - token_beg) * self.timestamp_resolution + seek_offset
-                if current_text_tokens:
-                    text = self._decode_token_ids(current_text_tokens)
-                    if text.strip():
-                        segments.append(
-                            {
-                                "start": round(segment_start_time, 2),
-                                "end": round(timestamp, 2),
-                                "text": text.strip(),
-                            }
-                        )
-                    current_text_tokens = []
-                segment_start_time = timestamp
-                last_timestamp_id = tid
-            elif tid in self._tgt_eos_idx:
+        def append_text(stop, boundary):
+            if stop == text_start:
+                return False
+            text = self._decode_token_ids(token_ids[text_start:stop]).strip()
+            if not text:
+                return False
+            segments.append(
+                {"start": round(seek / self.sample_rate, 2), "end": round(boundary / self.sample_rate, 2), "text": text}
+            )
+            return True
+
+        for i, tid in enumerate(token_ids):
+            if tid in self._tgt_eos_idx:
+                text_end = i
                 break
-            else:
-                current_text_tokens.append(tid)
-
-        if current_text_tokens:
-            text = self._decode_token_ids(current_text_tokens)
-            if text.strip():
-                segments.append(
-                    {
-                        "start": round(segment_start_time, 2),
-                        "end": round(seek_offset + float(self.chunk_length), 2),
-                        "text": text.strip(),
-                    }
-                )
-
-        if last_timestamp_id is not None:
-            token_offset = last_timestamp_id - token_beg
-            seek_delta_samples = int(token_offset * self.timestamp_resolution * self.sample_rate)
+            if tid >= token_beg:
+                offset = round((tid - token_beg) * self.timestamp_resolution * self.sample_rate)
+                boundary = min(end, max(seek, start + offset))
+                append_text(i, boundary)
+                seek = boundary
+                text_start = i + 1
         else:
-            seek_delta_samples = self.chunk_samples
+            # At the token limit, defer unfinished text only if its audio will be decoded again.
+            text_end = len(token_ids)
+            if text_start < text_end and start < seek < end and self._next_window(seek, end, pending) is not None:
+                return segments, seek, token_ids[:text_start]
 
-        return segments, seek_delta_samples
+        if append_text(text_end, end) or seek == start:
+            seek = end
+        return segments, seek, token_ids
 
     def _decode_token_ids(self, token_ids):
         """Decode token IDs to text using the HuggingFace tokenizer."""
@@ -760,9 +723,6 @@ class AudioPredictor(Translator):
         if segmented or len(prefix) + len(token_ids) > capacity:
             token_ids = token_ids[:-1]
             first_row -= 1
-        elif self.vad_mode == "none":
-            # Preserve the padded DTW grid of ordinary timestamp-seeking decodes.
-            window = AudioChunk(window.start_sample, window.start_sample + self.chunk_samples)
 
         attention = self._collect_cross_attention(token_ids, mel, device, prefix)
         heads = [

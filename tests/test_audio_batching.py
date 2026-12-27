@@ -38,11 +38,17 @@ def test_independent_seeks_and_row_removal():
     batch = tensorify_audio([({"src": x, "audio_file": str(i)}, i) for i, x in enumerate(clips)], "cpu")
     assert batch["srclen"].tolist() == [6, 2, 8]
     assert batch["audio_file"] == ["0", "1", "2"]
-    p._decode_with_fallback_batch = Mock(side_effect=lambda batch: [([int(x[0])], 1.0) for x in batch["src"]])
-    p._parse_timestamp_tokens = lambda ids, seek, beg: ([{"text": ids[0], "end": 99}], 2 if ids[0] == 10 else 4)
+    p.timestamp_resolution = 0.5
+    p._tgt_eos_idx = [0]
+    p._decode_token_ids = lambda ids: str(ids[0])
+
+    def decode(batch):
+        return [([int(x[0]), 102 if x[0] == 10 else 103, 0], 1.0) for x in batch["src"]]
+
+    p._decode_with_fallback_batch = decode
     with patch("eole.predict.audio_predictor.log_mel_spectrogram", side_effect=lambda x, *a, **k: x):
         rows = p._predict_with_timestamps_batched(batch["src"], "cpu")
-    assert [[s["text"] for s in row] for row in rows] == [[10, 12], [20], [30, 34]]
+    assert [[s["text"] for s in row] for row in rows] == [["10", "12"], ["20"], ["30", "34"]]
     assert [row[-1]["end"] for row in rows] == [1.5, 0.5, 2]
 
 

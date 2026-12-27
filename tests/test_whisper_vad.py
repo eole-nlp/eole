@@ -319,14 +319,72 @@ def test_shorter_than_median_filter_padding(whisper, samples):
     assert words == [dict(text="one", start=0, end=samples / 16000)]
 
 
-@pytest.mark.parametrize("trailing,expected_end", [([], 0.5), ([7], 1.0)])
-def test_chunk_skip_word_time_follows_the_last_text_segment(whisper, trailing, expected_end):
+@pytest.mark.parametrize("ending,expected_end", [([5], 0.5), ([7, 5], 1.0), ([7], 1.0)])
+def test_chunk_skip_word_time_follows_the_last_text_segment(whisper, ending, expected_end):
     whisper.update_settings(vad_mode="chunk_skip", timestamps="both")
     whisper._detect_speech = Mock(return_value=[AudioChunk(0, 8000)])
-    whisper._decode_with_fallback = Mock(return_value=([11, 6, 36, *trailing, 5], -1.0))
-    whisper._collect_cross_attention = Mock(return_value=[torch.zeros(1, 1, 7 + len(trailing), 50)])
+    whisper._decode_with_fallback = Mock(return_value=([11, 6, 36, *ending], -1.0))
+    whisper._collect_cross_attention = Mock(return_value=[torch.zeros(1, 1, 6 + len(ending), 50)])
     result = json.loads(_predict(whisper, torch.ones(16000))[2][0][0])
     assert result["words"][-1]["end"] == result["segments"][-1]["end"] == expected_end
+
+
+@pytest.mark.parametrize("mode", ["none", "chunk_skip"])
+@pytest.mark.parametrize("truncated", [False, True])
+@pytest.mark.parametrize("samples", [12000, 16000])
+def test_timestamp_seek_commits_trailing_text_once(whisper, mode, truncated, samples):
+    whisper.update_settings(vad_mode=mode, timestamps="both", condition_on_previous_text=True)
+    whisper._detect_speech = Mock(return_value=[AudioChunk(0, samples)])
+    prefixes = []
+
+    def decode(batch):
+        prefixes.append(whisper._decoder_prefix_ids)
+        if batch["src"][0, 0] == 0:
+            return [11, 6, 36, 7] if truncated else [11, 6, 36, 7, 5], -1.0
+        assert batch["src"][0, 0] == 8000
+        return [11, 7, 36, 5], -0.5
+
+    def attention(ids, mel, device, prefix):
+        weights = torch.zeros(1, 1, len(prefix) + len(ids), 50)
+        if 6 in ids and 7 in ids:
+            weights[0, 0, len(prefix) + 1, :25] = 1
+            weights[0, 0, len(prefix) + 3, 25:] = 1
+        return [weights]
+
+    whisper._decode_with_fallback = decode
+    whisper._collect_cross_attention = attention
+    result = json.loads(_predict(whisper, torch.arange(samples, dtype=torch.float))[2][0][0])
+    end = samples / whisper.sample_rate
+    assert result["text"] == "one two"
+    assert result["segments"] == [
+        dict(text="one", start=0, end=0.5, score=-1.0),
+        dict(text="two", start=0.5, end=end, score=-0.5 if truncated else -1.0),
+    ]
+    assert result["words"] == [dict(text="one", start=0, end=0.5), dict(text="two", start=0.5, end=end)]
+    expected = [[1, 2, 3]]
+    if truncated:
+        expected.append([4, 11, 6, 36, 1, 2, 3])
+    assert prefixes == expected
+
+
+@pytest.mark.parametrize("mode", ["none", "chunk_skip"])
+def test_batched_timestamp_seek_preserves_repeated_speech_in_next_window(whisper, mode):
+    whisper.update_settings(vad_mode=mode, timestamps="segment")
+    whisper._detect_speech = lambda waveform: [AudioChunk(0, len(waveform))]
+    rows = []
+
+    def decode(batch):
+        rows.append(batch["src"][:, 0].tolist())
+        if len(rows) == 1:
+            return [([11, 6, 36, 7, 5], -1.0), ([11, 6, 36, 7], -1.0)]
+        return [([11, 7, 36, 5], -0.5), ([11, 8, 36, 5], -0.5)]
+
+    whisper._decode_with_fallback_batch = decode
+    predictions = _predict(whisper, torch.arange(24000.0), torch.arange(32000.0, 48000.0))[2]
+    assert rows == [[0, 32000], [16000, 40000]]
+    first, second = [json.loads(result[0]) for result in predictions]
+    assert [(s["text"], s["start"], s["end"]) for s in first] == [("one", 0, 0.5), ("two", 0.5, 1), ("two", 1, 1.5)]
+    assert [(s["text"], s["start"], s["end"]) for s in second] == [("one", 0, 0.5), ("last", 0.5, 1)]
 
 
 @pytest.mark.parametrize("mode", ["chunk_skip", "segment"])
