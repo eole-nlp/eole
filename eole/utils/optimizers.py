@@ -77,6 +77,27 @@ def build_torch_optimizer(model: Module, config: Any, *, use_optimi: bool = True
         ),
     }
 
+    if config.optim == "muon":
+        # Keep embeddings and output projections on AdamW, including tied weights.
+        excluded = {
+            p
+            for name, module in model.named_modules()
+            if isinstance(module, (torch.nn.Embedding, torch.nn.EmbeddingBag))
+            or name.split(".")[-1] in {"generator", "lm_head"}
+            for p in module.parameters()
+        }
+        matrices, auxiliary = [], []
+        for p in params:
+            (matrices if p.ndim == 2 and p not in excluded else auxiliary).append(p)
+
+        kwargs = dict(lr=config.learning_rate, weight_decay=config.weight_decay)
+        optimizers = []
+        if matrices:
+            optimizers.append(torch.optim.Muon(matrices, adjust_lr_fn="match_rms_adamw", **kwargs))
+        if auxiliary:
+            optimizers.append(torch.optim.AdamW(auxiliary, betas=betas, eps=config.adam_eps, **kwargs))
+        return MultipleOptimizer(optimizers)
+
     # Handle special optimizers
     if config.optim == "sparseadam":
         return _build_sparse_adam_optimizer(model, config, betas, optim_module)
@@ -261,7 +282,7 @@ def rsqrt_decay(step: int, warmup_steps: int) -> float:
 
 
 class MultipleOptimizer:
-    """Wrapper for multiple optimizers (used for sparse Adam)."""
+    """Wrapper for multiple optimizers (used for sparse Adam and Muon)."""
 
     def __init__(self, optimizers: list[TorchOptimizer]) -> None:
         """Initialize with list of optimizers."""

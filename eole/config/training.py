@@ -24,6 +24,7 @@ class OptimizerConfig(Config):
         "adadelta",
         "adam",
         "adamw",
+        "muon",
         "sparseadam",
         "adafactor",
         "adamw8bit",
