@@ -10,6 +10,11 @@ in [Attention Is All You Need](https://arxiv.org/abs/1706.03762). The paper used
 WMT 2014. The larger run below uses the WMT17-hosted preprocessed English–German
 corpus and evaluates on Newstest2016.
 
+Both configurations use PyTorch Muon for hidden weight matrices and AdamW for
+embeddings, the output projection, biases and normalization parameters. Muon uses
+`match_rms_adamw` so both optimizers can share the learning-rate schedule.
+To run an AdamW baseline from scratch, set `training.optim` to `adamw`.
+
 ## Run the small example on CPU
 
 In a fresh Python 3.12 environment, install a compatible CPU build of PyTorch

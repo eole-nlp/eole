@@ -39,7 +39,7 @@ training:
   gpu_ranks: []
   compute_dtype: fp32
   use_amp: false
-  optim: adamw
+  optim: muon
   decay_method: none
   learning_rate: 0.003
   train_steps: 600
