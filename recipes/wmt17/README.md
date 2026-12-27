@@ -14,6 +14,7 @@ Both configurations use PyTorch Muon for hidden weight matrices and AdamW for
 embeddings, the output projection, biases and normalization parameters. Muon uses
 `match_rms_adamw` so both optimizers can share the learning-rate schedule.
 To run an AdamW baseline from scratch, set `training.optim` to `adamw`.
+See the [30K-step Muon and AdamW comparison](muon.md) for validation and test results.
 
 ## Run the small example on CPU
 
