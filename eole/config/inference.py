@@ -135,6 +135,10 @@ class DecodingConfig(Config):
     verbose: bool = Field(default=False, description="Print scores and predictions for each input.")
     with_score: bool = Field(default=False, description="Add a tab separated score to each output.")
     # Audio settings
+    vad_mode: Literal["none", "chunk_skip", "segment"] = Field(
+        default="none",
+        description="Disable voice activity detection, skip silent windows or decode detected speech spans.",
+    )
     transcript_mode: Literal["verbatim", "clean"] = Field(
         default="verbatim",
         description="Cohere Transcribe 2: retain fillers and repetitions or produce a clean transcript.",

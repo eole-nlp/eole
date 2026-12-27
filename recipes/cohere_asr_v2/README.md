@@ -30,10 +30,37 @@ Add `--gpu_ranks 0` for CUDA. Use `--batch_size` to process several files at onc
   `clean` requests an edited transcript.
 - Omit `--language` or pass `auto` to let the model infer the language without
   returning a language label. Explicit codes: `ar de el en es fr it ja ko nl pl pt vi zh`.
-- Longer recordings split at low-energy points in the final five seconds of
+- By default, longer recordings split at low-energy points in the final five seconds of
   each 35-second window. Chunks are decoded independently, then joined per file.
 
 This recipe does not support translation, text prompts or training.
+
+## Voice activity detection
+
+Both models can use the same local [Silero VAD checkpoint](../silero_vad/README.md#convert-once)
+as Whisper. For example, after conversion:
+
+```bash
+eole predict --model_path ./nano --src audio.txt --output captions.jsonl \
+  --data_type audio --language en --compute_dtype fp32 --timestamps both \
+  --vad '{"model_path":"./silero_vad.safetensors"}' --vad_mode segment
+```
+
+| `--vad_mode` | What Cohere decodes |
+|---|---|
+| `none` (default) | All energy-based chunks. The detector is neither loaded nor run. |
+| `chunk_skip` | Only energy-based chunks that overlap detected speech. The original chunk boundaries do not change. |
+| `segment` | Speech spans grouped into windows up to the checkpoint's chunk length (normally 35 s). Longer continuous speech is split without dropping samples. |
+
+In `segment` mode, `vad.max_merge_gap_ms` (default 2000) limits the pause
+between padded speech spans in one window. Pauses inside windows stay in the
+audio. All times refer to the original recording. Word timing still uses
+Cohere's native alignment heads. With either VAD mode, a recording with no
+detected speech keeps its output row with empty text and no captions.
+
+Configure `vad` once on the engine. You can override `vad_mode` per request,
+for example `engine.infer_list(["recording.wav"], settings={"vad_mode": "chunk_skip"})`.
+See [Silero VAD](../silero_vad/README.md#detect-speech) for boundary settings.
 
 ## Timestamps
 
@@ -48,7 +75,7 @@ line. `start` and `end` are seconds from the start of the original recording.
 | `--timestamps` | Output |
 |---|---|
 | `none` (default) | Plain transcript. |
-| `segment` | JSON array of `{start, end, text, score}`. Cohere segments are **decoding chunks**, not detected speech or sentence boundaries. |
+| `segment` | JSON array of `{start, end, text, score}`. Cohere segments are **decoding chunks**, not sentence boundaries. |
 | `word` | JSON array of `{start, end, text}` from the native alignment heads. Chinese and Japanese use tokenizer pieces. |
 | `both` | JSON object with `text`, `segments`, `words` and `meta`. Use `text` rather than joining the words to preserve punctuation and spacing. |
 
@@ -75,6 +102,8 @@ Use `align_audio` to time a script or corrected transcript without running
 transcription. Pass one text for the entire recording, even when the audio
 spans several chunks. The text should match the speech in the original
 language: forced alignment finds timings, not whether the text is correct.
+`align_audio` always uses the full recording with energy-based chunking,
+even if VAD is enabled for transcription.
 
 ```python
 from pathlib import Path

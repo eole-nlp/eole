@@ -22,6 +22,7 @@ from eole.models.hf_loader import build_train_config
 from eole.models.hf_mappings import KEY_MAPS, global_weights
 from eole.models.hf_tokenizer_assets import prepare_alignment_tokenizer
 from eole.predict import AudioPredictor, get_infer_class
+from eole.predict.inference import request_settings
 from eole.predict.transcription import PromptedTranscriptionPredictor, _join_transcriptions
 from eole.utils.misc import sequence_mask
 
@@ -281,17 +282,18 @@ def test_normalized_features_and_encoder_ignore_padded_frames():
     assert mask.shape == (2, 1, 19) and mask.sum(-1).tolist() == [[3], [0]]
 
 
-@pytest.fixture
-def prompted(tmp_path):
+def _make_prompted(tmp_path, *, audio=None, **options):
     import pyonmttok
     from tokenizers import Tokenizer, models
 
     tokens = ["<unk>", *PROMPT[:4], "<|verbatim|>", "<|clean|>", "<|unklang|>", "<|en|>"]
     vocab = pyonmttok.build_vocab_from_tokens(tokens)
     Tokenizer(models.WordLevel(vocab.tokens_to_ids)).save(str(tmp_path / "tokenizer.json"))
-    config = PredictConfig(model_path=str(tmp_path), src="unused", data_type="audio", beam_size=1, max_length=511)
+    config = PredictConfig(
+        model_path=str(tmp_path), src="unused", data_type="audio", beam_size=1, max_length=511, **options
+    )
     model_config = SimpleNamespace(
-        audio_features=AudioFeatureConfig(),
+        audio_features=audio or AudioFeatureConfig(),
         encoder=SimpleNamespace(num_mel_bins=128),
         decoder_prompt=PROMPT,
         languages=["en"],
@@ -310,12 +312,19 @@ def prompted(tmp_path):
     )
 
 
+@pytest.fixture
+def prompted(tmp_path):
+    return _make_prompted(tmp_path)
+
+
 def test_prompt_overrides_validate_and_reset_between_requests(prompted):
     p = prompted
     p.update_settings(language="en", transcript_mode="clean", timestamps="segment")
     assert p._prefix == [1, 2, 3, 4, 6, 8]
     with pytest.raises(ValueError, match="reconvert"):
         p.update_settings(timestamps="word")
+    with pytest.raises(ValueError, match="vad.model_path"):
+        p.update_settings(vad_mode="segment")
     for bad in [dict(language="fi"), dict(transcript_mode="raw"), dict(task="translate")]:
         with pytest.raises(ValueError):
             p.update_settings(**bad)
@@ -330,18 +339,89 @@ def test_prompt_overrides_validate_and_reset_between_requests(prompted):
     assert p.transcript_mode == "verbatim"
 
 
+def test_cohere_checkpoint_accepts_operator_vad(cohere_hf, tmp_path):
+    model = CohereASRV2ModelConfig(**build_config_dict(cohere_hf)[0])
+    checkpoint = dict(model=recursive_model_fields_set(model), inference=dict(data_type="audio", vad_mode="segment"))
+    (tmp_path / "config.json").write_text(json.dumps(checkpoint))
+    options = dict(model_path=str(tmp_path), src="unused", vad=dict(model_path="vad.safetensors"))
+    assert PredictConfig(**options).vad_mode == "none"
+    config = PredictConfig(**options, vad_mode="segment")
+    assert config.model.architecture == "cohere_asr_v2" and config.vad_mode == "segment"
+
+
+def test_cohere_vad_is_lazy_and_request_scoped(tmp_path, monkeypatch):
+    from eole.modules.vad.silero import SileroVAD
+
+    model = Mock(sample_rate=16000, hop_length=512)
+    model.probabilities.return_value = torch.zeros(10)
+    load = Mock(return_value=model)
+    monkeypatch.setattr(SileroVAD, "from_file", load)
+    p = _make_prompted(tmp_path, vad=dict(model_path="vad.safetensors"))
+    p.predict_batch = Mock()
+    p._decode_segments = Mock(return_value=[(dict(text="hello", score=-1), [])])
+    waveform = torch.zeros(5120)
+    assert next(p._predict_waveforms([waveform], False, None))[2] == ["hello"]
+    load.assert_not_called()
+    for mode in ("segment", "chunk_skip"):
+        with request_settings(p, dict(vad_mode=mode, beam_size=2, n_best=2, timestamps="segment")):
+            assert next(p._predict_waveforms([waveform], False, None)) == ([0, 0], [1, 1], ["[]", "[]"])
+            with pytest.raises(ValueError, match="engine"):
+                p.update_settings(vad=dict(model_path="other.safetensors"))
+            assert p.vad_mode == mode
+        assert p.vad_mode == "none" and p.n_best == 1
+    load.assert_called_once_with("vad.safetensors", 16000)
+    assert model.probabilities.call_count == 2 and p.predict_batch.call_count == 1
+
+
+@pytest.mark.parametrize(
+    "mode,expected",
+    [
+        ("chunk_skip", [(0, 1600), (3200, 4800), (4800, 6400)]),
+        ("segment", [(100, 1600), (3200, 4400), (4400, 5600), (5800, 5801)]),
+    ],
+)
+def test_cohere_vad_keeps_original_clips_and_word_offsets(tmp_path, mode, expected):
+    p = _make_prompted(
+        tmp_path,
+        audio=AudioFeatureConfig(chunk_length=0.1, chunking={"search_window_seconds": 0}),
+        vad=dict(model_path="vad.safetensors", max_merge_gap_ms=10),
+    )
+    # The first 160-sample gap fits. The last 200-sample gap separates a sub-hop tail.
+    speech = [AudioChunk(100, 1040), AudioChunk(1200, 1600), AudioChunk(3200, 5600), AudioChunk(5800, 5801)]
+    p._detect_speech = Mock(side_effect=[[], speech])
+    p.aligner = Mock()
+    p.aligner.align.side_effect = lambda text, lang, span, project: (
+        [dict(text=text, start=span.start_sample / 16000, end=span.end_sample / 16000)],
+        {},
+    )
+    p.features.batch = Mock(wraps=p.features.batch)
+    p.update_settings(vad_mode=mode, timestamps="both", refine_word_timestamps=False)
+    tokens = torch.tensor([*p._prefix[1:], 1])
+    p.predict_batch = Mock(return_value={"predictions": [[tokens]], "scores": [[-1]]})
+    audio = torch.arange(8000.0)
+    silent, spoken = list(p._predict_waveforms([torch.zeros_like(audio), audio], False, None))
+    assert p._detect_speech.call_count == 2 and p.predict_batch.call_count == len(expected)
+    assert not json.loads(silent[2][0])["words"]
+    result = json.loads(spoken[2][0])
+    for field in ("segments", "words"):
+        assert [(item["start"], item["end"]) for item in result[field]] == [(a / 16000, b / 16000) for a, b in expected]
+    for call, (start, end) in zip(p.features.batch.call_args_list, expected, strict=True):
+        torch.testing.assert_close(call.args[0][0], audio[start:end])
+
+
 @pytest.fixture
-def audio_engine(prompted):
+def audio_engine(tmp_path):
     engine = object.__new__(InferenceEnginePY)
     engine.config = SimpleNamespace(world_size=1)
     engine.continuous = None
-    engine.predictor = prompted
+    engine.predictor = _make_prompted(tmp_path, vad=dict(model_path="missing.safetensors"), vad_mode="segment")
     return engine
 
 
 @pytest.mark.parametrize("options,refine", [({}, True), ({"refine_word_timestamps": False}, False)])
 def test_reference_alignment_is_independent_of_decoding(audio_engine, options, refine):
     p = audio_engine.predictor
+    assert p.vad_mode == "segment"
 
     def align(text, language, chunks, project):
         assert (text, language, chunks) == ("Hello!", None, [AudioChunk(0, 1600)])
@@ -436,7 +516,7 @@ def test_mixed_length_chunks_keep_rows_ranks_and_absolute_times():
     p.sample_rate = audio.sample_rate
     p._prefix, p.n_best, p._dev = [10, 11, 12], 2, "cpu"
     p.features = NormalizedLogMel(audio, 16)
-    p.timestamps_output, p.language = "segment", "en"
+    p.timestamps_output, p.language, p.vad_mode = "segment", "en", "none"
     p.tokenizer = Mock()
     p.tokenizer.decode_batch.side_effect = lambda rows, **kw: [chr(ids[0]) for ids in rows]
     choices = {5: ("XY", [-3, -4]), 10: ("AB", [-1, -2]), 2: ("CD", [-1, -10])}

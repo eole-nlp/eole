@@ -43,6 +43,7 @@ def whisper():
     p = object.__new__(AudioPredictor)
     config = DecodingConfig(language="en", task="transcribe", max_length=64, beam_size=3)
     p._defaults = audio_defaults(config)
+    p._vad_config = None
     p.model = torch.nn.Linear(1, 1)
     p.model.decoder = SimpleNamespace(kvcache_maxsize=128)
     p.max_length, p.beam_size, p.n_best, p.top_k = 64, 3, 1, 0

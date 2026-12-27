@@ -61,6 +61,15 @@ class PositionEncodingType(str, Enum):
     Alibi = "Alibi"
 
 
+class VADDefaults:
+    """Speech boundaries shared by standalone detection and transcription."""
+
+    THRESHOLD = 0.5
+    MIN_SPEECH_DURATION_MS = 250
+    MIN_SILENCE_DURATION_MS = 100
+    SPEECH_PAD_MS = 30
+
+
 class InferenceConstants:
     """Constants used across inference engines."""
 

@@ -30,6 +30,7 @@ def audio_defaults(config):
         "task",
         "initial_prompt",
         "condition_on_previous_text",
+        "vad_mode",
         "transcript_mode",
         "refine_word_timestamps",
         "timestamps",
@@ -37,11 +38,15 @@ def audio_defaults(config):
     return {key: getattr(config, key) for key in fields}
 
 
-def audio_request(defaults, overrides):
+def audio_request(defaults, overrides, vad=None):
     """Validate against the engine defaults, never the previous request."""
+    if "vad" in overrides:
+        raise ValueError("Configure vad on the engine; requests may only change vad_mode.")
     values = {key: overrides.get(key, default) for key, default in defaults.items()}
     values["timestamps"] = timestamp_mode(overrides, defaults["timestamps"])
     request = DecodingConfig(**values)
+    if request.vad_mode != "none" and vad is None:
+        raise ValueError("vad_mode requires a local detector configured with vad.model_path.")
     if not 1 <= request.n_best <= request.beam_size:
         raise ValueError("Transcription requires 1 <= n_best <= beam_size.")
     return request

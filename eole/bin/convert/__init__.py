@@ -9,5 +9,6 @@ COMMANDS = build_commands(
     ("T5", "convert_T5", "T5Converter", "Convert a T5 checkpoint to the Eole format"),
     ("COMET", "convert_COMET", "CometConverter", "Convert a COMET checkpoint for scoring"),
     ("MetricX", "convert_MetricX", "MetricXConverter", "Convert a MetricX checkpoint for scoring"),
+    ("silero", "convert_silero", "SileroConverter", "Convert a Silero VAD checkpoint to safetensors"),
     ("onmt_config", "convert_onmt_config", "OnmtConfigConverter", "Convert an OpenNMT-py config"),
 )
