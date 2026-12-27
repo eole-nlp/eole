@@ -343,7 +343,7 @@ def test_cohere_checkpoint_accepts_operator_vad(cohere_hf, tmp_path):
     model = CohereASRV2ModelConfig(**build_config_dict(cohere_hf)[0])
     checkpoint = dict(model=recursive_model_fields_set(model), inference=dict(data_type="audio", vad_mode="segment"))
     (tmp_path / "config.json").write_text(json.dumps(checkpoint))
-    options = dict(model_path=str(tmp_path), src="unused", vad=dict(model_path="vad.safetensors"))
+    options = dict(model_path=str(tmp_path), src="unused", vad=dict(model_path="./vad"))
     assert PredictConfig(**options).vad_mode == "none"
     config = PredictConfig(**options, vad_mode="segment")
     assert config.model.architecture == "cohere_asr_v2" and config.vad_mode == "segment"
@@ -352,11 +352,11 @@ def test_cohere_checkpoint_accepts_operator_vad(cohere_hf, tmp_path):
 def test_cohere_vad_is_lazy_and_request_scoped(tmp_path, monkeypatch):
     from eole.modules.vad.silero import SileroVAD
 
-    model = Mock(sample_rate=16000, hop_length=512)
-    model.probabilities.return_value = torch.zeros(10)
+    model = SileroVAD()
+    model.probabilities = Mock(return_value=torch.zeros(10))
     load = Mock(return_value=model)
     monkeypatch.setattr(SileroVAD, "from_file", load)
-    p = _make_prompted(tmp_path, vad=dict(model_path="vad.safetensors"))
+    p = _make_prompted(tmp_path, hf_token="token", vad=dict(model_path="org/silero", revision="a" * 40))
     p.predict_batch = Mock()
     p._decode_segments = Mock(return_value=[(dict(text="hello", score=-1), [])])
     waveform = torch.zeros(5120)
@@ -366,10 +366,10 @@ def test_cohere_vad_is_lazy_and_request_scoped(tmp_path, monkeypatch):
         with request_settings(p, dict(vad_mode=mode, beam_size=2, n_best=2, timestamps="segment")):
             assert next(p._predict_waveforms([waveform], False, None)) == ([0, 0], [1, 1], ["[]", "[]"])
             with pytest.raises(ValueError, match="engine"):
-                p.update_settings(vad=dict(model_path="other.safetensors"))
+                p.update_settings(vad=dict(model_path="./other"))
             assert p.vad_mode == mode
         assert p.vad_mode == "none" and p.n_best == 1
-    load.assert_called_once_with("vad.safetensors", 16000)
+    load.assert_called_once_with("org/silero", 16000, token="token", revision="a" * 40)
     assert model.probabilities.call_count == 2 and p.predict_batch.call_count == 1
 
 
@@ -384,7 +384,7 @@ def test_cohere_vad_keeps_original_clips_and_word_offsets(tmp_path, mode, expect
     p = _make_prompted(
         tmp_path,
         audio=AudioFeatureConfig(chunk_length=0.1, chunking={"search_window_seconds": 0}),
-        vad=dict(model_path="vad.safetensors", max_merge_gap_ms=10),
+        vad=dict(model_path="./vad", max_merge_gap_ms=10),
     )
     # The first 160-sample gap fits. The last 200-sample gap separates a sub-hop tail.
     speech = [AudioChunk(100, 1040), AudioChunk(1200, 1600), AudioChunk(3200, 5600), AudioChunk(5800, 5801)]
@@ -414,7 +414,7 @@ def audio_engine(tmp_path):
     engine = object.__new__(InferenceEnginePY)
     engine.config = SimpleNamespace(world_size=1)
     engine.continuous = None
-    engine.predictor = _make_prompted(tmp_path, vad=dict(model_path="missing.safetensors"), vad_mode="segment")
+    engine.predictor = _make_prompted(tmp_path, vad=dict(model_path="./missing-detector"), vad_mode="segment")
     return engine
 
 

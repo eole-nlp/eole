@@ -5,6 +5,7 @@ from safetensors import safe_open
 from torch import nn
 from torch.nn import functional as F
 
+from eole.config.vad import SileroCheckpointConfig, resolve_silero_checkpoint
 from eole.modules.vad.vad import VADBase
 
 
@@ -13,10 +14,13 @@ class SileroVAD(VADBase):
 
     _WINDOWS_PER_BLOCK = 1024
 
-    def __init__(self, sample_rate=16000):
-        if not isinstance(sample_rate, int) or sample_rate not in (8000, 16000):
+    def __init__(self, sample_rate=16000, *, config: SileroCheckpointConfig | None = None):
+        config = config or SileroCheckpointConfig.v6_2()
+        model_config = config.model
+        if not isinstance(sample_rate, int) or sample_rate not in model_config.sample_rates:
             raise ValueError("Silero VAD requires a sample rate of 8000 or 16000 Hz.")
-        super().__init__(sample_rate, hop_length=sample_rate * 32 // 1000)
+        hop_length = sample_rate * model_config.window_duration_ms // 1000
+        super().__init__(sample_rate, hop_length, inference=config.inference)
         self.window_size = self.hop_length
         self.context_size = self.window_size // 8
         n_fft = self.window_size // 2
@@ -30,16 +34,26 @@ class SileroVAD(VADBase):
                 nn.Conv1d(64, 128, 3, padding=1),
             ]
         )
-        self.rnn = nn.LSTM(128, 128, batch_first=True)
-        self.output = nn.Conv1d(128, 1, 1)
+        self.rnn = nn.LSTM(128, model_config.hidden_size, batch_first=True)
+        self.output = nn.Conv1d(model_config.hidden_size, 1, 1)
 
     @classmethod
-    def from_file(cls, path, sample_rate=16000):
-        """Load one rate from a local ``eole convert silero`` checkpoint."""
+    def from_file(cls, path, sample_rate=16000, *, token=None, revision=None):
+        """Load one sample rate from a local checkpoint directory or Hugging Face model ID."""
+        from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf_repo
+
+        if isinstance(path, str) and is_hf_model_id(path):
+            directory = resolve_preconverted_eole_hf_repo(path, token=token, revision=revision)
+            if directory is None:
+                raise FileNotFoundError(f"Could not resolve a converted Silero VAD checkpoint from {path}.")
+            path = directory
+        elif revision is not None:
+            raise ValueError("vad.revision requires a Hugging Face model ID in vad.model_path")
+        config, weights_path = resolve_silero_checkpoint(path)
         with torch.device("meta"):
-            model = cls(sample_rate)
+            model = cls(sample_rate, config=config)
         prefix = f"{sample_rate}."
-        with safe_open(path, framework="pt", device="cpu") as weights:
+        with safe_open(weights_path, framework="pt", device="cpu") as weights:
             state = {
                 key.removeprefix(prefix): weights.get_tensor(key) for key in weights.keys() if key.startswith(prefix)
             }

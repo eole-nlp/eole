@@ -37,13 +37,13 @@ This recipe does not support translation, text prompts or training.
 
 ## Voice activity detection
 
-Both models can use the same local [Silero VAD checkpoint](../silero_vad/README.md#convert-once)
-as Whisper. For example, after conversion:
+Both models can use the same [Silero VAD checkpoint](../silero_vad/README.md#use-a-converted-model)
+as Whisper. Pass a Hugging Face ID or local path:
 
 ```bash
 eole predict --model_path ./nano --src audio.txt --output captions.jsonl \
   --data_type audio --language en --compute_dtype fp32 --timestamps both \
-  --vad '{"model_path":"./silero_vad.safetensors"}' --vad_mode segment
+  --vad '{"model_path":"eole-nlp/silero-vad-v6.2-eole"}' --vad_mode segment
 ```
 
 | `--vad_mode` | What Cohere decodes |

@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 from safetensors import SafetensorError, safe_open
 
 from eole.config.run import TrainConfig
+from eole.config.vad import SileroCheckpointConfig
 from eole.utils.logging import logger
 
 
@@ -78,25 +79,18 @@ def hf_cache_dir(model_id):
     return os.path.join(os.path.expanduser("~"), ".cache", "eole", "hf", slug)
 
 
-def _repo_files_look_like_eole_model(repo_files):
-    return (
-        "config.json" in repo_files
-        and "vocab.json" in repo_files
-        and any(fnmatch.fnmatch(filename, "model.*.safetensors") for filename in repo_files)
-    )
-
-
-def _config_file_is_loadable_eole_model(config_path):
-    if not os.path.exists(config_path):
-        return False
+def _load_eole_model_config(config_path):
     try:
         with open(config_path, encoding="utf-8") as f:
             config = json.load(f)
+        model = config.get("model")
+        if isinstance(model, dict) and model.get("architecture") == "silero_vad":
+            return SileroCheckpointConfig.model_validate(config).model
         config["data"] = {}
-        return TrainConfig(**config).model is not None
+        return TrainConfig(**config).model
     except Exception as exc:
         logger.debug("Invalid EOLE config at %s: %s", config_path, exc)
-        return False
+        return None
 
 
 def validate_revision(revision):
@@ -110,11 +104,13 @@ def _complete_snapshot(directory, shards):
     try:
         if not shards or sorted(p.name for p in directory.glob("model.*.safetensors")) != shards:
             return False
-        if not _config_file_is_loadable_eole_model(directory / "config.json"):
+        model = _load_eole_model_config(directory / "config.json")
+        if model is None:
             return False
-        with (directory / "vocab.json").open(encoding="utf-8") as file:
-            if not isinstance(json.load(file), dict):
-                return False
+        if model.architecture != "silero_vad":
+            with (directory / "vocab.json").open(encoding="utf-8") as file:
+                if not isinstance(json.load(file), dict):
+                    return False
         for name in shards:
             with safe_open(str(directory / name), framework="pt", device="cpu") as weights:
                 if not weights.keys():
@@ -161,12 +157,12 @@ def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, 
         return None
 
     files = [item.rfilename for item in info.siblings]
-    if not _repo_files_look_like_eole_model(files):
+    shards = sorted(name for name in files if fnmatch.fnmatch(name, "model.*.safetensors") and "/" not in name)
+    if "config.json" not in files or not shards:
         return None
     sha = validate_revision(info.sha)
     if not sha or (revision and sha != revision):
         raise RuntimeError(f"Unexpected Hugging Face revision for {model_name}: {sha}")
-    shards = sorted(name for name in files if fnmatch.fnmatch(name, "model.*.safetensors") and "/" not in name)
     directory = root / sha
     directory.mkdir(parents=True, exist_ok=True)
     options = dict(repo_id=model_name, token=token, revision=sha, local_dir=str(directory))
@@ -174,7 +170,12 @@ def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, 
         config_path = hf_hub_download(filename="config.json", **options)
     except Exception as exc:
         raise RuntimeError(f"Hugging Face repo {model_name} config validation failed.") from exc
-    if not _config_file_is_loadable_eole_model(config_path):
+    model = _load_eole_model_config(config_path)
+    if model is None:
+        return None
+    if model.architecture == "silero_vad":
+        options["allow_patterns"] = ["config.json", *shards]
+    elif "vocab.json" not in files:
         return None
 
     logger.info("Downloading pre-converted EOLE model %s at %s", model_name, sha)

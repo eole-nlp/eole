@@ -46,7 +46,7 @@ def audio_request(defaults, overrides, vad=None):
     values["timestamps"] = timestamp_mode(overrides, defaults["timestamps"])
     request = DecodingConfig(**values)
     if request.vad_mode != "none" and vad is None:
-        raise ValueError("vad_mode requires a local detector configured with vad.model_path.")
+        raise ValueError("vad_mode requires a detector configured with vad.model_path.")
     if not 1 <= request.n_best <= request.beam_size:
         raise ValueError("Transcription requires 1 <= n_best <= beam_size.")
     return request
