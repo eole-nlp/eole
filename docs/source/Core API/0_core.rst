@@ -50,7 +50,7 @@ Trainer
 Loss
 ----
 
-.. autoclass:: eole.utils.loss.LossCompute
+.. autoclass:: eole.training.loss.LossCompute
     :members:
 
 Optimizer

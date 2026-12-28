@@ -15,6 +15,7 @@ FORBIDDEN = {
 
 # Existing upward imports only. Remove entries when moving their callers.
 COMPATIBILITY_IMPORTS = {
+    "loss.py": {"training.loss"},
     "optimizers.py": {"training.optimizers"},
 }
 
@@ -25,7 +26,6 @@ UTILS_EXCEPTIONS = {
     "earlystopping.py": {"scorers"},
     "generate_utils.py": {"predict", "predict.prediction"},
     "inference_backends.py": {"modules.gdn", "modules.gdn.gated_delta_net"},
-    "loss.py": {"models.model", "modules.legacy.sparse_losses", "modules.legacy.sparse_activations"},
     "scorer.py": {"transforms", "transforms.tokenize"},
     "scoring_utils.py": {"inputters.dynamic_iterator", "predict", "predict.audio_predictor", "transforms"},
 }
@@ -87,3 +87,10 @@ def test_legacy_optimizer_exports():
     assert utils.Optimizer is legacy.Optimizer is optimizers.Optimizer
     assert utils.MultipleOptimizer is legacy.MultipleOptimizer is optimizers.MultipleOptimizer
     assert legacy.build_torch_optimizer is optimizers.build_torch_optimizer
+
+
+def test_legacy_loss_export():
+    from eole.training.loss import LossCompute
+    from eole.utils.loss import LossCompute as LegacyLossCompute
+
+    assert LegacyLossCompute is LossCompute

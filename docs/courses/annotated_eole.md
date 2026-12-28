@@ -57,7 +57,7 @@ bin/run/train.py → training/launcher.py → training/worker.py → training/tr
                                                                 │
                           inputters/ + transforms/ ──→ batches ─┤
                           models/model.py ────────────→ forward ─┤
-                          utils/loss.py + training/optimizers.py ───┘
+                          training/loss.py + training/optimizers.py ───┘
 ```
 
 **Inference** (`eole predict` / `eole serve`):
@@ -1049,7 +1049,7 @@ tables in encoder–decoder models.
 - [`training/worker.py::train_worker`](../../eole/training/worker.py)
 - [`training/trainer.py::Trainer._accum_batches`](../../eole/training/trainer.py)
 - [`training/trainer.py::GradientSynchronizer.synchronize`](../../eole/training/trainer.py)
-- [`utils/loss.py::LossCompute.forward`](../../eole/utils/loss.py)
+- [`training/loss.py::LossCompute.forward`](../../eole/training/loss.py)
 - [`training/optimizers.py::Optimizer.step`](../../eole/training/optimizers.py)
 
 ### 11.1 From CLI to loop
@@ -1130,7 +1130,7 @@ caught, the batch skipped, and — in data-parallel mode — all ranks vote via
 
 ### 11.3 The loss
 
-`LossCompute` (`utils/loss.py`) wraps the generator and the criterion. The
+`LossCompute` (`training/loss.py`) wraps the generator and the criterion. The
 criterion is plain PyTorch (`loss.py`):
 
 ```python
