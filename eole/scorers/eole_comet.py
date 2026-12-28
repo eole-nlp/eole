@@ -31,7 +31,7 @@ def _resolve_model_dir(model_name):
         candidate = os.path.join(model_root, "comet", _slug(model_name))
         if os.path.isdir(candidate):
             return candidate
-    resolved = resolve_preconverted_eole_hf_repo(model_name)
+    resolved = resolve_preconverted_eole_hf_repo(model_name, expected_architecture="transformer_encoder_scorer")
     if resolved is not None:
         return resolved
     raise FileNotFoundError(

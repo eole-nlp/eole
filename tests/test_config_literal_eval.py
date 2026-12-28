@@ -58,7 +58,8 @@ class TestConfigLiteralEval(unittest.TestCase):
             }
             config_path.write_text(json.dumps(cfg), encoding="utf-8")
 
-            self.assertIsNone(_load_eole_model_config(config_path))
+            with self.assertRaises(ValueError):
+                _load_eole_model_config(config_path)
             self.assertFalse(marker.exists())
 
     def test_model_config_str_to_dict_allows_literals_and_rejects_code(self):
