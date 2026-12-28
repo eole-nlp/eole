@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from eole import TrainingPipeline
-from eole.utils.optimizers import Optimizer
+from eole.training.optimizers import Optimizer
 from tests.recovery_utils import base_model, recipe
 
 

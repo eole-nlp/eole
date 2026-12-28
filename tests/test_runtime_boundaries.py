@@ -14,6 +14,10 @@ FORBIDDEN = {
 }
 
 # Existing upward imports only. Remove entries when moving their callers.
+COMPATIBILITY_IMPORTS = {
+    "optimizers.py": {"training.optimizers"},
+}
+
 UTILS_EXCEPTIONS = {
     "chat_template.py": {"transforms.sft"},
     "cnn_factory.py": {"modules.legacy.weight_norm"},
@@ -60,7 +64,7 @@ def test_utils_dependencies():
             if name.split(".")[0] not in {"utils", "config", "constants"}:
                 actual.setdefault(path.relative_to(root).as_posix(), set()).add(name)
     # Exact equality also catches obsolete exceptions.
-    assert actual == UTILS_EXCEPTIONS
+    assert actual == UTILS_EXCEPTIONS | COMPATIBILITY_IMPORTS
 
 
 def test_legacy_inference_imports_share_the_runtime_classes():
@@ -73,3 +77,13 @@ def test_legacy_inference_imports_share_the_runtime_classes():
     assert inference_engine.InferenceEngineCT2 is ct2_engine.InferenceEngineCT2
     assert continuous.ContinuousService is continuous_service.ContinuousService
     assert continuous.StreamRequest is continuous_service.StreamRequest
+
+
+def test_legacy_optimizer_exports():
+    from eole import utils
+    from eole.training import optimizers
+    from eole.utils import optimizers as legacy
+
+    assert utils.Optimizer is legacy.Optimizer is optimizers.Optimizer
+    assert utils.MultipleOptimizer is legacy.MultipleOptimizer is optimizers.MultipleOptimizer
+    assert legacy.build_torch_optimizer is optimizers.build_torch_optimizer

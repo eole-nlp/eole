@@ -829,7 +829,7 @@ class NoamOpt:
         self.optimizer.zero_grad()
 ```
 
-> **In Eole** — [`eole/utils/optimizers.py::noam_decay`](../../eole/utils/optimizers.py)
+> **In Eole** — [`eole/training/optimizers.py::noam_decay`](../../eole/training/optimizers.py)
 > uses **the same formula**, with the configured base
 > learning rate in the role of `factor`:
 > ```python
@@ -1244,7 +1244,7 @@ Transformer's visualization section shows them for a real translation model.
 | Decoder re-computes the whole prefix per token | **KV cache**: one token per step, cross-attention K/V prefilled once (`decoders/kv_cache.py`, `predict/inference.py`) |
 | Argmax greedy decode | Pluggable search: greedy/sampling/beam, length & coverage penalties, n-gram blocking (`predict/beam_search.py`) |
 | Fixed random batches | Dynamic batching by token budget, transform pipe, numericalization (`inputters/dynamic_iterator.py`) |
-| `NoamOpt` wrapper | `Optimizer` + `noam_decay` (same formula) + AMP, grad clipping, distributed sync (`utils/optimizers.py`, `training/trainer.py`) |
+| `NoamOpt` wrapper | `Optimizer` + `noam_decay` (same formula) + AMP, grad clipping, distributed sync (`training/optimizers.py`, `training/trainer.py`) |
 | — | Everything the toy doesn't have: MoE, quantization, LoRA, vision/audio encoders, speculative decoding, continuous batching, scoring models (see [The Annotated Eole](annotated_eole.md) §13) |
 
 ---

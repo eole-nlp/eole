@@ -128,7 +128,7 @@ def test_filtered_step_gradient(rewards, expected):
 
 
 def test_empty_batch_advances_schedule_without_adam_update():
-    from eole.utils.optimizers import Optimizer
+    from eole.training.optimizers import Optimizer
 
     weight = torch.nn.Parameter(torch.ones(1))
     adam = torch.optim.AdamW([weight], lr=0.1)
@@ -245,7 +245,7 @@ def test_distributed_flat_rank_participates_and_follows_global_signal(monkeypatc
 
 
 def test_amp_overflow_counts_as_skipped():
-    from eole.utils.optimizers import Optimizer
+    from eole.training.optimizers import Optimizer
 
     weight = torch.nn.Parameter(torch.ones(1))
     opt = Optimizer(torch.optim.AdamW([weight]), 0.1)

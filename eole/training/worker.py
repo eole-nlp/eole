@@ -17,7 +17,7 @@ from eole.inputters.inputter import vocabs_to_dict, build_vocab, dict_to_vocabs
 from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
 from eole.inputters.text_corpus import save_transformed_sample
 from eole.models.model_saver import get_metadata
-from eole.utils.optimizers import Optimizer
+from eole.training.optimizers import Optimizer
 from eole.utils.misc import set_random_seed, configure_cuda_backends
 from eole.training.events import TrainingResult
 from eole.training.parallel import data_partition
