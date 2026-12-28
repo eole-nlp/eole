@@ -4,7 +4,6 @@ import hashlib
 from io import BytesIO
 from pathlib import Path
 
-import torch
 from safetensors.torch import save_file
 
 from eole.bin import BaseBin
