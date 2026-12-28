@@ -1,12 +1,94 @@
 # Changelog
 
-This is just a centralised version of the Github automatically generated Release changelogs.
-
 ## Unreleased
 
-- Training now applies `max_grad_norm` once across all optimizer groups after AMP unscaling. This can change updates for Muon with AdamW and mixed SparseAdam runs. Set `max_grad_norm: 0` to disable clipping.
+### Upgrading from 0.7.4
 
-- The new `eole[fla]` extra installs `fla-core==0.6.2` for Gated DeltaNet GPU kernels. `eole[all]` now includes this dependency too.
+- **Check your PyTorch version.** Eole now requires `>=2.15.0,<2.17`.
+  Upgrade 2.14.x before installing. The [prebuilt CUDA wheel](README.md#from-a-wheel)
+  targets PyTorch 2.15.0, CUDA 13.2 and Python 3.12. For a different stack,
+  build the extension from source. Install `eole[fla]` for Gated DeltaNet GPU
+  kernels. This extra and `eole[all]` include `fla-core==0.6.2`.
+- **Choose how to resume.** By default, `pipeline.resume(path)` restores the
+  optimizer and restarts data iteration. Older checkpoints cannot use exact
+  mode. For [packed pretraining](recipes/fineweb-edu-and-more/README.md),
+  keep the old `step_N.stream.json` beside its step directory. New checkpoints
+  store versioned `recovery.json` inside the directory. Keep it private because
+  it can contain buffered training tokens.
+- **Check optimizer settings.** The [WMT17 recipes](recipes/wmt17/README.md)
+  now use Muon. Set `training.optim: adamw` to reproduce the previous recipe
+  choice. When switching optimizers from a checkpoint, use `reset_optim: all`.
+  To keep moments and the AMP scaler for the same optimizer while starting a
+  new schedule with new settings, use `reset_optim: keep_states`.
+- **Expect different updates when clipping multiple groups.** After AMP
+  unscaling, `max_grad_norm` now limits the combined norm across all groups.
+  This affects Muon with AdamW and mixed SparseAdam runs. A value of `0`
+  still disables clipping.
+- **Review validation dashboards.** Eole weights objective metrics by their
+  contributing examples or tokens. Policy training reports loss and
+  throughput. Use teacher-forced validation for perplexity.
+
+### Training and recovery
+
+- For supported single-worker runs, use `pipeline.resume(path, mode="exact")`
+  or set `training.train_from` to the step directory with `reset_optim: none`
+  and `resume_mode: exact` under `training`. Keep inputs, tokenizer, model
+  settings and hardware unchanged. Exact recovery requires deterministic
+  kernels and excludes ordinary dynamic iterators, separate rollout replicas,
+  LoRA and weight averaging.
+- For [decoder SFT, REINFORCE and GRPO](recipes/rl/README.md#exact-recovery-for-decoder-conversations),
+  enable `training.rl_ordered_stream: true` from the start. Use local JSONL,
+  sentence batches and only `sft_tokenize`. For GRPO, save at collection
+  boundaries by choosing a save interval divisible by `rl_updates_per_group`.
+  Keep a boundary checkpoint if the final step falls mid-collection.
+  GRPO now reports applied and skipped updates separately from schedule steps.
+- [DPO](recipes/rl/README.md) can resume at the next unseen pair and checks
+  the data, tokenizer and frozen reference against the checkpoint. To enable
+  best-checkpoint selection, supply validation pairs and positive
+  `early_stopping` patience. Eole minimizes `dpo_loss` by default, or maximizes
+  `preference_accuracy` or `reward_margin`. Keep the prior best step directory
+  when resuming. In Python, `best_checkpoint` and `checkpoint` identify the
+  best and final steps respectively.
+- [Muon](recipes/wmt17/muon.md) updates hidden matrices while AdamW handles
+  embeddings, output projections, biases and normalization parameters.
+  Pure BF16 and FP16 training uses compensated Muon updates. FP32 and AMP
+  use native PyTorch Muon.
+
+### Prediction, audio and model loading
+
+- Served `sft_tokenize` conversations now use the training prompt format.
+  Supply structured messages ending in a user turn. Hugging Face chat
+  templates handle generation blocks and default tool selection. Decoder
+  training and evaluation also check token IDs and reward context limits.
+- [Whisper](recipes/whisper/README.md) and [Cohere Transcribe](recipes/cohere_asr_v2/README.md)
+  support [Silero voice activity detection](recipes/silero_vad/README.md).
+  Set `vad.model_path` to a converted checkpoint directory or Hub ID.
+  Choose `vad_mode: chunk_skip` to skip silent windows or `vad_mode: segment`
+  to decode speech regions. The default is off. If you used the development
+  converter that produced a single file, reconvert into a new directory.
+- [Hub resolution](recipes/hf/README.md#troubleshooting-hub-resolution)
+  distinguishes access, revision, download and cache failures. Check the
+  reported ID and revision before retrying. Silero, COMET and MetricX reject
+  incompatible architectures before downloading weights.
+
+### Python imports and release checks
+
+- Existing public utility imports remain available. The
+  [architecture guide](docs/ARCHITECTURE.md#where-does-a-new-feature-go)
+  lists the new locations. Use `eole.training` for optimizers, losses, early stopping and validation,
+  `eole.predict` for generation and backend setup, and `eole.scorers` for
+  shared scoring helpers.
+- Publication now checks offline post-training, Gemma 3 conversion and
+  configured GPU jobs. The installed CUDA wheel test covers Marlin, FLA
+  and a short SFT run.
+
+### Known limitation
+
+- CUDA training can fail during backpropagation through `eole._sdpa` when
+  `EOLE_TORCH_COMPILE=1`. Leave this environment variable unset or set it to
+  `0` before starting training. This is separate from `training.torch_compile`.
+
+[Changes since 0.7.4](https://github.com/eole-nlp/eole/compare/0.7.4...main)
 
 ## 0.7.4
 
