@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 
 from eole.encoders.encoder import EncoderBase
-from eole.utils.cnn_factory import StackedCNN
+from eole.modules.legacy.cnn_factory import StackedCNN
 
 
 class CNNEncoder(EncoderBase):

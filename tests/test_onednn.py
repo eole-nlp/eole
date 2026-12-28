@@ -9,7 +9,7 @@ from torch import nn
 
 from eole.config.run import PredictConfig
 from eole.modules import onednn
-from eole.predict.inference import prepare_inference_projections
+from eole.predict.backends import prepare_inference_projections
 
 
 @pytest.fixture

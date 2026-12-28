@@ -8,6 +8,7 @@ from typing import List, Optional, Tuple, Dict, Any
 
 import eole.utils
 from eole.config.training import TrainingConfig
+from eole.training.earlystopping import EarlyStopping, scorers_from_config
 from eole.training.events import TrainingProgress
 from eole.training.parallel import broadcast_stop, mean_batch_count
 from eole.utils.distributed import all_reduce_and_rescale_tensors
@@ -701,9 +702,9 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None, bat
         n_gpu = 0
 
     earlystopper = (
-        eole.utils.EarlyStopping(
+        EarlyStopping(
             running_config.early_stopping,
-            scorers=eole.utils.scorers_from_config(config),
+            scorers=scorers_from_config(config),
             consecutive=running_config.rl_algorithm == "dpo",
         )
         if running_config.early_stopping > 0
@@ -774,7 +775,7 @@ def _build_rl_trainer(
     """
     from eole.training.trainer_rl import RLTrainer
     from eole.utils.rl_loss import build_rl_loss_compute
-    from eole.utils.generate_utils import GenerationConfig
+    from eole.predict.generate_utils import GenerationConfig
     from eole.models.model import get_metadata
     from eole.models.registry import get_model_class
 

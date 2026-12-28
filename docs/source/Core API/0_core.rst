@@ -56,7 +56,7 @@ Loss
 Optimizer
 ---------
 
-.. autoclass:: eole.utils.Optimizer
+.. autoclass:: eole.training.optimizers.Optimizer
     :members:
 
 
