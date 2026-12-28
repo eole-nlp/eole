@@ -2,7 +2,8 @@
 
 Use [Transcribe 2](https://huggingface.co/CohereLabs/cohere-transcribe-2.0) or
 [Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) for
-speech-to-text inference. Audio decoding requires `torchcodec` and FFmpeg.
+transcription, word alignment or [fine-tuning](#fine-tune-on-paired-audio-and-text).
+Audio decoding requires `torchcodec` and FFmpeg.
 
 ## Convert and transcribe
 
@@ -33,7 +34,82 @@ Add `--gpu_ranks 0` for CUDA. Use `--batch_size` to process several files at onc
 - By default, longer recordings split at low-energy points in the final five seconds of
   each 35-second window. Chunks are decoded independently, then joined per file.
 
-This recipe does not support translation, text prompts or training.
+Neither model supports translation or free-form text prompts.
+
+## Fine-tune on paired audio and text
+
+Run from the repository root with FFmpeg installed. [finetune.yaml](finetune.yaml)
+uses Eole's native trainer and AdamW on one BF16-capable GPU. The example
+below downloads a pre-converted Nano checkpoint from Hugging Face. If you
+[converted Nano above](#convert-and-transcribe), skip `hf download`.
+`COHERE_MODEL` must point to a local Eole checkpoint directory, not a Hub ID.
+
+```bash
+python -m pip install -e '.[train,audio,wer]' 'datasets>=4.2'
+export COHERE_MODEL="$PWD/nano"
+export COHERE_DATA="$PWD/fleurs-en"
+export COHERE_OUTPUT="$PWD/nano-finetuned"
+
+hf download eole-nlp/cohere-transcribe-2.0-nano-eole --local-dir "$COHERE_MODEL"
+python -m recipes.cohere_asr_v2.prepare_fleurs --config en_us --output "$COHERE_DATA"
+eole train -c recipes/cohere_asr_v2/finetune.yaml
+
+eole predict --model_path "$COHERE_OUTPUT" --gpu_ranks 0 --compute_dtype fp32 \
+  --src "$COHERE_DATA/valid_audio_paths.txt" --batch_size 4 --output predictions.jsonl \
+  --language en --transcript_mode verbatim --timestamps both
+```
+
+If an older checkpoint fails validation on `model.project_encoder_output`,
+reconvert it with the current CLI.
+
+[prepare_fleurs.py](prepare_fleurs.py) streams `google/fleurs` train and
+validation, writes 16 kHz mono WAVs and uses `raw_transcription` to keep case
+and punctuation. Use a new data directory. Even a small subset can require a
+large initial download from the audio shards. For a short pipeline check, add
+`--limit 16` to preparation and set `train_steps: 3`, `warmup_steps: 1`,
+`valid_steps: 1` and `save_checkpoint_steps: 3` in a copy of the YAML.
+
+**Your own recordings:** skip preparation and place these four UTF-8 files
+in `$COHERE_DATA`. Each audio path must have one matching, nonempty transcript
+on the same line number. Use absolute paths and plain text, without control
+tokens or EOS.
+
+| Split | One audio path per line | One transcript per line |
+|---|---|---|
+| Training | `train_audio_paths.txt` | `train_transcripts.txt` |
+| Validation | `valid_audio_paths.txt` | `valid_transcripts.txt` |
+
+Training does not chunk a recording or truncate its transcript. Split each
+recording **and its text** into matching clips first (20 ms to 35 s for the
+published models). The decoder prompt plus tokenized transcript must fit the
+checkpoint context (4,096 positions). The FLEURS script skips out-of-window
+clips; the trainer rejects them.
+
+- Set `inference.language` and `inference.transcript_mode` once for the run.
+  The YAML uses English (`en`) and `verbatim`. For example, use `--config fr_fr`
+  with `language: fr`. Match your labels to the desired style. The checkpoint
+  supplies the prompt for both training and WER decoding. Only transcript tokens
+  and EOS count toward loss and token normalization.
+- The example updates the encoder, projection and decoder for 200 optimizer
+  steps, with 4 clips per batch and 4 batches per update. It reports greedy
+  validation WER every 50 steps after lowercasing and removing punctuation.
+  `inference.max_length` limits generation, not training targets.
+- For the larger Transcribe 2 model, use `eole-nlp/cohere-transcribe-2.0-eole`
+  in the `hf download` command and choose separate directories for
+  `COHERE_MODEL` and `COHERE_OUTPUT`. To reduce memory,
+  set `training.freeze_encoder: true` and lower `batch_size`. The projection
+  and decoder still train. For FP32, set `compute_dtype: fp32` and `use_amp: false`.
+- Timestamp heads stay frozen. Encoder changes can still affect word timing,
+  so evaluate it separately. Each `step_N` directory includes both tokenizers,
+  the vocabulary and frozen weights. The output root points to the latest step.
+  To continue an interrupted run, set `COHERE_MODEL` to a saved `step_N`,
+  change `reset_optim` to `none` and keep `train_steps` above `N`. This restores
+  the optimizer and step count, not the exact audio iterator position.
+
+On an RTX 3090, short runs with four English FLEURS clips per split verified
+training, WER and checkpointing for Nano and for Transcribe 2 with its encoder
+frozen. Nano also resumed and produced word timestamps without the base
+directory. These checks verify the pipeline, not model quality.
 
 ## Voice activity detection
 

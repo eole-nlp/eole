@@ -55,6 +55,7 @@ class HuggingfaceTokenizer(IntTokenizerTransform):
         super()._parse_config()
         self.huggingface_model = self.config.huggingface_model
         self.max_length = self.config.max_length
+        self.artifacts = ["path"]
 
     def warm_up(self, vocabs=None):
         # from tokenizers.processors import TemplateProcessing

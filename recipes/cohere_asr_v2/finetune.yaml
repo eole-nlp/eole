@@ -1,0 +1,56 @@
+# Single-GPU transcription fine-tuning from a converted Transcribe 2 or Nano checkpoint.
+seed: 42
+report_every: 10
+valid_metrics: [WER]
+wer_normalize: lowercase
+share_vocab: true
+src_vocab: "${COHERE_MODEL}/vocab.txt"
+transforms: [huggingface_tokenize]
+
+data:
+  train:
+    path_src: "${COHERE_DATA}/train_audio_paths.txt"
+    path_tgt: "${COHERE_DATA}/train_transcripts.txt"
+    weight: 1
+  valid:
+    path_src: "${COHERE_DATA}/valid_audio_paths.txt"
+    path_tgt: "${COHERE_DATA}/valid_transcripts.txt"
+
+training:
+  data_type: audio
+  train_from: "${COHERE_MODEL}"
+  model_path: "${COHERE_OUTPUT}"
+  reset_optim: all
+  freeze_encoder: false
+  world_size: 1
+  gpu_ranks: [0]
+  compute_dtype: bf16
+  use_amp: true
+  batch_type: sents
+  batch_size: 4
+  valid_batch_size: 4
+  bucket_size: 64
+  num_workers: 0
+  accum_count: [4]
+  accum_steps: [0]
+  normalization: tokens
+  optim: adamw
+  learning_rate: 0.00001
+  decay_method: cosine
+  warmup_steps: 10
+  max_grad_norm: 1.0
+  label_smoothing: 0.0
+  dropout: [0.0]
+  attention_dropout: [0.0]
+  train_steps: 200
+  valid_steps: 50
+  save_checkpoint_steps: 50
+  keep_checkpoint: 2
+
+# The same language and mode condition both training targets and WER decoding.
+inference:
+  language: en
+  transcript_mode: verbatim
+  task: transcribe
+  beam_size: 1
+  max_length: 511

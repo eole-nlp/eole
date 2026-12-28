@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import torch
@@ -73,6 +73,36 @@ def test_copy_fallback(saver, tmp_path):
     assert (tmp_path / "optimizer.pt").is_file()
     assert not (tmp_path / "optimizer.pt").is_symlink()
     torch.testing.assert_close(load_file(tmp_path / "model.00.safetensors"), saver.model.state_dict())
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_nested_tokenizer_follows_latest_and_rollback(saver, tmp_path, monkeypatch, copy):
+    relative = Path("alignment_tokenizer/tokenizer.json")
+
+    def write_tokenizer(config_data):
+        path = Path(saver.step_dir) / relative
+        path.parent.mkdir()
+        path.write_text(path.parents[1].name)
+
+    monkeypatch.setattr(saver, "_save_transforms_artifacts", write_tokenizer)
+    if copy:
+        monkeypatch.setattr(Path, "symlink_to", Mock(side_effect=PermissionError))
+    saver.save(1)
+    alias = tmp_path / relative
+    assert alias.read_text() == "step_1"
+    replace = os.replace
+
+    def interrupt(src, dst):
+        if dst == (alias if copy else tmp_path / "latest"):
+            raise OSError("interrupted")
+        replace(src, dst)
+
+    with patch("os.replace", side_effect=interrupt), pytest.raises(OSError, match="interrupted"):
+        saver.save(2)
+    assert alias.read_text() == "step_1"
+    saver.save(2)
+    assert alias.read_text() == "step_2" and not (tmp_path / "step_1").exists()
+    assert alias.is_symlink() != copy
 
 
 def test_frozen_modules_survive_strict_resume(saver, tmp_path):

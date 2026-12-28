@@ -104,8 +104,13 @@ class TrainingInitializer:
         if metadata is None:
             return self.config
 
-        defaults = TrainConfig.get_defaults(architecture=metadata["config"].model.architecture)
-        metadata_non_defaults = recursive_model_fields_set(metadata["config"])
+        checkpoint = metadata["config"]
+        if checkpoint.model.architecture == "cohere_asr_v2":
+            # The architecture alone cannot supply the required audio processor and decoder prompt.
+            defaults = checkpoint.model_dump(exclude={"data", "inference"}, exclude_none=True)
+        else:
+            defaults = TrainConfig.get_defaults(architecture=checkpoint.model.architecture)
+        metadata_non_defaults = recursive_model_fields_set(checkpoint)
         new_config = recursive_model_fields_set(self.config)
 
         # Override data explicitly

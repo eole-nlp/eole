@@ -149,6 +149,81 @@ class MelSpectrogram(torch.nn.Module):
         return torch.matmul(spec.transpose(-1, -2), fb).transpose(-1, -2)
 
 
+def transcription_language(model, language):
+    if language in (None, "auto"):
+        return model.auto_language_token
+    if language not in model.languages:
+        raise ValueError(f"Unsupported transcription language: {language}")
+    return language
+
+
+def transcription_prompt(model, vocabs, request):
+    """Render the same decoder prefix for teacher forcing and generation."""
+    if request.task == "translate" or request.initial_prompt or request.condition_on_previous_text:
+        raise ValueError("Cohere Transcribe supports transcription without text prompts or previous context.")
+    language = transcription_language(model, request.language)
+    vocab = vocabs["tgt"]
+    prefix = [
+        vocab.lookup_token(token.format(language=language, transcript_mode=request.transcript_mode))
+        for token in model.decoder_prompt
+    ]
+    unk = vocab.lookup_token(vocabs["specials"].get("unk_token", ""))
+    if unk in prefix or prefix[0] != vocab.lookup_token(vocabs["decoder_start_token"]):
+        raise ValueError("The transcription prompt does not match the model vocabulary or decoder start token.")
+    return prefix
+
+
+class TranscriptionTarget:
+    """Prepare plain, tokenized transcripts for the encoder-decoder numericalizer."""
+
+    def __init__(self, config, vocabs, transforms):
+        from eole.config.inference import DecodingConfig
+
+        if config.training.data_type != "audio" or config.training.batch_type != "sents":
+            raise ValueError("Cohere Transcribe training requires data_type=audio and batch_type=sents.")
+        if config.training.zero_out_prompt_loss:
+            raise ValueError("Transcription prompts are masked automatically. Disable zero_out_prompt_loss.")
+        transform = transforms.get("huggingface_tokenize")
+        if transform is None or not transform.path:
+            raise ValueError("Cohere Transcribe requires the converted checkpoint's huggingface_tokenize path.")
+        tokenizer = transform.tokenizer
+        if tokenizer.truncation is not None:
+            raise ValueError("Disable tokenizer truncation: each clip needs its complete transcript.")
+        vocab = vocabs["tgt"].tokens_to_ids
+        if any(vocab.get(token) != idx for token, idx in tokenizer.get_vocab().items()):
+            raise ValueError("Tokenizer IDs must match the model target vocabulary.")
+
+        self.prefix = transcription_prompt(config.model, vocabs, config.inference or DecodingConfig())
+        self.context = config.model.decoder.max_position_embeddings
+        specials = vocabs["specials"]
+        self.reserved = {vocab[specials["pad_token"]], vocab[specials["eos_token"]], *self.prefix[1:]}
+        self.reserved.update(
+            idx
+            for idx, token in tokenizer.get_added_tokens_decoder().items()
+            if token.special and token.content != specials["unk_token"]
+        )
+
+    def __call__(self, example):
+        from eole.inputters.decoder_text import check_context
+
+        ids = example.get("tgt_ids")
+        if ids is None:
+            raise ValueError("Cohere Transcribe requires huggingface_tokenize on plain transcripts.")
+        if not ids or not self.reserved.isdisjoint(ids):
+            line = f"{example['cid']}:{example['cid_line_number'] + 1}"
+            raise ValueError(f"{line}: expected plain text without control tokens, PAD or EOS")
+        check_context(len(self.prefix), len(ids) + 1, self.context)
+        # Numericalizer recognizes the decoder start token and appends EOS exactly once.
+        example["tgt_ids"] = self.prefix + ids
+
+
+def _pad_mels(mels, lengths, device):
+    from torch.nn.utils.rnn import pad_sequence
+
+    padded = pad_sequence([mel.T for mel in mels], batch_first=True).transpose(1, 2)
+    return {"src": padded.to(device), "src_type": "mel", "srclen": torch.tensor(lengths, device=device)}
+
+
 class NormalizedLogMel(torch.nn.Module):
     """Cohere log-mel features normalized per frequency bin over valid frames only."""
 
@@ -191,17 +266,14 @@ class NormalizedLogMel(torch.nn.Module):
 
     def batch(self, clips, device):
         """Pad short tails for the STFT, then batch the features with their valid lengths."""
-        from torch.nn.utils.rnn import pad_sequence
-
         features, lengths = [], []
         for clip in clips:
             if len(clip) < self.min_samples:
                 clip = torch.nn.functional.pad(clip, (0, self.min_samples - len(clip)))
             mel, length = self(clip)
-            features.append(mel.T)
+            features.append(mel)
             lengths.append(length)
-        padded = pad_sequence(features, batch_first=True).transpose(1, 2)
-        return {"src": padded.to(device), "src_type": "mel", "srclen": torch.tensor(lengths, device=device)}
+        return _pad_mels(features, lengths, device)
 
 
 def dynamic_time_warping(cost_matrix):
@@ -360,13 +432,11 @@ def tensorify_audio_training(vocabs, minibatch, device):
     from torch.nn.utils.rnn import pad_sequence
     from eole.constants import DefaultTokens
 
-    tensor_batch = {}
     examples = [ex for ex, _ in minibatch]
     indices = [idx for _, idx in minibatch]
 
     mels = [ex["src"]["src"] for ex in examples]
-    tensor_batch["src"] = torch.stack(mels, dim=0).to(device)
-    tensor_batch["srclen"] = torch.tensor([mel.shape[-1] for mel in mels], dtype=torch.long, device=device)
+    tensor_batch = _pad_mels(mels, [ex["mel_length"] for ex in examples], device)
 
     pad_token = vocabs["specials"].get("pad_token", DefaultTokens.PAD)
     tgt_pad_idx = vocabs["tgt"][pad_token]

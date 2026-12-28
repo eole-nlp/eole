@@ -33,6 +33,8 @@ class AudioTextCorpus(object):
     """
 
     def __init__(self, name, path_src, path_tgt, path_sco=None):
+        if not path_src or not path_tgt:
+            raise ValueError(f"{name}: audio training requires path_src and path_tgt.")
         self.id = name
         self.src = path_src
         self.tgt = path_tgt
@@ -44,7 +46,7 @@ class AudioTextCorpus(object):
         with open(self.src, mode="r", encoding="utf-8") as fs, open(
             self.tgt, mode="r", encoding="utf-8"
         ) as ft, exfile_open(self.sco, mode="rb") as fsco:
-            for i, (sline, tline, scoline) in enumerate(zip(fs, ft, fsco)):
+            for i, ((sline, tline), scoline) in enumerate(zip(zip(fs, ft, strict=True), fsco)):
                 if (i // stride) % stride == offset:
                     if scoline is not None:
                         scoline = float(scoline.strip().decode("utf-8"))
@@ -113,9 +115,8 @@ class AudioCorpusIterator(object):
 class AudioTextCorpusIterator(object):
     """Iterator that loads audio, computes mel spectrograms, and pairs with text.
 
-    For training: loads audio, pads/truncates to chunk_length, computes
-    log-mel spectrogram, and yields with raw text transcription for
-    downstream tokenization via transforms.
+    Whisper uses fixed windows. Prompted transcription keeps valid frame
+    lengths and pads only after computing the features for each clip.
     """
 
     def __init__(
@@ -131,6 +132,7 @@ class AudioTextCorpusIterator(object):
         n_fft=400,
         hop_length=160,
         chunk_length=30,
+        audio_features=None,
     ):
         self.cid = corpus.id
         self.corpus = corpus
@@ -144,9 +146,14 @@ class AudioTextCorpusIterator(object):
         self.n_fft = n_fft
         self.hop_length = hop_length
         self.chunk_length = chunk_length
-        self.chunk_samples = chunk_length * sample_rate
+        self.chunk_samples = round(chunk_length * sample_rate)
         self.n_frames = self.chunk_samples // hop_length
         self._mel_transform = None
+        self.features = None
+        if audio_features is not None:
+            from eole.inputters.audio_utils import NormalizedLogMel
+
+            self.features = NormalizedLogMel(audio_features, num_mel_bins)
 
     def _get_mel_transform(self):
         if self._mel_transform is None:
@@ -174,15 +181,24 @@ class AudioTextCorpusIterator(object):
 
             audio = load_audio(audio_path, sample_rate=self.sample_rate)
 
-            if audio.shape[0] < self.chunk_samples:
-                audio = torch.nn.functional.pad(audio, (0, self.chunk_samples - audio.shape[0]))
+            if self.features is not None:
+                if not self.features.min_samples <= len(audio) <= self.chunk_samples:
+                    raise ValueError(
+                        f"{audio_path}: expected {self.features.min_samples} to {self.chunk_samples} samples "
+                        f"at {self.sample_rate} Hz per transcript, got {len(audio)}"
+                    )
+                mel, length = self.features(audio)
             else:
-                audio = audio[: self.chunk_samples]
-
-            mel = log_mel_spectrogram(audio, self._get_mel_transform(), self.n_frames)
+                if audio.shape[0] < self.chunk_samples:
+                    audio = torch.nn.functional.pad(audio, (0, self.chunk_samples - audio.shape[0]))
+                else:
+                    audio = audio[: self.chunk_samples]
+                mel = log_mel_spectrogram(audio, self._get_mel_transform(), self.n_frames)
+                length = self.n_frames
 
             yield {
                 "mel": mel,
+                "mel_length": length,
                 "src": "",
                 "tgt": example["tgt"],
                 "sco": example.get("sco", 1.0),
