@@ -36,7 +36,7 @@ def test_indexer_packing_preserves_qkv_bias():
 @pytest.mark.gpu
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_scoped_gemv_keeps_autograd():
-    from eole.predict.inference import _decode_gemv_forward
+    from eole.predict.backends import _decode_gemv_forward
 
     layer = torch.nn.Linear(1024, 1024, bias=False, device="cuda", dtype=torch.bfloat16).eval()
     layer.forward = MethodType(_decode_gemv_forward, layer)

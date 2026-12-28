@@ -15,6 +15,7 @@ FORBIDDEN = {
 }
 
 COMPATIBILITY_IMPORTS = {
+    "inference_backends.py": {"predict.backends"},
     "generate_utils.py": {"predict.generate_utils"},
     "comet_scorer.py": {"scorers.comet_inputs"},
     "scorer.py": {"scorers.common"},
@@ -28,7 +29,6 @@ UTILS_EXCEPTIONS = {
     "chat_template.py": {"transforms.sft"},
     "cnn_factory.py": {"modules.legacy.weight_norm"},
     "earlystopping.py": {"scorers"},
-    "inference_backends.py": {"modules.gdn", "modules.gdn.gated_delta_net"},
 }
 
 
