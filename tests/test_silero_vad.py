@@ -205,7 +205,7 @@ def test_hub_detector_is_lazy_and_reuses_eole_snapshot(silero_hub):
     assert SileroVAD.from_file("org/speech", 8000).sample_rate == 8000
     assert SileroVAD.from_file("org/speech", revision="a" * 40).sample_rate == 16000
     assert info.call_count == snapshot.call_count == 1
-    with pytest.raises(FileNotFoundError, match="org/speech"):
+    with pytest.raises(RuntimeError, match="org/speech.*No cached"):
         SileroVAD.from_file("org/speech", revision="b" * 40)
     assert info.call_args.kwargs["revision"] == "b" * 40
 
@@ -214,7 +214,7 @@ def test_hub_detector_is_lazy_and_reuses_eole_snapshot(silero_hub):
 def test_hub_detector_requires_a_valid_silero_package(silero_hub, package, model):
     _, snapshot = silero_hub
     (package / "config.json").write_text(json.dumps(dict(model=model)))
-    with pytest.raises(FileNotFoundError, match="org/silero"):
+    with pytest.raises(ValueError, match="Invalid Eole config.json.*org/silero"):
         SileroVAD.from_file("org/silero")
     snapshot.assert_not_called()
 

@@ -66,7 +66,7 @@ class TestHfEoleResolver(unittest.TestCase):
         self.assertIsInstance(predictor, FakePredictor)
         self.assertEqual(config.model_path, ["/tmp/eole-model"])
         config._update_with_model_config.assert_called_once()
-        resolve.assert_called_once_with("owner/model", token="token", revision=None)
+        resolve.assert_called_once_with("owner/model", token="token", revision=None, allow_transformers=True)
         get_model.assert_called_once_with(config.model)
         load_hf_model.assert_not_called()
 
@@ -99,7 +99,7 @@ class TestHfEoleResolver(unittest.TestCase):
         ):
             self.assertEqual(resolve_comet_model_dir("owner/comet"), "/tmp/comet")
 
-        resolve.assert_called_once_with("owner/comet")
+        resolve.assert_called_once_with("owner/comet", expected_architecture="transformer_encoder_scorer")
 
     def test_metricx_scorer_resolves_preconverted_hf_repo(self):
         with (
@@ -110,7 +110,7 @@ class TestHfEoleResolver(unittest.TestCase):
         ):
             self.assertEqual(resolve_metricx_model_dir("owner/metricx"), "/tmp/metricx")
 
-        resolve.assert_called_once_with("owner/metricx")
+        resolve.assert_called_once_with("owner/metricx", expected_architecture="transformer_encoder_decoder_scorer")
 
     def test_missing_model_config_errors_are_clear(self):
         with self.assertRaisesRegex(ValueError, "Model config is missing"):
@@ -169,7 +169,8 @@ def test_pinned_inventory_and_offline_reuse(hub):
     assert resolve_preconverted_eole_hf_repo("owner/model") == result
     assert resolve_preconverted_eole_hf_repo("owner/model", revision=SHA) == result
     assert hub.model_info.call_count == 1
-    assert resolve_preconverted_eole_hf_repo("owner/model", revision="b" * 40) is None
+    with pytest.raises(RuntimeError, match="No cached Eole snapshot"):
+        resolve_preconverted_eole_hf_repo("owner/model", revision="b" * 40)
     assert hub.model_info.call_args.kwargs["revision"] == "b" * 40
 
 
@@ -209,16 +210,82 @@ def test_partial_download_never_becomes_a_cache_hit(hub):
 
 def test_offline_or_transformers_repo_defers_to_generic_loader(hub):
     hub.model_info.side_effect = RuntimeError("offline")
-    assert resolve_preconverted_eole_hf_repo("owner/model") is None
+    assert resolve_preconverted_eole_hf_repo("owner/model", allow_transformers=True) is None
     hub.model_info.side_effect = None
     hub.model_info.return_value.siblings = [SimpleNamespace(rfilename="model.safetensors")]
-    assert resolve_preconverted_eole_hf_repo("owner/model") is None
+    assert resolve_preconverted_eole_hf_repo("owner/model", allow_transformers=True) is None
+    hub.snapshot_download.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "error,status,reason",
+    [
+        ("GatedRepoError", 403, "Gated repository"),
+        ("RevisionNotFoundError", 404, "Revision not found"),
+        ("RepositoryNotFoundError", 404, "private repositories"),
+        ("RepositoryNotFoundError", 401, "Access denied"),
+        ("HfHubHTTPError", 403, "Access denied"),
+        ("HfHubHTTPError", 429, "rate limit"),
+    ],
+)
+def test_hub_errors_do_not_trigger_transformers_download(hub, error, status, reason):
+    from huggingface_hub import errors
+
+    response = MagicMock(status_code=status)
+    hub.model_info.side_effect = getattr(errors, error)("secret-token", response=response)
+    with pytest.raises(RuntimeError, match=reason) as caught:
+        resolve_preconverted_eole_hf_repo("owner/model", token="secret-token", revision=SHA, allow_transformers=True)
+    assert "owner/model" in str(caught.value) and SHA in str(caught.value)
+    assert "secret-token" not in str(caught.value)
+    hub.hf_hub_download.assert_not_called()
+    hub.snapshot_download.assert_not_called()
+
+
+def test_offline_cache_damage_identifies_manifest(hub):
+    from huggingface_hub.errors import OfflineModeIsEnabled
+
+    directory = Path(resolve_preconverted_eole_hf_repo("owner/model"))
+    (directory / "model.01.safetensors").unlink()
+    hub.model_info.side_effect = OfflineModeIsEnabled("offline")
+    with pytest.raises(RuntimeError, match="offline mode.*Incomplete or invalid Eole cache.*main.json"):
+        resolve_preconverted_eole_hf_repo("owner/model")
+
+
+@pytest.mark.parametrize("resolve", [resolve_comet_model_dir, resolve_metricx_model_dir])
+@pytest.mark.parametrize("cached", [False, True])
+def test_scorer_rejects_wrong_architecture_before_weight_download(hub, resolve, cached):
+    if cached:
+        resolve_preconverted_eole_hf_repo("owner/model")
+        hub.snapshot_download.reset_mock()
+        hub.model_info.reset_mock()
+    with pytest.raises(FileNotFoundError, match="owner/model.*custom.*expected transformer_encoder"):
+        resolve("owner/model")
+    hub.snapshot_download.assert_not_called()
+    if cached:
+        hub.model_info.assert_not_called()
+
+
+def test_invalid_config_does_not_fall_back_to_transformers(hub, tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text("{")
+    hub.hf_hub_download.side_effect = lambda **kwargs: path
+    with pytest.raises(ValueError, match="Invalid Eole config.json.*owner/model"):
+        resolve_preconverted_eole_hf_repo("owner/model", allow_transformers=True)
+    hub.snapshot_download.assert_not_called()
+
+
+def test_missing_vocabulary_stops_before_weight_download(hub):
+    hub.model_info.return_value.siblings = [
+        SimpleNamespace(rfilename=f) for f in ("config.json", "model.00.safetensors")
+    ]
+    with pytest.raises(ValueError, match="Missing vocab.json.*owner/model"):
+        resolve_preconverted_eole_hf_repo("owner/model")
     hub.snapshot_download.assert_not_called()
 
 
 def test_remote_config_download_failure(hub):
     hub.hf_hub_download.side_effect = RuntimeError("rate limited")
-    with pytest.raises(RuntimeError, match="config validation failed"):
+    with pytest.raises(RuntimeError, match="config.json download failed"):
         resolve_preconverted_eole_hf_repo("owner/model")
 
 
