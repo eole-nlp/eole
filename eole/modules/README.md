@@ -61,6 +61,7 @@ quant/ swaps nn.Linear for a quantized backend at load time (registry in quant/_
   per-layer graph pools used by hybrid expert execution — same "graph" word,
   different layers; keep new graph code on the side that owns the captured call.
 
-When adding a file: if a layer or the loader calls it, it belongs here (pick the
-subpackage by concern); if the engine/server/scheduler calls it around a model,
-it belongs in `eole/utils/`.
+Place layers and their kernels in the corresponding `modules/` subpackage.
+Keep inference setup in `predict/` and training policy in `training/`.
+Reserve `utils/` for shared helpers that can depend on `config`, `constants`
+and other utilities within Eole.
