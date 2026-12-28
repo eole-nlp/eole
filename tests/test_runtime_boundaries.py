@@ -9,25 +9,26 @@ INTERFACES = {"api", "bin", "server", "inference_engine", "trainer"}
 FORBIDDEN = {
     "predict": INTERFACES,
     "training": INTERFACES,
+    "scorers": INTERFACES | {"training"},
     "models": {"bin"},
     "config": {"predict", "server", "bin"},
 }
 
-# Existing upward imports only. Remove entries when moving their callers.
 COMPATIBILITY_IMPORTS = {
+    "comet_scorer.py": {"scorers.comet_inputs"},
+    "scorer.py": {"scorers.common"},
+    "scoring_utils.py": {"training.validation"},
     "loss.py": {"training.loss"},
     "optimizers.py": {"training.optimizers"},
 }
 
+# Existing upward imports only. Remove entries when moving their callers.
 UTILS_EXCEPTIONS = {
     "chat_template.py": {"transforms.sft"},
     "cnn_factory.py": {"modules.legacy.weight_norm"},
-    "comet_scorer.py": {"transforms", "transforms.tokenize"},
     "earlystopping.py": {"scorers"},
     "generate_utils.py": {"predict", "predict.prediction"},
     "inference_backends.py": {"modules.gdn", "modules.gdn.gated_delta_net"},
-    "scorer.py": {"transforms", "transforms.tokenize"},
-    "scoring_utils.py": {"inputters.dynamic_iterator", "predict", "predict.audio_predictor", "transforms"},
 }
 
 
@@ -94,3 +95,13 @@ def test_legacy_loss_export():
     from eole.utils.loss import LossCompute as LegacyLossCompute
 
     assert LegacyLossCompute is LossCompute
+
+
+def test_legacy_scoring_exports():
+    from eole.scorers import comet_inputs, common
+    from eole.training import validation
+    from eole.utils import comet_scorer, scorer, scoring_utils
+
+    assert scoring_utils.ScoringPreparator is validation.ScoringPreparator
+    assert scorer.build_segment_rows is common.build_segment_rows
+    assert comet_scorer.build_comet_training_rows is comet_inputs.build_comet_training_rows
