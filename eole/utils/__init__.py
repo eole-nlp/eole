@@ -10,7 +10,6 @@ from eole.utils.attention_entropy import (
     aggregate_attention_entropy,
     compute_batch_attention_entropy,
 )
-from eole.utils.earlystopping import EarlyStopping, scorers_from_config
 
 __all__ = [
     "use_gpu",
@@ -35,4 +34,8 @@ def __getattr__(name):
         from eole.utils import optimizers
 
         return getattr(optimizers, name)
+    if name in {"EarlyStopping", "scorers_from_config"}:
+        from eole.utils import earlystopping
+
+        return getattr(earlystopping, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -8,6 +8,8 @@ from jinja2.ext import Extension
 from jinja2.exceptions import TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
+from eole.utils.messages import validate_sft_messages
+
 
 class GenerationBlock(Extension):
     """Render the contents of HF assistant spans, respecting Jinja whitespace control."""
@@ -91,8 +93,6 @@ def render_chat_template(
         # The transform owns role headers, turn boundaries and tokenization.
         if tools or tool_choice not in (None, "none", "auto"):
             raise TemplateError("sft_tokenize does not support tool calls")
-        from eole.transforms.sft import validate_sft_messages
-
         if not isinstance(inputs, list) or not all(isinstance(m, dict) for m in inputs):
             raise TemplateError("Expected a list of message objects")
         messages = _normalize_developer_role(inputs, "")

@@ -15,6 +15,8 @@ FORBIDDEN = {
 }
 
 COMPATIBILITY_IMPORTS = {
+    "earlystopping.py": {"training.earlystopping"},
+    "cnn_factory.py": {"modules.legacy.cnn_factory"},
     "inference_backends.py": {"predict.backends"},
     "generate_utils.py": {"predict.generate_utils"},
     "comet_scorer.py": {"scorers.comet_inputs"},
@@ -22,13 +24,6 @@ COMPATIBILITY_IMPORTS = {
     "scoring_utils.py": {"training.validation"},
     "loss.py": {"training.loss"},
     "optimizers.py": {"training.optimizers"},
-}
-
-# Existing upward imports only. Remove entries when moving their callers.
-UTILS_EXCEPTIONS = {
-    "chat_template.py": {"transforms.sft"},
-    "cnn_factory.py": {"modules.legacy.weight_norm"},
-    "earlystopping.py": {"scorers"},
 }
 
 
@@ -65,7 +60,7 @@ def test_utils_dependencies():
             if name.split(".")[0] not in {"utils", "config", "constants"}:
                 actual.setdefault(path.relative_to(root).as_posix(), set()).add(name)
     # Exact equality also catches obsolete exceptions.
-    assert actual == UTILS_EXCEPTIONS | COMPATIBILITY_IMPORTS
+    assert actual == COMPATIBILITY_IMPORTS
 
 
 def test_legacy_inference_imports_share_the_runtime_classes():
