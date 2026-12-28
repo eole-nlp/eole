@@ -26,7 +26,7 @@ The runtime decides how to execute that task on the available devices.
 | 5 | Execution | `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
 | 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
-| — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture, caches and loss. |
+| — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture and caches. |
 
 Layers 1 → 6 are a stack: an import points downward. Kernels are called by layer
 2 and depend on nothing above it. `eole/utils/` is cross-cutting by design, which
@@ -248,7 +248,7 @@ streaming, CT2 and generation-time reranking still require one process.
 : Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
   `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
   the caches (`request_cache.py`, `verifier_cache.py`), plus training-side pieces
-  (`loss.py`, `earlystopping.py`, `statistics.py`,
+  (`earlystopping.py`, `statistics.py`,
   `report_manager.py`, `rl_loss.py`) and scorer plumbing (`scorer.py`,
   `comet_scorer.py`, `scoring_utils.py`). Treat additions here with suspicion: a
   new module in `utils/` is usually a module that should live in a layer.
@@ -343,6 +343,7 @@ streaming, CT2 and generation-time reranking still require one process.
   `parallel.py` starts ranks and coordinates collective decisions.
   `worker.py` prepares each process, its model, optimizer and iterators.
   `trainer.py` owns the loop and gradient synchronization.
+  `loss.py` computes supervised losses and batch statistics.
   `optimizers.py` builds optimizers and manages learning-rate schedules and AMP scaling.
   `muon.py` supplies compensated Muon updates for pure FP16 and BF16 training.
   `trainer_rl.py` extends the loop for REINFORCE and `comet.py` fits a
