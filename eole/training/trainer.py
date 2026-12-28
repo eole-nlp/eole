@@ -774,7 +774,7 @@ def _build_rl_trainer(
     """
     from eole.training.trainer_rl import RLTrainer
     from eole.utils.rl_loss import build_rl_loss_compute
-    from eole.utils.generate_utils import GenerationConfig
+    from eole.predict.generate_utils import GenerationConfig
     from eole.models.model import get_metadata
     from eole.models.registry import get_model_class
 
