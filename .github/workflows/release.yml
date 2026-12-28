@@ -141,7 +141,7 @@ jobs:
         smoke_dir="$(mktemp -d "$RUNNER_TEMP/eole-wheel.XXXXXX")"
         python -m venv "$smoke_dir/venv"
         cd "$smoke_dir"
-        "$smoke_dir/venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.14.1,<2.16"
+        "$smoke_dir/venv/bin/python" -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.15.0,<2.17"
         "$smoke_dir/venv/bin/python" -m pip install "${wheel[0]}"
         "$smoke_dir/venv/bin/eole" --help
         "$smoke_dir/venv/bin/eole" predict --help

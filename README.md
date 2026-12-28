@@ -173,7 +173,7 @@ speed measurements are not a model-quality evaluation.
 - Run [Qwen4 NVFP4](recipes/qwen4/README.md) on Blackwell or try [Inkling 2 Mini](recipes/inkling2/README.md) for text and vision.
 - Reproduce the [DFlash2 code comparison](recipes/qwen38/dflash2/README.md#reproduce-the-pinned-code-comparison) from pinned JSON results and measure throughput spread across independent processes.
 
-Eole supports **PyTorch >= 2.14.1 and < 2.16**. The default [Docker image](docs/docker.md)
+Eole supports **PyTorch >= 2.15.0 and < 2.17**. The default [Docker image](docs/docker.md)
 uses PyTorch 2.15.0 with CUDA 13.2.1. See the [changelog](CHANGELOG.md#072) for release details.
 
 ## Features
@@ -289,7 +289,7 @@ for a different build (defaults are `python3`, `2.15.0` and `13.2.1`).
 ### From source
 
 - Python >= 3.11 (current CI uses Python 3.12).
-- PyTorch >= 2.14.1 and < 2.16, with a CUDA build compatible with your GPU and driver.
+- PyTorch >= 2.15.0 and < 2.17, with a CUDA build compatible with your GPU and driver.
 - To compile CUDA extensions: the CUDA toolkit (`nvcc`), a compatible C++ compiler,
   and the build dependencies below. The CUDA runtime bundled with PyTorch alone
   does not provide `nvcc`.
