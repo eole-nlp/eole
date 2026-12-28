@@ -2,11 +2,12 @@ import unittest
 from copy import deepcopy
 from types import SimpleNamespace
 
+import pytest
 import torch
 from torch import nn
 
 from eole.config.training import TrainingConfig
-from eole.training.optimizers import build_torch_optimizer
+from eole.training.optimizers import Optimizer, build_torch_optimizer
 
 
 class TestSparseAdam(unittest.TestCase):
@@ -131,3 +132,45 @@ class TestMuon(unittest.TestCase):
         opt.step()
         self.assertIn("kahan_comp", opt.state[model[0].weight])
         self.assertNotIn("kahan_comp", opt.state[model[1].weight])
+
+
+@pytest.mark.parametrize("limit,amp", [(1.0, False), (1.0, True), (0.0, False)])
+def test_muon_global_clipping(limit, amp):
+    model = nn.Linear(2, 1)
+    cfg = TrainingConfig(optim="muon", use_amp=amp)
+    opt = Optimizer(build_torch_optimizer(model, cfg), 0.01, max_grad_norm=limit, use_amp=amp)
+    if amp:
+        opt._scaler = torch.amp.GradScaler("cpu", init_scale=8)
+    opt.backward(3 * model.weight[0, 0] + 4 * model.bias[0])
+    opt.step()
+    # Both groups must use the same coefficient, computed after AMP unscaling.
+    expected = torch.tensor([3.0, 4.0])
+    if limit:
+        expected /= 5
+    torch.testing.assert_close(torch.stack([model.weight.grad[0, 0], model.bias.grad[0]]), expected)
+
+
+def test_global_clipping_sparse_and_dense():
+    model = nn.Sequential(nn.Embedding(4, 1, sparse=True), nn.Linear(1, 1))
+    cfg = TrainingConfig(optim="sparseadam", use_amp=True)
+    opt = Optimizer(build_torch_optimizer(model, cfg), 0.01, max_grad_norm=1)
+    # Duplicate indices contribute as a single summed row. The dense weight is unused.
+    opt.backward(1.5 * model[0](torch.tensor([1, 1])).sum() + 4 * model[1].bias[0])
+    opt.step()
+    assert model[0].weight.grad.is_sparse
+    torch.testing.assert_close(model[0].weight.grad.coalesce().values(), torch.tensor([[0.6]]))
+    torch.testing.assert_close(model[1].bias.grad, torch.tensor([0.8]))
+
+
+def test_single_optimizer_clips_like_pytorch():
+    model = nn.Linear(2, 1)
+    reference = deepcopy(model)
+    opt = Optimizer(torch.optim.SGD(model.parameters(), lr=0.1), 0.1, max_grad_norm=1.0)
+    baseline = torch.optim.SGD(reference.parameters(), lr=0.1)
+    x = torch.tensor([[3.0, 4.0]])
+    opt.backward(model(x).sum())
+    opt.step()
+    reference(x).sum().backward()
+    nn.utils.clip_grad_norm_(reference.parameters(), 1.0)
+    baseline.step()
+    torch.testing.assert_close(model.state_dict(), reference.state_dict(), atol=0, rtol=0)
