@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from eole.config.training import TrainingConfig
-from eole.utils.optimizers import build_torch_optimizer
+from eole.training.optimizers import build_torch_optimizer
 
 
 class TestSparseAdam(unittest.TestCase):
