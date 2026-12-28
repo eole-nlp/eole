@@ -1,9 +1,11 @@
 import unittest
+from copy import deepcopy
 from types import SimpleNamespace
 
 import torch
 from torch import nn
 
+from eole.config.training import TrainingConfig
 from eole.utils.optimizers import build_torch_optimizer
 
 
@@ -33,3 +35,99 @@ class TestSparseAdam(unittest.TestCase):
     def test_mixed(self):
         model = nn.Sequential(nn.Embedding(8, 4, sparse=True), nn.Linear(4, 8))
         self.check_step(model, [torch.optim.Adam, torch.optim.SparseAdam])
+
+
+class TestMuon(unittest.TestCase):
+    def test_partition_and_resume(self):
+        config = SimpleNamespace(
+            optim="muon",
+            learning_rate=0.01,
+            adam_beta1=0.9,
+            adam_beta2=0.998,
+            adam_eps=1e-8,
+            weight_decay=0.0,
+            use_amp=False,
+        )
+        for tied in (True, False):
+            model = nn.Sequential(nn.Embedding(8, 4), nn.Linear(4, 4), nn.LayerNorm(4))
+            model.add_module("generator", nn.Linear(4, 8))
+            if tied:
+                model.generator.weight = model[0].weight
+            model.generator.bias.requires_grad_(False)
+            optimizer = build_torch_optimizer(model, config)
+            muon, adam = optimizer.optimizers
+            self.assertIsInstance(muon, torch.optim.Muon)
+            self.assertIsInstance(adam, torch.optim.AdamW)
+            self.assertEqual(muon.param_groups[0]["params"], [model[1].weight])
+            expected = {p for p in model.parameters() if p.requires_grad}
+            self.assertCountEqual(adam.param_groups[0]["params"], expected - {model[1].weight})
+            model(torch.tensor([1, 2])).sum().backward()
+            optimizer.step()
+            optimizer.zero_grad()
+            restored = build_torch_optimizer(model, config)
+            restored.load_state_dict(optimizer.state_dict())
+            self.assertEqual(set(restored.state), expected)
+
+    def test_kahan_precision_selection(self):
+        for dtype in (torch.float16, torch.bfloat16, torch.float32):
+            for amp in (True, False):
+                cfg = TrainingConfig(optim="muon", compute_dtype=dtype, use_amp=amp)
+                model = nn.Linear(8, 8, dtype=dtype)
+                opt = build_torch_optimizer(model, cfg)
+                model.weight.grad = torch.randn_like(model.weight)
+                opt.step()
+                active = not amp and dtype != torch.float32
+                self.assertEqual("kahan_comp" in opt.state[model.weight], active)
+                self.assertEqual(type(opt.optimizers[0]) is torch.optim.Muon, not active)
+                self.assertIsInstance(opt.optimizers[1], torch.optim.AdamW)
+                self.assertNotIn(model.bias, opt.state)
+
+    def test_compensated_updates_and_resume(self):
+        generator = torch.Generator().manual_seed(42)
+        for dtype in (torch.bfloat16, torch.float16):
+            config = TrainingConfig(
+                optim="muon", learning_rate=0.001, weight_decay=0, use_amp=False, compute_dtype=dtype
+            )
+            model = nn.Linear(8, 16, bias=False, dtype=dtype)
+            p = model.weight
+            nn.init.ones_(p)
+            opt = build_torch_optimizer(model, config)
+            ref = nn.Parameter(torch.zeros_like(p))
+            native = torch.optim.Muon([ref], lr=0.001, weight_decay=0, adjust_lr_fn="match_rms_adamw")
+            expected = torch.ones_like(p)
+            residual = torch.zeros_like(p)
+            grad = torch.randn(p.shape, dtype=dtype, generator=generator)
+            for i in range(32):
+                p.grad = ref.grad = grad.clone()
+                # Native Muon applied to the residual preserves fused add rounding.
+                with torch.no_grad():
+                    ref.copy_(residual)
+                native.step()
+                residual.copy_(ref.detach())
+                previous = expected.clone()
+                expected.add_(residual)
+                residual.add_(previous.sub_(expected))
+                opt.step()
+                self.assertTrue(torch.equal(p, expected))
+                self.assertTrue(torch.equal(p.grad, grad))
+                self.assertTrue(torch.equal(opt.state[p]["kahan_comp"], residual))
+                self.assertTrue(torch.equal(opt.state[p]["momentum_buffer"], native.state[ref]["momentum_buffer"]))
+                if i == 12:
+                    saved = deepcopy(opt.state_dict())
+                    opt = build_torch_optimizer(model, config)
+                    opt.load_state_dict(saved)
+            self.assertTrue((p != 1).any())
+
+    def test_native_checkpoint_and_fp32_exception(self):
+        model = nn.Sequential(nn.Linear(4, 4, bias=False, dtype=torch.bfloat16), nn.Linear(4, 4, bias=False))
+        cfg = TrainingConfig(optim="muon", compute_dtype="bf16", use_amp=True)
+        native = build_torch_optimizer(model, cfg)
+        for p in model.parameters():
+            p.grad = torch.ones_like(p)
+        native.step()
+        cfg.use_amp = False
+        opt = build_torch_optimizer(model, cfg)
+        opt.load_state_dict(native.state_dict())
+        opt.step()
+        self.assertIn("kahan_comp", opt.state[model[0].weight])
+        self.assertNotIn("kahan_comp", opt.state[model[1].weight])

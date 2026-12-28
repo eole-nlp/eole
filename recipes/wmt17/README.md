@@ -10,6 +10,20 @@ in [Attention Is All You Need](https://arxiv.org/abs/1706.03762). The paper used
 WMT 2014. The larger run below uses the WMT17-hosted preprocessed English–German
 corpus and evaluates on Newstest2016.
 
+Both configurations use PyTorch Muon for hidden weight matrices and AdamW for
+embeddings, the output projection, biases and normalization parameters. Muon uses
+`match_rms_adamw` so both optimizers can share the learning-rate schedule.
+
+With `training.optim: muon`, Eole automatically applies Kahan summation to
+BF16 and FP16 matrices when `training.use_amp: false` and the compute dtype
+is BF16 or FP16. This includes the full WMT17 recipe. The compensation
+buffer carries the rounding error into the next update and costs two bytes
+per matrix element. AMP and FP32 training use native PyTorch Muon. The
+auxiliary AdamW updates stay unchanged.
+
+To run an AdamW baseline from scratch, set `training.optim` to `adamw`.
+See the [30K-step Muon and AdamW comparison](muon.md) for validation and test results.
+
 ## Run the small example on CPU
 
 In a fresh Python 3.12 environment, install a compatible CPU build of PyTorch
