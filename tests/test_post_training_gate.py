@@ -28,13 +28,24 @@ def test_train_reload_validate_predict(tmp_path, objective, monkeypatch):
     check_training(tmp_path, objective, monkeypatch, -1)
 
 
+@pytest.mark.parametrize("torch_compile", [False, True])
+def test_training_rejects_inference_compile(tmp_path, monkeypatch, torch_compile):
+    monkeypatch.setattr("eole.training.launcher.EOLE_TORCH_COMPILE", True)
+    tokenizer(tmp_path)
+    cfg = recipe(tmp_path, "sft", "trained")
+    cfg["training"]["torch_compile"] = torch_compile
+    with pytest.raises(ValueError, match=r"EOLE_TORCH_COMPILE=1.*training\.torch_compile"):
+        TrainingPipeline(cfg, devices=[]).train(train_steps=2)
+
+
 @pytest.mark.gpu
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
-def test_cuda_train_reload_validate_predict(tmp_path, monkeypatch):
-    check_training(tmp_path, "sft", monkeypatch, 0)
+@pytest.mark.parametrize("torch_compile", [False, True], ids=["eager", "compiled"])
+def test_cuda_train_reload_validate_predict(tmp_path, monkeypatch, torch_compile):
+    check_training(tmp_path, "sft", monkeypatch, 0, torch_compile)
 
 
-def check_training(tmp_path, objective, monkeypatch, device):
+def check_training(tmp_path, objective, monkeypatch, device, torch_compile=False):
     name = "decoder" if objective == "reinforce" else objective
     if objective == "sft":
         tokenizer(tmp_path)
@@ -47,6 +58,7 @@ def check_training(tmp_path, objective, monkeypatch, device):
     cfg = recipe(tmp_path, name, "trained")
     if objective in ("reinforce", "grpo"):
         cfg["training"].update(rl_reward_metric="CHRF", rl_gen_max_length=4)
+    cfg["training"]["torch_compile"] = torch_compile
     cfg["training"]["gpu_ranks"] = [] if device < 0 else [device]
     live = []
     expected_prompt = torch.tensor([4, 6, 7, 5, 6], device="cpu" if device < 0 else "cuda:0")
@@ -93,7 +105,8 @@ def check_training(tmp_path, objective, monkeypatch, device):
         stats = trainer.validate(valid).scalars()
         assert stats[key] == pytest.approx(events[-1].validation_metrics[key])
         model = trainer.model.eval()
-        torch.testing.assert_close(model.state_dict(), weights[-1], rtol=0, atol=0)
+        original = model._orig_mod if torch_compile else model
+        torch.testing.assert_close(original.state_dict(), weights[-1], rtol=0, atol=0)
         predicted = generate(model, prompt, 0, 2, 4, greedy=True)
         assert torch.equal(predicted, predictions[-1])
         assert 0 not in predicted and (len(predicted) == 4 or predicted[-1] == 2)
