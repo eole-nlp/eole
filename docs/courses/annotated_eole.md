@@ -57,7 +57,7 @@ bin/run/train.py → training/launcher.py → training/worker.py → training/tr
                                                                 │
                           inputters/ + transforms/ ──→ batches ─┤
                           models/model.py ────────────→ forward ─┤
-                          training/loss.py + training/optimizers.py ───┘
+                    training/loss.py + training/optimizers.py ───┘
 ```
 
 **Inference** (`eole predict` / `eole serve`):

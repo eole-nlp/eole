@@ -6,7 +6,7 @@ import pytest
 from eole.config.inference import InferenceConfig
 from eole.config.models import TransformerModelConfig
 from eole.config.data import NestedAllTransformsConfig
-from eole.utils.scoring_utils import ScoringPreparator
+from eole.training.validation import ScoringPreparator
 
 
 @pytest.mark.parametrize("ratio", [0, 3.5])
@@ -25,8 +25,8 @@ def test_validation_forwards_max_length_ratio(tmp_path, monkeypatch, ratio):
         inference=InferenceConfig(max_length=256, max_length_ratio=ratio),
     )
 
-    with patch("eole.utils.scoring_utils.Translator") as translator, patch(
-        "eole.utils.scoring_utils.build_dynamic_dataset_iter"
+    with patch("eole.training.validation.Translator") as translator, patch(
+        "eole.training.validation.build_dynamic_dataset_iter"
     ):
         translator.return_value._predict.return_value = (None, None, [])
         ScoringPreparator({}, config).translate(model=None, gpu_rank=-1, step=1)

@@ -10,13 +10,13 @@ import time
 import torch
 
 from eole.predict.inference import Inference
-from eole.utils.comet_scorer import (
+from eole.scorers.comet_inputs import (
     build_comet_sentencepiece_transform,
     encode_comet_texts_to_ids,
     encode_comet_texts_to_ids_and_offsets,
     uses_kiwi_pair_inputs,
 )
-from eole.utils.scorer import (
+from eole.scorers.common import (
     apply_scorer_inference_defaults,
     build_segment_rows,
     predict_scores_with_oom_retry,

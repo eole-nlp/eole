@@ -19,7 +19,7 @@ from torch.nn import functional as F
 from eole.config.run import TrainConfig
 from eole.utils import Statistics
 from eole.models.model import EncoderScoringModel
-from eole.utils.comet_scorer import build_comet_sentencepiece_transform, build_comet_training_rows
+from eole.scorers.comet_inputs import build_comet_sentencepiece_transform, build_comet_training_rows
 from eole.utils.logging import logger
 
 

@@ -61,6 +61,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
 | `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Checked by `tests/test_runtime_boundaries.py` |
 | Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Checked by `tests/test_runtime_boundaries.py` |
 | `models/` never imports `bin/` | A library must not depend on its CLI | Checked by `tests/test_runtime_boundaries.py` |
+| `scorers/` stays independent of training and interfaces | Metrics serve prediction and training callers | Checked by `tests/test_runtime_boundaries.py` |
 | Within Eole, `utils/` depends on `utils`, `config` and `constants` | Everything imports `utils/`; upward imports there create cycles | Existing exceptions tracked per file in `tests/test_runtime_boundaries.py` |
 
 ## Where does a new feature go?
@@ -242,16 +243,18 @@ streaming, CT2 and generation-time reranking still require one process.
 `eole/scorers/`
 : Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
   `@register_scorer` into `AVAILABLE_SCORERS`, so a metric can be used both for
-  validation and for scoring models.
+  validation and for scoring models. `common.py` handles input templates, segment
+  rows and batch retries. `comet_inputs.py` prepares COMET inputs for both
+  prediction and training.
 
 `eole/utils/`
 : Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
   `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
   the caches (`request_cache.py`, `verifier_cache.py`), plus training-side pieces
-  (`earlystopping.py`, `statistics.py`,
-  `report_manager.py`, `rl_loss.py`) and scorer plumbing (`scorer.py`,
-  `comet_scorer.py`, `scoring_utils.py`). Treat additions here with suspicion: a
-  new module in `utils/` is usually a module that should live in a layer.
+  (`earlystopping.py`, `statistics.py`, `report_manager.py`, `rl_loss.py`).
+  The former optimizer, loss, validation and scoring modules here only re-export
+  public names for existing callers. Use `training/` and `scorers/` directly
+  inside Eole.
 
 `eole/predict/`
 : `engine.py` defines the common file, list and scoring operations and the
@@ -344,6 +347,8 @@ streaming, CT2 and generation-time reranking still require one process.
   `worker.py` prepares each process, its model, optimizer and iterators.
   `trainer.py` owns the loop and gradient synchronization.
   `loss.py` computes supervised losses and batch statistics.
+  `validation.py` builds validation predictors and collects predictions and
+  references for training metrics.
   `optimizers.py` builds optimizers and manages learning-rate schedules and AMP scaling.
   `muon.py` supplies compensated Muon updates for pure FP16 and BF16 training.
   `trainer_rl.py` extends the loop for REINFORCE and `comet.py` fits a
@@ -432,9 +437,9 @@ mappings live in `bin/convert/convert_gguf.py`.
 
 These are real today. Listing them keeps the rest of this page trustworthy.
 
-- `utils/` imports `predict/` (via `generate_utils.py`,
-  `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
-  if you add to it.
+- `utils/generate_utils.py` still imports `predict/`. The dependency test
+  tracks remaining upward imports separately from compatibility re-exports.
+  Remove each exception when moving its caller to the owning package.
 - `decoders/ensemble.py` contains `EnsembleModel`, which is a *model*, not a
   decoder, and is not reachable from `str2dec`.
 - `modules/legacy/` is not uniformly legacy: `stacked_rnn.py` backs the default

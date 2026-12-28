@@ -5,12 +5,12 @@ from eole.constants import TORCH_DTYPES
 from eole.models.hf_resolver import resolve_preconverted_eole_hf_repo
 from eole.models.model import EncoderScoringModel
 from eole.scorers import register_scorer
-from eole.utils.comet_scorer import (
+from eole.scorers.comet_inputs import (
     build_comet_sentencepiece_transform,
     encode_comet_texts_to_ids,
     encode_comet_texts_to_ids_and_offsets,
 )
-from eole.utils.scorer import (
+from eole.scorers.common import (
     build_segment_rows,
     predict_scores_with_oom_retry,
 )
