@@ -13,6 +13,14 @@ corpus and evaluates on Newstest2016.
 Both configurations use PyTorch Muon for hidden weight matrices and AdamW for
 embeddings, the output projection, biases and normalization parameters. Muon uses
 `match_rms_adamw` so both optimizers can share the learning-rate schedule.
+
+With `training.optim: muon`, Eole automatically applies Kahan summation to
+BF16 and FP16 matrices when `training.use_amp: false` and the compute dtype
+is BF16 or FP16. This includes the full WMT17 recipe. The compensation
+buffer carries the rounding error into the next update and costs two bytes
+per matrix element. AMP and FP32 training use native PyTorch Muon. The
+auxiliary AdamW updates stay unchanged.
+
 To run an AdamW baseline from scratch, set `training.optim` to `adamw`.
 See the [30K-step Muon and AdamW comparison](muon.md) for validation and test results.
 

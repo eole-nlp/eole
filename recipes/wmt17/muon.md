@@ -9,7 +9,11 @@ largest gap at 10K (+1.33 BLEU). The gap narrowed to +0.61 at 30K.
 Follow the [full recipe](README.md) to prepare the corpus and vocabulary.
 The training set has 5,852,458 sentence pairs. Start two fresh runs of
 [wmt17_ende_bpe.yaml](wmt17_ende_bpe.yaml), setting `training.train_steps`
-to 30000 and `training.optim` to `adamw` or `muon`. Give each run separate
+to 30000 and `training.optim` to `adamw` or `muon`. The original Muon baseline
+in the validation and test tables used native PyTorch Muon before Eole added
+automatic compensation. To reproduce it, use the implementation at
+`0fcbb16d`. The current BF16 recipe uses the compensated update described
+below. Give each run separate
 `save_data` and `training.model_path` paths. Keep the same data and vocabulary.
 
 Both runs used seed 1234, six layers per stack, width 1024, 16 heads, FFN
@@ -38,7 +42,27 @@ Eole evaluated the combined 5,172 sentences every 5000 updates.
 | 25K | 27.41 | 28.13 | 14.21 | 14.14 |
 | 30K | 27.45 | 28.05 | 14.32 | 14.35 |
 
-## Test on Newstest2016
+## Kahan compensation on the same validation split
+
+A separate 30K run on the RTX 4090 used the same BF16 recipe and seed with
+Kahan summation, now automatic for pure BF16 and FP16 training.
+Only Muon matrices received compensation. The auxiliary AdamW, Noam schedule
+and Newton–Schulz settings were unchanged.
+
+| Updates | Muon BLEU | Muon + Kahan BLEU | Muon perplexity | Muon + Kahan perplexity |
+| ---: | ---: | ---: | ---: | ---: |
+| 5K | 22.53 | 22.31 | 22.32 | 22.25 |
+| 10K | 26.24 | 25.78 | 16.56 | 16.68 |
+| 15K | 27.19 | 26.84 | 15.15 | 15.09 |
+| 20K | 27.56 | 27.73 | 14.49 | 14.35 |
+| 25K | 28.13 | 28.09 | 14.14 | 13.87 |
+| 30K | 28.05 | 28.31 | 14.35 | 13.93 |
+
+Compensation trailed on early BLEU and finished 0.26 BLEU ahead at 30K.
+Final token accuracy was 70.71% versus 70.17%. This single-seed comparison
+used different GPUs. We did not evaluate the compensated run on the test set.
+
+## Test on Newstest2016 (AdamW and uncompensated Muon)
 
 We decoded all 2,999 sentences with beam size 5 and 4096-token batches at
 25K and 30K. SacreBLEU used the recipe's truecased, tokenized text with

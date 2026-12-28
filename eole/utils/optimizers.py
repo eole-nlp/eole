@@ -93,7 +93,17 @@ def build_torch_optimizer(model: Module, config: Any, *, use_optimi: bool = True
         kwargs = dict(lr=config.learning_rate, weight_decay=config.weight_decay)
         optimizers = []
         if matrices:
-            optimizers.append(torch.optim.Muon(matrices, adjust_lr_fn="match_rms_adamw", **kwargs))
+            muon_cls = torch.optim.Muon
+            low_precision = (torch.float16, torch.bfloat16)
+            if (
+                not config.use_amp
+                and getattr(config, "compute_dtype", None) in low_precision
+                and any(p.dtype in low_precision for p in matrices)
+            ):
+                from eole.utils.muon import KahanMuon
+
+                muon_cls = KahanMuon
+            optimizers.append(muon_cls(matrices, adjust_lr_fn="match_rms_adamw", **kwargs))
         if auxiliary:
             optimizers.append(torch.optim.AdamW(auxiliary, betas=betas, eps=config.adam_eps, **kwargs))
         return MultipleOptimizer(optimizers)
