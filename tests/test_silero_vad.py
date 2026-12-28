@@ -134,7 +134,7 @@ def archive(tmp_path, monkeypatch):
     source = Mock()
     source._model.state_dict.return_value = _source_weights(16000)
     source._model_8k.state_dict.return_value = _source_weights(8000)
-    monkeypatch.setattr(torch.jit, "load", Mock(return_value=source))
+    monkeypatch.setattr(convert_silero, "_load_torchscript", Mock(return_value=source))
     return path
 
 
@@ -320,7 +320,7 @@ def test_converter_rejects_unknown_archives_before_deserialization(tmp_path, mon
     source = tmp_path / "unknown.jit"
     source.write_bytes(b"unrecognized")
     output = tmp_path / "silero-vad-v6.2-eole"
-    monkeypatch.setattr(torch.jit, "load", Mock(side_effect=AssertionError))
+    monkeypatch.setattr(convert_silero, "_load_torchscript", Mock(side_effect=AssertionError))
     with pytest.raises(ValueError, match="SHA-256"):
         _convert(source, output)
     assert not output.exists()
@@ -333,7 +333,7 @@ def test_official_checkpoint(tmp_path):
     source = Path(os.environ["EOLE_TEST_SILERO_JIT"])
     output = tmp_path / "silero-vad-v6.2-eole"
     _convert(source, output)
-    reference = torch.jit.load(str(source), map_location="cpu").eval()
+    reference = convert_silero._load_torchscript(str(source), map_location="cpu").eval()
     for rate, window in ((8000, 256), (16000, 512)):
         model = SileroVAD.from_file(output, rate)
         noise = torch.randn(10 * window + 13, generator=torch.Generator().manual_seed(7)) * 0.1
