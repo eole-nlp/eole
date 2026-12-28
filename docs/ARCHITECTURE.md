@@ -26,11 +26,11 @@ The runtime decides how to execute that task on the available devices.
 | 5 | Execution | `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
 | 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
-| — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture, caches, loss and optimizers. |
+| — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture and caches. |
 
 Layers 1 → 6 are a stack: an import points downward. Kernels are called by layer
-2 and depend on nothing above it. `eole/utils/` is cross-cutting by design, which
-is exactly why it is the hardest package to keep honest — see the deviations.
+2 and depend on nothing above it. Shared utilities have callers at every layer.
+Keep their dependencies narrow so importing a helper cannot start a cycle.
 
 ## Import direction
 
@@ -57,11 +57,18 @@ Rules worth preserving, because each one has a concrete cost when broken:
 
 | Rule | Why | Status |
 |---|---|---|
-| `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Holds |
-| `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Holds |
+| `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Checked by `tests/test_runtime_boundaries.py` |
+| `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Checked by `tests/test_runtime_boundaries.py` |
 | Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Checked by `tests/test_runtime_boundaries.py` |
-| `models/` never imports `bin/` | A library must not depend on its CLI | Holds |
-| `utils/` imports only stdlib + `config` + `constants` | Everything imports `utils/`; upward imports there create cycles | **Violated** in several modules |
+| `models/` never imports `bin/` | A library must not depend on its CLI | Checked by `tests/test_runtime_boundaries.py` |
+| `scorers/` stays independent of training and interfaces | Metrics serve prediction and training callers | Checked by `tests/test_runtime_boundaries.py` |
+| Within Eole, `utils/` depends on `utils`, `config` and `constants` | Everything imports `utils/`; upward imports there create cycles | Only named compatibility modules may re-export higher layers |
+
+[`test_runtime_boundaries.py`](../tests/test_runtime_boundaries.py) checks imports
+inside functions and type guards as well as at module scope. Import each
+implementation from its owning package. The old utility modules remain available
+to external callers. The tests check that their public names resolve to the
+same objects and reject new internal imports through those paths.
 
 ## Where does a new feature go?
 
@@ -242,16 +249,17 @@ streaming, CT2 and generation-time reranking still require one process.
 `eole/scorers/`
 : Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
   `@register_scorer` into `AVAILABLE_SCORERS`, so a metric can be used both for
-  validation and for scoring models.
+  validation and for scoring models. `common.py` handles input templates, segment
+  rows and batch retries. `comet_inputs.py` prepares COMET inputs for both
+  prediction and training.
 
 `eole/utils/`
 : Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
   `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
   the caches (`request_cache.py`, `verifier_cache.py`), plus training-side pieces
-  (`loss.py`, `optimizers.py`, `earlystopping.py`, `statistics.py`,
-  `report_manager.py`, `rl_loss.py`) and scorer plumbing (`scorer.py`,
-  `comet_scorer.py`, `scoring_utils.py`). Treat additions here with suspicion: a
-  new module in `utils/` is usually a module that should live in a layer.
+  (`statistics.py`, `report_manager.py`, `rl_loss.py`). Both the SFT transform
+  and chat renderer use `messages.py` to validate conversation roles and text.
+  The package loads its legacy optimizer and early stopping exports on demand.
 
 `eole/predict/`
 : `engine.py` defines the common file, list and scoring operations and the
@@ -259,6 +267,10 @@ streaming, CT2 and generation-time reranking still require one process.
   backend. `parallel.py` manages inference processes. For continuous batching,
   `continuous_service.py` owns the worker, schedules requests and delivers
   tokens independently of HTTP.
+
+  `generate_utils.py` generates and scores in-memory batches with an existing
+  model. `backends.py` prepares inference projections and reports the selected
+  implementations. Device-specific kernel dispatch stays in `modules/`.
 
   `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
   search; `prediction.py` holds the batched result type; `generator.py`,
@@ -343,6 +355,12 @@ streaming, CT2 and generation-time reranking still require one process.
   `parallel.py` starts ranks and coordinates collective decisions.
   `worker.py` prepares each process, its model, optimizer and iterators.
   `trainer.py` owns the loop and gradient synchronization.
+  `earlystopping.py` tracks patience and looks up metric direction in the scorer registry.
+  `loss.py` computes supervised losses and batch statistics.
+  `validation.py` builds validation predictors and collects predictions and
+  references for training metrics.
+  `optimizers.py` builds optimizers and manages learning-rate schedules and AMP scaling.
+  `muon.py` supplies compensated Muon updates for pure FP16 and BF16 training.
   `trainer_rl.py` extends the loop for REINFORCE and `comet.py` fits a
   COMET scoring head. The original `eole.trainer` import remains available.
 
@@ -429,13 +447,11 @@ mappings live in `bin/convert/convert_gguf.py`.
 
 These are real today. Listing them keeps the rest of this page trustworthy.
 
-- `utils/` imports `predict/` (via `generate_utils.py`,
-  `scoring_utils.py` and others), so `utils/` is not a leaf. Expect import cycles
-  if you add to it.
 - `decoders/ensemble.py` contains `EnsembleModel`, which is a *model*, not a
   decoder, and is not reachable from `str2dec`.
 - `modules/legacy/` is not uniformly legacy: `stacked_rnn.py` backs the default
-  RNN path and `sparse_activations.py` is used by live attention code.
+  RNN path, `cnn_factory.py` provides blocks for the CNN encoder and decoder,
+  and `sparse_activations.py` is used by live attention code.
 - `ops/__init__.py` resolves one name across several implementations at import
   time, and `_CPP_OPS_AVAILABLE` means "extension imported **and** CUDA present".
 

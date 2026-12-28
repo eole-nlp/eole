@@ -13,7 +13,7 @@ from eole.training.comet import CometObjective, combined, sample_mode, save_mode
 from eole.config.training import TrainingConfig
 from eole.training.trainer import Trainer
 from eole.utils import Statistics
-from eole.utils.optimizers import Optimizer
+from eole.training.optimizers import Optimizer
 
 
 class TestCometTraining(unittest.TestCase):

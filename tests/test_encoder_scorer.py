@@ -12,7 +12,7 @@ from eole.config.inference import InferenceConfig
 from eole.models.model import EncoderDecoderScoringModel, EncoderScoringModel
 from eole.config.models import TransformerEncoderScorerModelConfig
 from eole.modules.mlp.estimator import FeedForward
-from eole.utils.scorer import build_segment_rows
+from eole.scorers.common import build_segment_rows
 
 
 class FakeTokenizer:
@@ -84,7 +84,7 @@ class TestEncoderScorer(unittest.TestCase):
     def test_kiwi_prediction_uses_training_pair_tokenization(self):
         from eole.scorers.eole_comet import EoleCometKiwiScorer
         from eole.transforms.tokenize import TokenizerTransform
-        from eole.utils.comet_scorer import build_comet_training_rows
+        from eole.scorers.comet_inputs import build_comet_training_rows
 
         class PairTokenizer(FakeTokenizer):
             eos_token = "</s>"

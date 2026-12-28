@@ -6,7 +6,7 @@ from eole.config.models import CustomModelConfig
 from eole.config.run import TrainConfig
 from eole.scorers import AVAILABLE_SCORERS, load_scorer_modules
 from eole.utils import Statistics
-from eole.utils.earlystopping import scorers_from_config
+from eole.training.earlystopping import scorers_from_config
 
 
 class DirectionalScorer:

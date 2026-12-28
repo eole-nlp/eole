@@ -112,7 +112,7 @@ class TestMTPLoss(unittest.TestCase):
     """Test that _compute_mtp_loss produces reasonable values."""
 
     def setUp(self):
-        from eole.utils.loss import LossCompute
+        from eole.training.loss import LossCompute
 
         vocab_size = 16
         pad_idx = 1
@@ -148,7 +148,7 @@ class TestMTPLoss(unittest.TestCase):
 
     def test_mtp_loss_zero_lambda(self):
         """With lambda=0 the MTP loss should not affect total loss."""
-        from eole.utils.loss import LossCompute
+        from eole.training.loss import LossCompute
 
         vocab_size = 16
         pad_idx = 1

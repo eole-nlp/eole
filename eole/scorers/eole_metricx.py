@@ -7,7 +7,7 @@ from eole.constants import TORCH_DTYPES
 from eole.models.hf_resolver import resolve_preconverted_eole_hf_repo
 from eole.models.model import EncoderDecoderScoringModel
 from eole.scorers import register_scorer
-from eole.utils.scorer import (
+from eole.scorers.common import (
     build_scorer_sentencepiece_transform,
     build_template_inputs,
     encode_scorer_inputs,
@@ -28,7 +28,7 @@ def _resolve_model_dir(model_name):
         candidate = os.path.join(model_root, "metricx", _slug(model_name))
         if os.path.isdir(candidate):
             return candidate
-    resolved = resolve_preconverted_eole_hf_repo(model_name)
+    resolved = resolve_preconverted_eole_hf_repo(model_name, expected_architecture="transformer_encoder_decoder_scorer")
     if resolved is not None:
         return resolved
     raise FileNotFoundError(

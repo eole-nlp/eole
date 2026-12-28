@@ -93,7 +93,7 @@ Attention entropy is automatically logged to TensorBoard under:
    - Updated `update()`, `output()`, and `log_tensorboard()` methods
    - Added `avg_attention_entropy()` method
 
-3. **`eole/utils/loss.py`** (MODIFIED)
+3. **`eole/training/loss.py`** (MODIFIED)
    - Integrated entropy computation into loss calculation
    - Added configuration parameter handling
    - Updated `_stats()` method to include entropy

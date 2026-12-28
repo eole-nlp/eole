@@ -13,7 +13,7 @@ from eole.training.trainer import Trainer
 from eole.training.completion import score_completions
 from eole.training.rollout import generate, split_examples
 from eole.utils.misc import get_autocast
-from eole.utils.generate_utils import GenerationConfig, build_predictor_from_model, generate_from_batch
+from eole.predict.generate_utils import GenerationConfig, build_predictor_from_model, generate_from_batch
 
 
 class RLTrainer(Trainer):

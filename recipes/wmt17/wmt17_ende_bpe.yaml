@@ -55,7 +55,7 @@ training:
 
     # Optimizer & Compute
     compute_dtype: "bf16"
-    optim: "adamw"
+    optim: "muon"
     use_amp: False
     learning_rate: 2
     warmup_steps: 4000

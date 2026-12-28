@@ -21,7 +21,7 @@ EOLE_CSRC = path.join(this_directory, "csrc")
 # same build can pin the torch requirement to the ABI it compiled against;
 # the default keeps the documented torch window.
 _VERSION = "0.7.4" + environ.get("EOLE_WHEEL_LOCAL_VERSION", "")
-_TORCH_REQUIREMENT = environ.get("EOLE_WHEEL_TORCH_REQUIREMENT", ">=2.14.1,<2.16")
+_TORCH_REQUIREMENT = environ.get("EOLE_WHEEL_TORCH_REQUIREMENT", ">=2.15.0,<2.17")
 
 
 def get_ext_modules_and_cmdclass():

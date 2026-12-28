@@ -24,6 +24,7 @@ class OptimizerConfig(Config):
         "adadelta",
         "adam",
         "adamw",
+        "muon",
         "sparseadam",
         "adafactor",
         "adamw8bit",
@@ -345,7 +346,6 @@ class TrainingConfig(
             dtype = self.compute_dtype
             logger.info("Pure low precision training")
             logger.info("Non quantized layer compute is %s", self.compute_dtype)
-            logger.info("This config has been tested to work only with bf16 / Adam(w)")
         else:
             dtype = torch.float32
             if self.compute_dtype in [torch.float16, torch.bfloat16]:

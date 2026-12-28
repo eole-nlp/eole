@@ -59,3 +59,16 @@ need network access and enough space for another copy. You can still pass
 a known complete local checkpoint directory directly, without `--revision`.
 Unpinned requests reuse the cached default snapshot. Supply a new commit
 SHA to select another revision.
+
+## Troubleshooting Hub resolution
+
+Errors identify the repository, revision and failed step. For a gated model,
+request access and use a token from the approved account. A missing repository
+can also mean the account cannot see a private model. For a missing revision,
+check the full commit SHA against the repository history.
+
+If an offline lookup reports an invalid cache, reconnect and retry so Eole can
+refresh the snapshot. Prediction can also try the Transformers cache when Hub
+metadata is unavailable. The server and translation API require converted Eole
+checkpoints. Silero, COMET and MetricX check the model architecture before
+downloading weights.

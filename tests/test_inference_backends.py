@@ -9,7 +9,7 @@ import torch.nn as nn
 from eole.config.models import TransformerDecoderConfig
 from eole.modules.gdn import gated_delta_net as gdn
 from eole.modules.gdn import kernels as gdn_kernels
-from eole.utils.inference_backends import inference_backend_summary
+from eole.predict.backends import inference_backend_summary
 
 
 class TestInferenceBackends(unittest.TestCase):
@@ -112,7 +112,7 @@ class TestInferenceBackends(unittest.TestCase):
         layer._recurrent_gated_delta_rule = gdn._torch_recurrent_gated_delta_rule
         self._assert_pytorch_dispatch("\n".join(inference_backend_summary(model, False, "0")))
 
-    @patch("eole.utils.inference_backends._version", return_value="test-version")
+    @patch("eole.predict.backends._version", return_value="test-version")
     def test_installed_packages_do_not_imply_active_kernels(self, version):
         output = "\n".join(inference_backend_summary(self._model(), False, "0"))
         self.assertIn("FlashAttention KV-cache selected=False", output)

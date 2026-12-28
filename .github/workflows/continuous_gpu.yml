@@ -128,7 +128,12 @@ jobs:
       - name: Run CUDA, kernel parity, and integration tests
         id: gpu_tests
         run: |
-          "$TEST_PYTHON" -m pytest -q -rs tests -m "gpu and not distributed" --strict-markers --durations=15
+          # Eole selects inference-only operators at import time.
+          training_tests=tests/test_post_training_gate.py
+          EOLE_TORCH_COMPILE=0 "$TEST_PYTHON" -m pytest -q -rs "$training_tests" \
+            -m "gpu and not distributed" --strict-markers --durations=15
+          "$TEST_PYTHON" -m pytest -q -rs tests --ignore="$training_tests" \
+            -m "gpu and not distributed" --strict-markers --durations=15
       - name: Smoke-test the README chat server over HTTP
         id: chat_smoke
         timeout-minutes: 10

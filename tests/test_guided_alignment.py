@@ -5,7 +5,7 @@ import torch
 
 from eole.inputters.text_corpus import ParallelCorpus, ParallelCorpusIterator
 from eole.inputters.text_utils import clean_example, parse_align_idx, tensorify
-from eole.utils.loss import LossCompute
+from eole.training.loss import LossCompute
 
 
 def make_batch(tmp_path, lines):

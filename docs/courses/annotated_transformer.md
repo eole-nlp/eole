@@ -829,7 +829,7 @@ class NoamOpt:
         self.optimizer.zero_grad()
 ```
 
-> **In Eole** — [`eole/utils/optimizers.py::noam_decay`](../../eole/utils/optimizers.py)
+> **In Eole** — [`eole/training/optimizers.py::noam_decay`](../../eole/training/optimizers.py)
 > uses **the same formula**, with the configured base
 > learning rate in the role of `factor`:
 > ```python
@@ -905,7 +905,7 @@ plt.close(fig)
 
 ![Label smoothing: the smoothed target distribution puts 0.9 on the true token, spreads 0.1 over the other non-pad tokens, and zero on padding](figures/label_smoothing.png)
 
-> **In Eole** — [`eole/utils/loss.py::LossCompute.from_config`](../../eole/utils/loss.py)
+> **In Eole** — [`eole/training/loss.py::LossCompute.from_config`](../../eole/training/loss.py)
 > delegates label smoothing to PyTorch itself, with
 > **`reduction="sum"`** (the trainer normalizes externally, like
 > `SimpleLossCompute` below does with `norm`):
@@ -948,7 +948,7 @@ class SimpleLossCompute:
         return raw / norm, raw  # (normalized loss for backward, raw sum for logging)
 ```
 
-> **In Eole** — [`eole/utils/loss.py::LossCompute`](../../eole/utils/loss.py). Same division of labor —
+> **In Eole** — [`eole/training/loss.py::LossCompute`](../../eole/training/loss.py). Same division of labor —
 > the generator is applied *inside* the loss, the target is flattened with
 > the model's shift, and normalization happens outside:
 > ```python
@@ -1240,11 +1240,11 @@ Transformer's visualization section shows them for a real translation model.
 | 4 identical projections | Separate Q/K/V/O projections; **GQA/MQA** via `heads_kv`; Q/K norms, gated queries |
 | ReLU feed-forward | ReLU by default, with an optional third projection for gated activations such as SwiGLU (`modules/mlp/transformer_mlp.py`) |
 | `deepcopy` stacks in `make_model` | Config-driven `build_blocks` + `str2enc`/`str2dec` registries (`models/model.py`) |
-| `log_softmax` in the generator + KLDiv label smoothing | Raw logits + `nn.CrossEntropyLoss(label_smoothing=..., reduction="sum")` (`utils/loss.py`) |
+| `log_softmax` in the generator + KLDiv label smoothing | Raw logits + `nn.CrossEntropyLoss(label_smoothing=..., reduction="sum")` (`training/loss.py`) |
 | Decoder re-computes the whole prefix per token | **KV cache**: one token per step, cross-attention K/V prefilled once (`decoders/kv_cache.py`, `predict/inference.py`) |
 | Argmax greedy decode | Pluggable search: greedy/sampling/beam, length & coverage penalties, n-gram blocking (`predict/beam_search.py`) |
 | Fixed random batches | Dynamic batching by token budget, transform pipe, numericalization (`inputters/dynamic_iterator.py`) |
-| `NoamOpt` wrapper | `Optimizer` + `noam_decay` (same formula) + AMP, grad clipping, distributed sync (`utils/optimizers.py`, `training/trainer.py`) |
+| `NoamOpt` wrapper | `Optimizer` + `noam_decay` (same formula) + AMP, grad clipping, distributed sync (`training/optimizers.py`, `training/trainer.py`) |
 | — | Everything the toy doesn't have: MoE, quantization, LoRA, vision/audio encoders, speculative decoding, continuous batching, scoring models (see [The Annotated Eole](annotated_eole.md) §13) |
 
 ---
