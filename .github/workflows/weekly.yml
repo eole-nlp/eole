@@ -10,8 +10,8 @@ name: Weekly Checks
 #   jobs need nothing beyond contents: read, so no permission combination
 #   has to be trusted.
 # - torch-range runs the CPU suite against both ends of the declared window
-#   (the 2.14.1 lower bound and the 2.15.x upper bound), asserting the
-#   resolved version after every dependency is installed, so the `<2.16`
+#   (the 2.15.0 lower bound and the 2.16.x upper bound), asserting the
+#   resolved version after every dependency is installed, so the `<2.17`
 #   pin is enforced by evidence instead of convention.
 
 on:
@@ -38,9 +38,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - torch_spec: "torch==2.14.1"
+          - torch_spec: "torch==2.15.0"
             label: lower bound
-          - torch_spec: "torch==2.15.*"
+          - torch_spec: "torch==2.16.*"
             label: upper bound
     steps:
       - uses: actions/checkout@v7

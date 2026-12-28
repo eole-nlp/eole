@@ -4,12 +4,17 @@ import hashlib
 from io import BytesIO
 from pathlib import Path
 
-import torch
 from safetensors.torch import save_file
 
 from eole.bin import BaseBin
 from eole.config.vad import SileroCheckpointConfig
 from eole.modules.vad.silero import SileroVAD
+
+try:
+    from torch.jit import load as _load_torchscript
+except ImportError:
+    # PyTorch 2.16 removed the public alias for the TorchScript loader.
+    from torch.jit._serialization import load as _load_torchscript
 
 # snakers4/silero-vad, tags v6.2 through v6.2.3, src/silero_vad/data/silero_vad.jit.
 # TorchScript archives can execute code: verify the bytes before loading them.
@@ -50,7 +55,7 @@ class SileroConverter(BaseBin):
         archive = args.model.read_bytes()
         if hashlib.sha256(archive).hexdigest() != _SHA256:
             raise ValueError("Expected the official Silero VAD v6.2.x silero_vad.jit (SHA-256 mismatch).")
-        source = torch.jit.load(BytesIO(archive), map_location="cpu")
+        source = _load_torchscript(BytesIO(archive), map_location="cpu")
         weights = _convert_weights(source._model.state_dict(), 16000)
         weights.update(_convert_weights(source._model_8k.state_dict(), 8000))
         _save_checkpoint(args.output, weights)

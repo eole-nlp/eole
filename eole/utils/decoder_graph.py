@@ -15,8 +15,7 @@ def decoder_compile_guards(guards):
     graph's returned dictionary and must not leak between engine instances.
 
     ``guard.name`` and ``guard.code_parts`` are Dynamo internals; this relies on
-    their shape in the torch versions setup.py allows (2.14.x and 2.15.x), which
-    is what the decode graphs were validated on.
+    their shape in PyTorch 2.15 and 2.16. PyTorch 2.14 lacks ``code_parts``.
     """
     taps = ("_dflash2_layer_ids", "_dflash2_window", "_dspark_visits")
     return [
