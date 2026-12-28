@@ -60,12 +60,14 @@ and Newton–Schulz settings were unchanged.
 
 Compensation trailed on early BLEU and finished 0.26 BLEU ahead at 30K.
 Final token accuracy was 70.71% versus 70.17%. This single-seed comparison
-used different GPUs. We did not evaluate the compensated run on the test set.
+used different GPUs.
 
-## Test on Newstest2016 (AdamW and uncompensated Muon)
+## Test on Newstest2016
 
 We decoded all 2,999 sentences with beam size 5 and 4096-token batches at
-25K and 30K. SacreBLEU used the recipe's truecased, tokenized text with
+25K and 30K. We evaluated the frozen Kahan checkpoints after the original
+AdamW and Muon comparison, using the same test split and scoring setup.
+SacreBLEU used the recipe's truecased, tokenized text with
 `--tokenize none`. For [native Eole scoring](../scoring/comet_native/README.md),
 we ran Moses detokenization on sources, translations and references.
 We used FP16 checkpoints and averaged the sentence scores.
@@ -77,12 +79,15 @@ also used the German reference.
 | ---: | :--- | ---: | ---: | ---: |
 | 25K | AdamW | 32.22 | 0.6628 | 0.9062 |
 | 25K | Muon | 32.33 | 0.6713 | 0.9130 |
+| 25K | Muon + Kahan | 32.16 | 0.6757 | 0.9131 |
 | 30K | AdamW | 33.39 | 0.6349 | 0.8964 |
 | 30K | Muon | 33.68 | 0.6509 | 0.9004 |
+| 30K | Muon + Kahan | 33.76 | 0.6602 | 0.9063 |
 
-Both neural metrics favored 25K for each optimizer, while test BLEU
-favored 30K. Muon had higher mean scores in every matched comparison.
-The 30K XCOMET interval includes zero, so that difference is inconclusive.
+All three runs scored higher on both neural metrics at 25K and higher on
+BLEU at 30K. At 30K, Kahan led native Muon on all three metrics. At 25K,
+Kahan had lower BLEU, higher COMETKiwi and nearly identical XCOMET.
+The intervals below use unrounded sentence scores.
 
 | Updates | Metric | Muon minus AdamW | 95% paired bootstrap interval |
 | ---: | :--- | ---: | :--- |
@@ -90,6 +95,13 @@ The 30K XCOMET interval includes zero, so that difference is inconclusive.
 | 25K | XCOMET-XXL | +0.0068 | [0.0038, 0.0098] |
 | 30K | COMETKiwi-23 XL | +0.0160 | [0.0100, 0.0221] |
 | 30K | XCOMET-XXL | +0.0039 | [−0.0002, 0.0081] |
+
+| Updates | Metric | Muon + Kahan minus native Muon | 95% paired bootstrap interval |
+| ---: | :--- | ---: | :--- |
+| 25K | COMETKiwi-23 XL | +0.0044 | [0.0002, 0.0085] |
+| 25K | XCOMET-XXL | +0.0001 | [−0.0026, 0.0028] |
+| 30K | COMETKiwi-23 XL | +0.0094 | [0.0040, 0.0148] |
+| 30K | XCOMET-XXL | +0.0059 | [0.0023, 0.0095] |
 
 We resampled the paired sentence differences with replacement 10,000 times
 (seed 42) and took the 2.5th and 97.5th percentiles of the means. These
