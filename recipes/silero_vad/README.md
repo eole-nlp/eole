@@ -10,21 +10,45 @@ The converted weights retain the [upstream MIT license](https://github.com/snake
 If you redistribute the weights, include the Silero Team's copyright notice
 and the full license text.
 
+## Use a converted model
+
+For Whisper or Cohere Transcribe, add the [converted Silero checkpoint](https://huggingface.co/eole-nlp/silero-vad-v6.2-eole)
+to your prediction YAML:
+
+```yaml
+vad:
+  model_path: eole-nlp/silero-vad-v6.2-eole
+  # revision: 8ca9a8963f6828647a990c6258787cfed74f47bf
+vad_mode: segment
+```
+
+Eole downloads the detector on first use and reuses the [cached snapshot](../hf/README.md)
+offline. `--check-config` defers Hub checks. To pin the detector independently
+of the transcription model, set `vad.revision` to a full lowercase commit SHA.
+`SileroVAD.from_file` accepts the same Hub ID and optional `revision` keyword.
+
 ## Convert once
 
-Run these commands from the Eole repository root with Eole installed.
+To build a local checkpoint instead, run these commands from the Eole repository root with Eole installed.
 
 ```bash
 curl -fL https://raw.githubusercontent.com/snakers4/silero-vad/v6.2.1/src/silero_vad/data/silero_vad.jit \
   -o silero_vad.jit
-eole convert silero --model silero_vad.jit --output silero_vad.safetensors
+eole convert silero --model silero_vad.jit --output ./silero-vad-v6.2-eole
 ```
 
 The converter verifies the official archive's SHA-256 before loading TorchScript.
 Tags v6.2 through v6.2.3 use the same file. PyTorch may warn about `torch.jit.load`
-during this one-time conversion. The output is one standalone
-safetensors file with separate 8 kHz and 16 kHz networks. The upstream
-`silero_vad_16k.safetensors` file is **not** the same checkpoint.
+during this one-time conversion. The output directory contains:
+
+- `config.json`: the `silero_vad` architecture, version, supported sample rates,
+  window duration, hidden size and speech boundary defaults.
+- `model.00.safetensors`: separate 8 kHz and 16 kHz networks. No vocabulary or
+  tokenizer is needed.
+
+Keep both files together. Pass the directory to `vad.model_path` or
+`SileroVAD.from_file` without a revision. Existing local paths take precedence
+over Hub IDs. Use `./` to make a relative path explicitly local.
 
 ## Detect speech
 
@@ -33,7 +57,7 @@ from eole.inputters.audio_utils import load_audio
 from eole.inputters.audio_vad import speech_chunks
 from eole.modules.vad.silero import SileroVAD
 
-vad = SileroVAD.from_file("silero_vad.safetensors", sample_rate=16000)
+vad = SileroVAD.from_file("./silero-vad-v6.2-eole", sample_rate=16000)
 waveform = load_audio("recording.wav", sample_rate=vad.sample_rate)
 for start, end in speech_chunks(waveform, vad):
     print(f"{start / vad.sample_rate:.3f}–{end / vad.sample_rate:.3f} s")
@@ -49,8 +73,11 @@ Inference uses PyTorch and safetensors, not TorchScript or the `silero-vad` pack
 
 - `speech_chunks` returns `AudioChunk` intervals in **samples** on the original
   timeline. Slice with `waveform[start:end]`. Silence returns an empty list.
-- Defaults: `threshold=0.5`, `min_speech_duration_ms=250`,
-  `min_silence_duration_ms=100`, `speech_pad_ms=30`. Padding is clipped at
+- The `inference` section of the detector's `config.json` supplies defaults:
+  `threshold=0.5`, `min_speech_duration_ms=250`, `min_silence_duration_ms=100`
+  and `speech_pad_ms=30`. Explicit `speech_chunks` arguments or `vad` settings
+  in prediction override them. Only the application can select or enable the
+  detector or set `max_merge_gap_ms` for ASR. Padding is clipped at
   recording boundaries and shared across short gaps. These are speech spans,
   not fixed-length ASR windows. [Whisper](../whisper/README.md#voice-activity-detection)
   and [Cohere Transcribe 2 and Nano](../cohere_asr_v2/README.md#voice-activity-detection)

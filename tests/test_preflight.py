@@ -153,13 +153,56 @@ def test_predict_checks_local_vad_checkpoint_only_when_enabled(monkeypatch, tmp_
     recipe = tmp_path / "predict.yaml"
     recipe.write_text(
         f"model_path: org/whisper\ndata_type: audio\nsrc: {recipe}\n"
-        f"vad:\n  model_path: {tmp_path / 'missing.safetensors'}\n"
+        f"vad:\n  model_path: {tmp_path / 'missing-detector'}\n"
     )
     run_cli(monkeypatch, "predict", "--check-config", "-c", recipe)
     assert "vad.model_path" not in capsys.readouterr().out
     for mode in ("chunk_skip", "segment"):
-        with pytest.raises(SystemExit, match="vad.model_path is not a file"):
+        with pytest.raises(SystemExit, match="vad.model_path must point to an existing checkpoint directory"):
             run_cli(monkeypatch, "predict", "--check-config", "-c", recipe, "-vad_mode", mode)
+
+
+def test_predict_defers_remote_vad_checks(monkeypatch, tmp_path, capsys):
+    recipe = tmp_path / "predict.yaml"
+    recipe.write_text(
+        f"model_path: org/whisper\ndata_type: audio\nsrc: {recipe}\n"
+        f"vad:\n  model_path: org/silero\n  revision: {'a' * 40}\nvad_mode: segment\n"
+    )
+    with patch("eole.models.hf_resolver.resolve_preconverted_eole_hf_repo") as resolve:
+        run_cli(monkeypatch, "predict", "--check-config", "-c", recipe)
+        resolve.assert_not_called()
+    report = capsys.readouterr().out
+    assert "vad.model_path: org/silero (Hugging Face ID; download and metadata checks deferred)" in report
+
+
+def test_predict_checks_vad_package_without_loading_weights(monkeypatch, tmp_path, capsys):
+    recipe = tmp_path / "predict.yaml"
+    detector = tmp_path / "vad"
+    detector.mkdir()
+    recipe.write_text(
+        f"model_path: org/whisper\ndata_type: audio\nsrc: {recipe}\n"
+        f"vad:\n  model_path: {detector}\nvad_mode: segment\n"
+    )
+    args = ("predict", "--check-config", "-c", recipe)
+    metadata = detector / "config.json"
+    with pytest.raises(SystemExit, match=r"config\.json"):
+        run_cli(monkeypatch, *args)
+
+    metadata.write_text('{"model":{"architecture":"whisper","version":"6.2"}}')
+    with pytest.raises(SystemExit, match="architecture"):
+        run_cli(monkeypatch, *args)
+
+    metadata.write_text('{"model":{"architecture":"silero_vad","version":"6.2"}}')
+    with pytest.raises(SystemExit, match=r"model\.\*\.safetensors"):
+        run_cli(monkeypatch, *args)
+
+    weights = detector / "model.01.safetensors"
+    weights.touch()
+    with pytest.raises(SystemExit, match="checkpoint directory"):
+        run_cli(monkeypatch, *args, "-vad", f'{{"model_path":"{weights}"}}')
+    capsys.readouterr()
+    run_cli(monkeypatch, *args)
+    assert f"vad.model_path: {detector.resolve()}" in capsys.readouterr().out
 
 
 def test_predict_reports_remote_model_as_unverified(monkeypatch, tmp_path, capsys):

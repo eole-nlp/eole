@@ -71,7 +71,7 @@ class AudioPredictor(Translator):
         self.n_frames = self.chunk_samples // self.hop_length
         self._defaults = audio_defaults(config)
         self._vad_config = config.vad
-        self._detect_speech = build_speech_detector(config.vad, self.sample_rate)
+        self._detect_speech = build_speech_detector(config.vad, self.sample_rate, token=config.hf_token)
 
         # Mel transform lives on CPU; output is moved to device in the seeking loop
         self._mel_transform = MelSpectrogram(

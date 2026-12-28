@@ -66,7 +66,7 @@ class PromptedTranscriptionPredictor(Translator):
         self.chunker = build_audio_chunker(audio)
         self.chunk_samples = round(audio.chunk_length * self.sample_rate)
         self._vad_config = config.vad
-        self._detect_speech = build_speech_detector(config.vad, self.sample_rate)
+        self._detect_speech = build_speech_detector(config.vad, self.sample_rate, token=config.hf_token)
         self.max_length_ratio = 0
         self.tgt_file_prefix = True
         self.prompt_template = model_config.decoder_prompt

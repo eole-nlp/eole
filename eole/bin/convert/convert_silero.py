@@ -1,4 +1,4 @@
-"""Convert the official dual-rate Silero VAD v6.2 TorchScript archive to safetensors."""
+"""Convert the official dual-rate Silero VAD v6.2 TorchScript archive to an Eole checkpoint."""
 
 import hashlib
 from io import BytesIO
@@ -8,6 +8,7 @@ import torch
 from safetensors.torch import save_file
 
 from eole.bin import BaseBin
+from eole.config.vad import SileroCheckpointConfig
 from eole.modules.vad.silero import SileroVAD
 
 # snakers4/silero-vad, tags v6.2 through v6.2.3, src/silero_vad/data/silero_vad.jit.
@@ -28,21 +29,28 @@ def _convert_weights(source, sample_rate):
     return {f"{sample_rate}.{key}": tensor for key, tensor in weights.items()}
 
 
+def _save_checkpoint(output: Path, weights):
+    output.mkdir(parents=True, exist_ok=True)
+    config_path = output / "config.json"
+    if config_path.exists() or any(output.glob("model.*.safetensors")):
+        raise FileExistsError(f"Refusing to overwrite an existing checkpoint in {output}.")
+    save_file(weights, output / "model.00.safetensors")
+    config = SileroCheckpointConfig.v6_2()
+    config_path.write_text(config.model_dump_json(indent=2) + "\n", encoding="utf-8")
+
+
 class SileroConverter(BaseBin):
     @classmethod
     def add_args(cls, parser):
         parser.add_argument("--model", type=Path, required=True, help="Local Silero VAD v6.2.x silero_vad.jit")
-        parser.add_argument("--output", type=Path, required=True, help="Destination .safetensors file for both rates")
+        parser.add_argument("--output", type=Path, required=True, help="Output directory for the converted model")
 
     @classmethod
     def run(cls, args):
-        if args.output.suffix != ".safetensors":
-            raise ValueError("Expected a .safetensors output file.")
         archive = args.model.read_bytes()
         if hashlib.sha256(archive).hexdigest() != _SHA256:
             raise ValueError("Expected the official Silero VAD v6.2.x silero_vad.jit (SHA-256 mismatch).")
         source = torch.jit.load(BytesIO(archive), map_location="cpu")
         weights = _convert_weights(source._model.state_dict(), 16000)
         weights.update(_convert_weights(source._model_8k.state_dict(), 8000))
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        save_file(weights, args.output)
+        _save_checkpoint(args.output, weights)

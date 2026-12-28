@@ -3,7 +3,6 @@
 from functools import partial
 from math import isfinite
 
-from eole.constants import VADDefaults
 from eole.inputters.audio_chunking import AudioChunk
 from eole.modules.vad.vad import VADBase
 
@@ -35,16 +34,25 @@ def speech_chunks(
     waveform,
     model: VADBase,
     *,
-    threshold=VADDefaults.THRESHOLD,
-    min_speech_duration_ms=VADDefaults.MIN_SPEECH_DURATION_MS,
-    min_silence_duration_ms=VADDefaults.MIN_SILENCE_DURATION_MS,
-    speech_pad_ms=VADDefaults.SPEECH_PAD_MS,
+    threshold=None,
+    min_speech_duration_ms=None,
+    min_silence_duration_ms=None,
+    speech_pad_ms=None,
 ) -> list[AudioChunk]:
     """Detect speech in a mono waveform sampled at ``model.sample_rate``.
 
-    Return non-overlapping, half-open sample intervals. Short gaps are shared
-    between adjacent intervals instead of padding across the same samples twice.
+    Omitted settings use the detector's checkpoint defaults. Return non-overlapping,
+    half-open sample intervals, sharing short gaps between adjacent intervals.
     """
+    defaults = model.inference
+    if threshold is None:
+        threshold = defaults.threshold
+    if min_speech_duration_ms is None:
+        min_speech_duration_ms = defaults.min_speech_duration_ms
+    if min_silence_duration_ms is None:
+        min_silence_duration_ms = defaults.min_silence_duration_ms
+    if speech_pad_ms is None:
+        speech_pad_ms = defaults.speech_pad_ms
     if not 0 < threshold <= 1:
         raise ValueError("Speech threshold must be in (0, 1].")
     durations = (min_speech_duration_ms, min_silence_duration_ms, speech_pad_ms)
@@ -76,33 +84,27 @@ def speech_chunks(
     return chunks
 
 
-def _load_silero(path, sample_rate):
+def _load_silero(path, sample_rate, **kwargs):
     from eole.modules.vad.silero import SileroVAD
 
-    return SileroVAD.from_file(path, sample_rate)
+    return SileroVAD.from_file(path, sample_rate, **kwargs)
 
 
 VAD_LOADERS = {"silero": _load_silero}
 
 
-def build_speech_detector(config, sample_rate):
+def build_speech_detector(config, sample_rate, *, token=None):
     """Bind settings per predictor, loading the model only on the first enabled recording."""
     if config is None:
         return None
-    load = partial(VAD_LOADERS[config.detector], config.model_path, sample_rate)
-    segment = partial(
-        speech_chunks,
-        threshold=config.threshold,
-        min_speech_duration_ms=config.min_speech_duration_ms,
-        min_silence_duration_ms=config.min_silence_duration_ms,
-        speech_pad_ms=config.speech_pad_ms,
-    )
+    load = partial(VAD_LOADERS[config.detector], config.model_path, sample_rate, token=token, revision=config.revision)
+    overrides = config.speech_overrides()
     model = None
 
     def detect(waveform):
         nonlocal model
         if model is None:
             model = load()
-        return segment(waveform, model)
+        return speech_chunks(waveform, model, **overrides)
 
     return detect

@@ -8,6 +8,7 @@ import torch
 from pydantic import ValidationError
 from yaml import YAMLError
 
+from eole.config.vad import resolve_silero_checkpoint
 from eole.constants import InferenceConstants
 from eole.models.hf_resolver import is_hf_model_directory, is_hf_model_id
 from eole.ops import _CPP_OPS_AVAILABLE, _DYNAMIC_QUANT_OPS_AVAILABLE
@@ -156,10 +157,13 @@ def check_predict(build_config, args):
     for value in config.model_path:
         _check_model_path(value, config.engine)
     if config.vad_mode != "none":
-        path = Path(_path_setting("vad.model_path", config.vad.model_path))
-        print(f"  vad.model_path: {path.resolve()}")
-        if not path.is_file():
-            raise ValueError(f"vad.model_path is not a file: {path.resolve()}. Run eole convert silero first.")
+        value = _path_setting("vad.model_path", config.vad.model_path)
+        if is_hf_model_id(value):
+            print(f"  vad.model_path: {value} (Hugging Face ID; download and metadata checks deferred)")
+        else:
+            path = Path(value)
+            print(f"  vad.model_path: {path.resolve()}")
+            resolve_silero_checkpoint(path)
     for field in ("src", "tgt", "ref", "src_subword_vocab"):
         value = getattr(config, field)
         if value is not None:

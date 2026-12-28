@@ -7,6 +7,7 @@ from eole.config import recursive_model_fields_set
 from eole.config.config import Config, get_config_dict
 from eole.config.training import TrainingConfig
 from eole.config.inference import InferenceConfig
+from eole.config.vad import VADInferenceConfig
 from eole.config.common import MiscConfig, LoggingConfig
 from eole.config.models import ModelConfig, build_model_config
 from eole.config.data import (
@@ -17,7 +18,7 @@ from eole.config.data import (
     NestedAllTransformsConfig,
 )
 from eole.transforms import get_transforms_cls
-from eole.constants import TransformType, VADDefaults
+from eole.constants import TransformType
 from eole.utils.logging import logger
 from pydantic import Field, field_validator, model_validator
 import torch
@@ -122,20 +123,27 @@ class RerankingConfig(Config):
     output_jsonl: str | None = Field(default=None, description="Write all candidates with original ranks and scores.")
 
 
-class VADConfig(Config):
-    """Local voice activity detector and speech boundary settings."""
+class VADConfig(VADInferenceConfig):
+    """Voice activity detector and speech boundary settings."""
 
     detector: Literal["silero"] = Field(default="silero", description="Frame-level voice activity detector.")
-    model_path: str = Field(min_length=1, description="Local safetensors file from eole convert silero.")
-    threshold: float = Field(default=VADDefaults.THRESHOLD, gt=0, le=1, description="Speech probability threshold.")
-    min_speech_duration_ms: int = Field(
-        default=VADDefaults.MIN_SPEECH_DURATION_MS, ge=0, description="Discard speech no longer than this."
-    )
-    min_silence_duration_ms: int = Field(
-        default=VADDefaults.MIN_SILENCE_DURATION_MS, ge=0, description="Silence needed to end a speech interval."
-    )
-    speech_pad_ms: int = Field(default=VADDefaults.SPEECH_PAD_MS, ge=0, description="Pad each end of speech.")
+    model_path: str = Field(min_length=1, description="Local detector directory or Hugging Face model ID.")
+    revision: str | None = Field(default=None, description="Full Hugging Face commit SHA for the detector.")
     max_merge_gap_ms: int = Field(default=2000, ge=0, description="Longest pause in ms to retain in one speech window.")
+
+    @model_validator(mode="after")
+    def _validate_revision(self):
+        if self.revision is not None:
+            from eole.models.hf_resolver import is_hf_model_id, validate_revision
+
+            validate_revision(self.revision)
+            if not is_hf_model_id(self.model_path):
+                raise ValueError("vad.revision requires a Hugging Face model ID in vad.model_path")
+        return self
+
+    def speech_overrides(self):
+        """Only explicit speech boundary settings override the detector's defaults."""
+        return self.model_dump(include=set(VADInferenceConfig.model_fields), exclude_unset=True)
 
 
 class PredictConfig(
@@ -175,9 +183,11 @@ class PredictConfig(
     hf_token: str | None = Field(
         default=None,
         description="HuggingFace access token for gated or private models. "
-        "Only used when ``model_path`` is a HuggingFace model ID.",
+        "Used for Hugging Face IDs in ``model_path`` and ``vad.model_path``.",
     )
-    vad: VADConfig | None = Field(default=None, description="Local voice activity detector for audio transcription.")
+    vad: VADConfig | None = Field(
+        default=None, description="VAD model directory, Hugging Face model ID or JSON configuration."
+    )
     reranking: RerankingConfig | None = Field(default=None, description="Quality estimation for file predictions.")
     src: str = Field(description="Source file to decode (one line per sequence).")
     tgt: str | None = Field(
@@ -205,7 +215,12 @@ class PredictConfig(
     @field_validator("vad", mode="before")
     @classmethod
     def _parse_vad(cls, value):
-        return VADConfig.model_validate_json(value) if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        if value.startswith("{"):
+            return VADConfig.model_validate_json(value)
+        return {"model_path": value}
 
     @field_validator("share_vocab", mode="before")
     @classmethod
@@ -235,7 +250,7 @@ class PredictConfig(
         ):
             raise ValueError("cpu_backend=onednn requires engine=eole, empty gpu_ranks and compute_dtype=fp32")
         if self.vad_mode != "none" and self.vad is None:
-            raise ValueError("vad_mode requires a local detector configured with vad.model_path.")
+            raise ValueError("vad_mode requires a detector configured with vad.model_path.")
         if self.vad is not None and (
             self.engine != "eole"
             or self.data_type != "audio"
@@ -354,7 +369,7 @@ class PredictConfig(
         for key in ("bos_token", "eos_token"):
             if key in config_dict and key not in self.model_fields_set:
                 update_dict[key] = config_dict[key]
-        # Only the operator may select or enable a local speech detector.
+        # Only the operator may select or enable a speech detector.
         for key, value in (config_dict.get("inference") or {}).items():
             if key not in self.model_fields_set and key not in ("vad", "vad_mode"):
                 update_dict[key] = value

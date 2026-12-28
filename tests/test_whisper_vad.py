@@ -17,8 +17,14 @@ from eole.predict.translator import Translator
 
 def test_prediction_vad_config(tmp_path):
     options = dict(model_path=str(tmp_path), src="unused", data_type="audio")
-    config = PredictConfig(**options, vad='{"model_path":"local.safetensors"}')
-    assert config.vad_mode == "none" and config.vad.threshold == 0.5
+    for path in ("./vad", "org/silero"):
+        config = PredictConfig(**options, vad=path)
+        assert config.vad == VADConfig(model_path=path)
+        assert config.vad_mode == "none" and not config.vad.speech_overrides()
+    config = PredictConfig(**options, vad=' {"model_path":"./vad","threshold":0.6}')
+    assert config.vad.speech_overrides() == {"threshold": 0.6}
+    with pytest.raises(ValueError, match="vad"):
+        PredictConfig(**options, vad='{"model_path":')
     with pytest.raises(ValueError, match="vad.model_path"):
         PredictConfig(**options, vad_mode="chunk_skip")
     with pytest.raises(ValueError, match="vad_mode"):
@@ -27,20 +33,35 @@ def test_prediction_vad_config(tmp_path):
         PredictConfig(**options, engine="ct2", vad=config.vad)
     for invalid in (dict(threshold=0), dict(speech_pad_ms=-1), dict(max_merge_gap_ms=-1)):
         with pytest.raises(ValueError):
-            VADConfig(model_path="vad.safetensors", **invalid)
+            VADConfig(model_path="./vad", **invalid)
 
 
-@pytest.mark.parametrize("settings", [{"vad_mode": "segment"}, {"vad": {"model_path": "model-chosen.safetensors"}}])
+def test_vad_revision_is_independent_of_transcription_revision(tmp_path):
+    config = PredictConfig(
+        model_path="org/whisper",
+        revision="a" * 40,
+        src="unused",
+        data_type="audio",
+        vad=json.dumps(dict(model_path="org/silero", revision="b" * 40)),
+    )
+    assert config.revision == "a" * 40 and config.vad.revision == "b" * 40
+    with pytest.raises(ValueError, match="commit SHA"):
+        VADConfig(model_path="org/silero", revision="main")
+    with pytest.raises(ValueError, match="vad.revision requires"):
+        VADConfig(model_path=str(tmp_path), revision="a" * 40)
+
+
+@pytest.mark.parametrize("settings", [{"vad_mode": "segment"}, {"vad": {"model_path": "org/model-chosen"}}])
 def test_predict_config_ignores_checkpoint_vad_settings(tmp_path, settings):
     checkpoint = dict(model={"architecture": "whisper"}, inference=dict(max_length=96, **settings))
     (tmp_path / "config.json").write_text(json.dumps(checkpoint))
     options = dict(model_path=str(tmp_path), src="unused", data_type="audio")
     config = PredictConfig(**options)
     assert config.vad is None and config.vad_mode == "none" and config.max_length == 96
-    options["vad"] = dict(model_path="local.safetensors")
+    options["vad"] = dict(model_path="./vad")
     assert PredictConfig(**options).vad_mode == "none"
     config = PredictConfig(**options, vad_mode="chunk_skip")
-    assert config.vad.model_path == "local.safetensors" and config.vad_mode == "chunk_skip"
+    assert config.vad.model_path == "./vad" and config.vad_mode == "chunk_skip"
 
 
 @pytest.fixture
@@ -56,7 +77,7 @@ def whisper(tmp_path, monkeypatch):
         language="en",
         task="transcribe",
         fallback_temperatures=[0.0],
-        vad=dict(model_path="vad.safetensors", max_merge_gap_ms=100),
+        vad=dict(model_path="./vad", max_merge_gap_ms=100),
     )
     model_config = SimpleNamespace(
         encoder=SimpleNamespace(
@@ -89,8 +110,8 @@ def _predict(predictor, *waveforms):
 
 
 def test_detector_is_lazy_reused_and_not_request_configurable(whisper, monkeypatch):
-    model = Mock(sample_rate=16000, hop_length=512)
-    model.probabilities.return_value = torch.zeros(10)
+    model = SileroVAD()
+    model.probabilities = Mock(return_value=torch.zeros(10))
     load = Mock(return_value=model)
     monkeypatch.setattr(SileroVAD, "from_file", load)
     waveform = torch.zeros(5120)
@@ -103,10 +124,10 @@ def test_detector_is_lazy_reused_and_not_request_configurable(whisper, monkeypat
             payload = json.loads(predictions[0][0])
             assert scores == [[0.0]] and not payload["text"] and not payload["words"] and not payload["segments"]
         assert whisper.vad_mode == "none" and whisper._decoder_prefix_ids == [1, 2, 3]
-    load.assert_called_once_with("vad.safetensors", 16000)
+    load.assert_called_once_with("./vad", 16000, token=None, revision=None)
     assert model.probabilities.call_count == 2 and whisper._decode_with_fallback.call_count == 1
     with pytest.raises(ValueError, match="engine"):
-        whisper.update_settings(vad=dict(model_path="other.safetensors"))
+        whisper.update_settings(vad=dict(model_path="./other"))
     whisper._vad_config = None
     with pytest.raises(ValueError, match="vad.model_path"):
         whisper.update_settings(vad_mode="segment")
@@ -197,7 +218,7 @@ def _mock_two_word_alignment(whisper):
 @pytest.mark.parametrize("timestamps", ["word", "both"])
 def test_segment_word_times_use_original_gaps_without_changing_windows(whisper, timestamps):
     _mock_two_word_alignment(whisper)
-    whisper._vad_config = VADConfig(model_path="vad.safetensors")
+    whisper._vad_config = VADConfig(model_path="./vad")
     whisper._tokenizer = SimpleNamespace(decode=lambda ids, **kwargs: "".join({6: "one", 7: " two"}[i] for i in ids))
     whisper._detect_speech = Mock(return_value=[AudioChunk(32, 4832), AudioChunk(11232, 16032)])
     with request_settings(whisper, dict(vad_mode="segment", timestamps=timestamps)):

@@ -8,6 +8,7 @@ from tempfile import NamedTemporaryFile
 from safetensors import SafetensorError, safe_open
 
 from eole.config.run import TrainConfig
+from eole.config.vad import SileroCheckpointConfig
 from eole.utils.logging import logger
 
 
@@ -78,25 +79,21 @@ def hf_cache_dir(model_id):
     return os.path.join(os.path.expanduser("~"), ".cache", "eole", "hf", slug)
 
 
-def _repo_files_look_like_eole_model(repo_files):
-    return (
-        "config.json" in repo_files
-        and "vocab.json" in repo_files
-        and any(fnmatch.fnmatch(filename, "model.*.safetensors") for filename in repo_files)
-    )
-
-
-def _config_file_is_loadable_eole_model(config_path):
-    if not os.path.exists(config_path):
-        return False
+def _load_eole_model_config(config_path, expected_architecture=None):
     try:
         with open(config_path, encoding="utf-8") as f:
             config = json.load(f)
+        model = config.get("model")
+        architecture = model.get("architecture") if isinstance(model, dict) else None
+        if expected_architecture is not None and architecture != expected_architecture:
+            return None
+        if architecture == "silero_vad":
+            return SileroCheckpointConfig.model_validate(config).model
         config["data"] = {}
-        return TrainConfig(**config).model is not None
+        return TrainConfig(**config).model
     except Exception as exc:
         logger.debug("Invalid EOLE config at %s: %s", config_path, exc)
-        return False
+        return None
 
 
 def validate_revision(revision):
@@ -105,16 +102,18 @@ def validate_revision(revision):
     return revision
 
 
-def _complete_snapshot(directory, shards):
+def _complete_snapshot(directory, shards, expected_architecture=None):
     """Check the entire remote shard inventory, including header/data lengths."""
     try:
         if not shards or sorted(p.name for p in directory.glob("model.*.safetensors")) != shards:
             return False
-        if not _config_file_is_loadable_eole_model(directory / "config.json"):
+        model = _load_eole_model_config(directory / "config.json", expected_architecture)
+        if model is None:
             return False
-        with (directory / "vocab.json").open(encoding="utf-8") as file:
-            if not isinstance(json.load(file), dict):
-                return False
+        if model.architecture != "silero_vad":
+            with (directory / "vocab.json").open(encoding="utf-8") as file:
+                if not isinstance(json.load(file), dict):
+                    return False
         for name in shards:
             with safe_open(str(directory / name), framework="pt", device="cpu") as weights:
                 if not weights.keys():
@@ -124,7 +123,7 @@ def _complete_snapshot(directory, shards):
     return True
 
 
-def _cached_snapshot(root, revision):
+def _cached_snapshot(root, revision, expected_architecture=None):
     # A legacy cache with only some shards cannot prove which ones are missing.
     try:
         manifest = json.loads((root / f"{revision or 'main'}.json").read_text(encoding="utf-8"))
@@ -132,7 +131,7 @@ def _cached_snapshot(root, revision):
         if not sha or (revision and sha != revision):
             return None
         directory = root / sha
-        if _complete_snapshot(directory, manifest["shards"]):
+        if _complete_snapshot(directory, manifest["shards"], expected_architecture):
             return str(directory)
     except (OSError, TypeError, KeyError, ValueError):
         pass
@@ -145,13 +144,15 @@ def _publish_manifest(root, name, sha, shards):
     os.replace(file.name, root / f"{name}.json")
 
 
-def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, cache_dir=None):
+def resolve_preconverted_eole_hf_repo(
+    model_name, token=None, revision=None, *, cache_dir=None, expected_architecture=None
+):
     if not model_name or not is_hf_model_id(model_name):
         return None
 
     validate_revision(revision)
     root = Path(cache_dir or hf_cache_dir(model_name)) / ".eole-snapshots"
-    cached = _cached_snapshot(root, revision)
+    cached = _cached_snapshot(root, revision, expected_architecture)
     if cached:
         return cached
     try:
@@ -161,12 +162,12 @@ def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, 
         return None
 
     files = [item.rfilename for item in info.siblings]
-    if not _repo_files_look_like_eole_model(files):
+    shards = sorted(name for name in files if fnmatch.fnmatch(name, "model.*.safetensors") and "/" not in name)
+    if "config.json" not in files or not shards:
         return None
     sha = validate_revision(info.sha)
     if not sha or (revision and sha != revision):
         raise RuntimeError(f"Unexpected Hugging Face revision for {model_name}: {sha}")
-    shards = sorted(name for name in files if fnmatch.fnmatch(name, "model.*.safetensors") and "/" not in name)
     directory = root / sha
     directory.mkdir(parents=True, exist_ok=True)
     options = dict(repo_id=model_name, token=token, revision=sha, local_dir=str(directory))
@@ -174,7 +175,12 @@ def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, 
         config_path = hf_hub_download(filename="config.json", **options)
     except Exception as exc:
         raise RuntimeError(f"Hugging Face repo {model_name} config validation failed.") from exc
-    if not _config_file_is_loadable_eole_model(config_path):
+    model = _load_eole_model_config(config_path, expected_architecture)
+    if model is None:
+        return None
+    if model.architecture == "silero_vad":
+        options["allow_patterns"] = ["config.json", *shards]
+    elif "vocab.json" not in files:
         return None
 
     logger.info("Downloading pre-converted EOLE model %s at %s", model_name, sha)
@@ -182,7 +188,7 @@ def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, 
         snapshot_download(**options)
     except Exception as exc:
         raise RuntimeError(f"Hugging Face repo {model_name} download failed.") from exc
-    if not _complete_snapshot(directory, shards):
+    if not _complete_snapshot(directory, shards, expected_architecture):
         raise RuntimeError(f"Incomplete or invalid EOLE snapshot for {model_name} at {sha} in {directory}")
     _publish_manifest(root, sha, sha, shards)
     if revision is None:

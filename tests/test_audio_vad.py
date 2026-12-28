@@ -27,15 +27,15 @@ def test_detector_uses_standalone_defaults_and_engine_overrides(monkeypatch):
     scores = [0.1, 0.5] + [0.4] * 8 + [0.1] * 5
     waveform = torch.zeros(len(scores) * 512)
     model = FixedScoresVAD(scores, 16000, 512)
-    config = VADConfig(model_path="local.safetensors")
-    monkeypatch.setitem(VAD_LOADERS, config.detector, lambda path, rate: model)
+    config = VADConfig(model_path="./vad")
+    monkeypatch.setitem(VAD_LOADERS, config.detector, lambda path, rate, **kwargs: model)
     detect = build_speech_detector(config, 16000)
     assert detect(waveform) == speech_chunks(waveform, model) == [AudioChunk(32, 5600)]
     config.threshold = 0.6
     assert not build_speech_detector(config, 16000)(waveform)
     assert detect(waveform) == [AudioChunk(32, 5600)]
     with pytest.raises(ValueError, match="detector"):
-        VADConfig(detector="unknown", model_path="local.safetensors")
+        VADConfig(detector="unknown", model_path="./vad")
 
 
 def test_score_spacing_and_padding_at_fractional_samples_per_ms():

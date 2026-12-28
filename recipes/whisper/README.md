@@ -79,14 +79,13 @@ to one file at a time.
 
 ## Voice activity detection
 
-By default Whisper transcribes the full recording. To skip silence, first
-[convert Silero VAD](../silero_vad/README.md#convert-once) and put the resulting
-file at `$EOLE_MODEL_DIR/silero_vad.safetensors`. Add these fields to your
+By default Whisper transcribes the full recording. To skip silence, add a
+[Silero VAD checkpoint](../silero_vad/README.md#use-a-converted-model) to your
 prediction YAML:
 
 ```yaml
 vad:
-  model_path: "$EOLE_MODEL_DIR/silero_vad.safetensors"
+  model_path: eole-nlp/silero-vad-v6.2-eole
 vad_mode: segment
 timestamps: both
 ```
@@ -100,7 +99,7 @@ Or use the existing English recipe from this directory:
 
 ```bash
 eole predict -config whisper_predict.yaml -src ./audio_files.txt -output ./captions.jsonl \
-  -vad "{\"model_path\":\"$EOLE_MODEL_DIR/silero_vad.safetensors\"}" -vad_mode segment -timestamps both
+  -vad eole-nlp/silero-vad-v6.2-eole -vad_mode segment -timestamps both
 ```
 
 | `vad_mode` | What Whisper decodes |
@@ -109,14 +108,15 @@ eole predict -config whisper_predict.yaml -src ./audio_files.txt -output ./capti
 | `chunk_skip` | Normal timestamp seeking, skipping whole windows with no speech before computing mel features. Partly silent windows are **not** trimmed. |
 | `segment` | Detected speech grouped into windows up to Whisper's chunk length (normally 30 s). Each window is decoded with the no-timestamps prompt; the window boundaries supply the segment times. |
 
-Both modes use a local CPU detector at the model's sample rate. No transform or
-runtime download is needed. Silence produces an empty transcript and empty
-caption lists, not a missing output row. This differs from `no_speech_threshold`,
-which controls retrying a window **after** Whisper has decoded it.
+Both modes run the detector on CPU at the model's sample rate. Eole caches the
+Hub checkpoint on first use. To avoid downloads, pass a local detector directory
+instead. Silence produces an empty transcript and empty caption lists, not a
+missing output row. This differs from `no_speech_threshold`, which controls
+retrying a window **after** Whisper has decoded it.
 
 The `vad.detector` default is `silero`. The Whisper checkpoint cannot supply
 `vad` or enable `vad_mode`. Configuring a detector path alone leaves it off.
-Under `vad`, optionally adjust `threshold` (0.5), `min_speech_duration_ms` (250),
+Under `vad`, override the detector defaults for `threshold` (0.5), `min_speech_duration_ms` (250),
 `min_silence_duration_ms` (100) and `speech_pad_ms` (30). In `segment` mode,
 `max_merge_gap_ms` (2000) limits the pause between padded spans grouped in one
 window. Internal pauses stay in the audio. Longer gaps separate windows, and
@@ -150,7 +150,7 @@ config = PredictConfig(
     task="transcribe",
     src="audio_files.txt",
     compute_dtype="fp32",
-    vad={"model_path": f"{root}/silero_vad.safetensors"},
+    vad={"model_path": f"{root}/silero-vad-v6.2-eole"},
 )
 engine = InferenceEnginePY(config)
 try:
@@ -326,7 +326,7 @@ The script normalises text using `EnglishTextNormalizer` from the `whisper-norma
 | `gpu_ranks` | list | []       | GPU device IDs                                                  |
 | `seed` | int  | -1       | Random seed. Set to 0+ for deterministic fallback sampling      |
 | `timestamps` | str  | "none"   | Output mode: "none", "segment", "word", "both"                  |
-| `vad` | mapping | null | [Local detector and speech boundary settings](#voice-activity-detection) |
+| `vad` | mapping | null | [Detector and speech boundary settings](#voice-activity-detection) |
 | `vad_mode` | str | "none" | `none`, `chunk_skip` or `segment` |
 | `language` | str  | null     | Source language code (e.g. "en", "fr", "zh")                    |
 | `task` | str  | null     | "transcribe" or "translate"                                     |

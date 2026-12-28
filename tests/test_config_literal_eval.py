@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from eole.config.models import build_model_config
 from eole.config.run import PredictConfig, TrainConfig
-from eole.models.hf_resolver import _config_file_is_loadable_eole_model
+from eole.models.hf_resolver import _load_eole_model_config
 from eole.transforms.tokenize import ONMTTokenizerConfig
 
 
@@ -58,7 +58,7 @@ class TestConfigLiteralEval(unittest.TestCase):
             }
             config_path.write_text(json.dumps(cfg), encoding="utf-8")
 
-            self.assertFalse(_config_file_is_loadable_eole_model(str(config_path)))
+            self.assertIsNone(_load_eole_model_config(config_path))
             self.assertFalse(marker.exists())
 
     def test_model_config_str_to_dict_allows_literals_and_rejects_code(self):
