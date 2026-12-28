@@ -27,7 +27,7 @@ See the [30K-step Muon and AdamW comparison](muon.md) for validation and test re
 ## Run the small example on CPU
 
 In a fresh Python 3.12 environment, install a compatible CPU build of PyTorch
-(`>=2.14.1,<2.16`) using the [PyTorch installer](https://pytorch.org/get-started/locally/).
+(`>=2.15.0,<2.17`) using the [PyTorch installer](https://pytorch.org/get-started/locally/).
 Then clone Eole and install it from the repository root. The remaining commands
 also run from that directory.
 

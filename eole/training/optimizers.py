@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 import torch
 from torch.amp import GradScaler
-from torch.nn.utils import clip_grad_norm_
+from torch.nn.utils import clip_grads_with_norm_, get_total_norm
 
 if TYPE_CHECKING:
     from torch.nn import Module
@@ -534,11 +534,21 @@ class Optimizer:
         if self._scaler is not None:
             self._scaler.unscale_(self._optimizer)
 
-        # Update learning rate and apply gradient clipping
-        for group in self._optimizer.param_groups:
+        groups = self._optimizer.param_groups
+        for group in groups:
             group["lr"] = learning_rate
-            if self._max_grad_norm > 0:
-                clip_grad_norm_(group["params"], self._max_grad_norm)
+
+        if self._max_grad_norm > 0:
+            # One norm across all groups, including the AdamW parameters paired with Muon.
+            params = [p for group in groups for p in group["params"] if p.grad is not None]
+            grads = [p.grad for p in params]
+            sparse = any(g.is_sparse for g in grads)
+            if sparse:
+                # Sum duplicate embedding rows before measuring their norm. Scale the
+                # original sparse gradients in place without the dense foreach kernel.
+                grads = [g.coalesce().values() if g.is_sparse else g for g in grads]
+            norm = get_total_norm(grads)
+            clip_grads_with_norm_(params, self._max_grad_norm, norm, foreach=False if sparse else None)
 
         # Perform optimizer step with optional AMP scaling
         if self._scaler is not None:

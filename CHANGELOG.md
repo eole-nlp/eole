@@ -4,6 +4,8 @@ This is just a centralised version of the Github automatically generated Release
 
 ## Unreleased
 
+- Training now applies `max_grad_norm` once across all optimizer groups after AMP unscaling. This can change updates for Muon with AdamW and mixed SparseAdam runs. Set `max_grad_norm: 0` to disable clipping.
+
 - The new `eole[fla]` extra installs `fla-core==0.6.2` for Gated DeltaNet GPU kernels. `eole[all]` now includes this dependency too.
 
 ## 0.7.4
