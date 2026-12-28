@@ -8,8 +8,6 @@ from pydantic import Field
 from eole.config.config import Config
 from eole.constants import VADDefaults
 
-SILERO_WEIGHTS = "model.00.safetensors"
-
 
 class VADInferenceConfig(Config):
     threshold: float = Field(default=VADDefaults.THRESHOLD, gt=0, le=1, description="Speech probability threshold.")
@@ -41,13 +39,12 @@ class SileroCheckpointConfig(Config):
         return cls(model=SileroModelConfig(architecture="silero_vad", version="6.2"))
 
 
-def resolve_silero_checkpoint(path: str | Path) -> tuple[SileroCheckpointConfig, Path]:
+def resolve_silero_checkpoint(path: str | Path) -> SileroCheckpointConfig:
     """Validate the local package without opening weights, including during --check-config."""
     path = Path(path)
     if not path.is_dir():
         raise FileNotFoundError(f"vad.model_path must point to an existing checkpoint directory: {path}")
     config = SileroCheckpointConfig.model_validate_json((path / "config.json").read_bytes())
-    weights = path / SILERO_WEIGHTS
-    if not weights.is_file():
-        raise FileNotFoundError(f"Missing Silero VAD weights: {weights}")
-    return config, weights
+    if not any(shard.is_file() for shard in path.glob("model.*.safetensors")):
+        raise FileNotFoundError(f"Missing Silero VAD weights: {path / 'model.*.safetensors'}")
+    return config

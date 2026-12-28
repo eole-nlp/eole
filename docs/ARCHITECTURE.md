@@ -228,12 +228,7 @@ streaming, CT2 and generation-time reranking still require one process.
   (`vocab_io.py`), and the dynamic batch iterator (`dynamic_iterator.py`).
   `audio_chunking.py` splits waveforms into absolute sample spans;
   `audio_vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
-  into speech spans using the same `AudioChunk` type. `VAD_LOADERS` maps the
-  detector name in `VADConfig` to its lazy checkpoint loader. Silero uses the
-  auxiliary schema in `config/vad.py` and a single `model.00.safetensors` shard
-  without a vocabulary. The Hub resolver identifies Silero by `model.architecture`
-  in `config.json` and uses the standard Eole snapshot cache. `vad.revision`
-  is independent of the transcription model's revision.
+  into speech spans using the same `AudioChunk` type.
   `audio_utils.py` extracts mel features and pads them into batches.
   The package name is inherited from OpenNMT-py
   and no longer describes it well: nothing here "inputs".

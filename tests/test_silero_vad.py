@@ -10,7 +10,7 @@ from unittest.mock import Mock
 
 import pytest
 import torch
-from safetensors.torch import save_file
+from safetensors.torch import load, save_file
 
 from eole.bin import get_command
 from eole.bin.convert import convert_silero
@@ -156,7 +156,7 @@ def test_converter_writes_dual_rate_package(package):
     )
 
 
-@pytest.mark.parametrize("filename", ["config.json", "model.00.safetensors"])
+@pytest.mark.parametrize("filename", ["config.json", "model.00.safetensors", "model.01.safetensors"])
 def test_converter_preserves_existing_files(archive, tmp_path, filename):
     existing = tmp_path / filename
     existing.write_bytes(b"original")
@@ -219,14 +219,24 @@ def test_hub_detector_requires_a_valid_silero_package(silero_hub, package, model
     snapshot.assert_not_called()
 
 
-def test_silero_loader_checks_weights_filename_after_hub_resolution(silero_hub, package):
+@pytest.mark.parametrize("split", [False, True])
+def test_hub_detector_loads_and_reuses_eole_shards(silero_hub, package, split):
     info, snapshot = silero_hub
-    (package / "model.00.safetensors").rename(package / "model.01.safetensors")
+    first = package / "model.00.safetensors"
+    second = package / "model.01.safetensors"
+    if split:
+        tensors = list(load(first.read_bytes()).items())
+        save_file(dict(tensors[::2]), first)
+        save_file(dict(tensors[1::2]), second)
+    else:
+        first.rename(second)
     info.return_value.siblings = [SimpleNamespace(rfilename=p.name) for p in package.iterdir()]
-    assert hf_resolver.resolve_preconverted_eole_hf_repo("org/speech") is not None
-    with pytest.raises(FileNotFoundError, match=r"Missing Silero VAD weights: .*model\.00\.safetensors"):
-        SileroVAD.from_file("org/speech")
-    snapshot.assert_called_once()
+
+    for rate in (16000, 8000):
+        model = SileroVAD.from_file("org/speech", rate)
+        torch.testing.assert_close(model.probabilities(torch.zeros(model.window_size)), torch.tensor([0.5]))
+        info.side_effect = OSError("offline")
+    assert info.call_count == snapshot.call_count == 1
 
 
 def test_hub_detector_rejects_incomplete_snapshot(silero_hub):

@@ -193,10 +193,10 @@ def test_predict_checks_vad_package_without_loading_weights(monkeypatch, tmp_pat
         run_cli(monkeypatch, *args)
 
     metadata.write_text('{"model":{"architecture":"silero_vad","version":"6.2"}}')
-    with pytest.raises(SystemExit, match=r"model\.00\.safetensors"):
+    with pytest.raises(SystemExit, match=r"model\.\*\.safetensors"):
         run_cli(monkeypatch, *args)
 
-    weights = detector / "model.00.safetensors"
+    weights = detector / "model.01.safetensors"
     weights.touch()
     with pytest.raises(SystemExit, match="checkpoint directory"):
         run_cli(monkeypatch, *args, "-vad", f'{{"model_path":"{weights}"}}')

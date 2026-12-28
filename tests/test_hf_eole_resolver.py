@@ -14,6 +14,7 @@ from eole.models import hf_resolver
 from eole.models.hf_checkpoint import HuggingfaceFiles
 from eole.models.hf_resolver import is_hf_model_directory, resolve_preconverted_eole_hf_repo
 from eole.models.registry import get_model_class
+from eole.modules.vad.silero import SileroVAD
 from eole.predict import build_predictor, get_infer_class
 from eole.scorers.eole_comet import _resolve_model_dir as resolve_comet_model_dir
 from eole.scorers.eole_metricx import _resolve_model_dir as resolve_metricx_model_dir
@@ -147,6 +148,16 @@ def hub(tmp_path, monkeypatch):
         monkeypatch.setattr(hf_resolver, key, mock)
     monkeypatch.setattr(hf_resolver, "hf_cache_dir", lambda _: tmp_path)
     return mocks
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_vad_rejects_translation_model_before_downloading_weights(hub, cached):
+    if cached:
+        assert resolve_preconverted_eole_hf_repo("owner/model")
+        hub.snapshot_download.reset_mock()
+    with pytest.raises(FileNotFoundError, match="owner/model"):
+        SileroVAD.from_file("owner/model")
+    hub.snapshot_download.assert_not_called()
 
 
 def test_pinned_inventory_and_offline_reuse(hub):

@@ -79,12 +79,15 @@ def hf_cache_dir(model_id):
     return os.path.join(os.path.expanduser("~"), ".cache", "eole", "hf", slug)
 
 
-def _load_eole_model_config(config_path):
+def _load_eole_model_config(config_path, expected_architecture=None):
     try:
         with open(config_path, encoding="utf-8") as f:
             config = json.load(f)
         model = config.get("model")
-        if isinstance(model, dict) and model.get("architecture") == "silero_vad":
+        architecture = model.get("architecture") if isinstance(model, dict) else None
+        if expected_architecture is not None and architecture != expected_architecture:
+            return None
+        if architecture == "silero_vad":
             return SileroCheckpointConfig.model_validate(config).model
         config["data"] = {}
         return TrainConfig(**config).model
@@ -99,12 +102,12 @@ def validate_revision(revision):
     return revision
 
 
-def _complete_snapshot(directory, shards):
+def _complete_snapshot(directory, shards, expected_architecture=None):
     """Check the entire remote shard inventory, including header/data lengths."""
     try:
         if not shards or sorted(p.name for p in directory.glob("model.*.safetensors")) != shards:
             return False
-        model = _load_eole_model_config(directory / "config.json")
+        model = _load_eole_model_config(directory / "config.json", expected_architecture)
         if model is None:
             return False
         if model.architecture != "silero_vad":
@@ -120,7 +123,7 @@ def _complete_snapshot(directory, shards):
     return True
 
 
-def _cached_snapshot(root, revision):
+def _cached_snapshot(root, revision, expected_architecture=None):
     # A legacy cache with only some shards cannot prove which ones are missing.
     try:
         manifest = json.loads((root / f"{revision or 'main'}.json").read_text(encoding="utf-8"))
@@ -128,7 +131,7 @@ def _cached_snapshot(root, revision):
         if not sha or (revision and sha != revision):
             return None
         directory = root / sha
-        if _complete_snapshot(directory, manifest["shards"]):
+        if _complete_snapshot(directory, manifest["shards"], expected_architecture):
             return str(directory)
     except (OSError, TypeError, KeyError, ValueError):
         pass
@@ -141,13 +144,15 @@ def _publish_manifest(root, name, sha, shards):
     os.replace(file.name, root / f"{name}.json")
 
 
-def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, cache_dir=None):
+def resolve_preconverted_eole_hf_repo(
+    model_name, token=None, revision=None, *, cache_dir=None, expected_architecture=None
+):
     if not model_name or not is_hf_model_id(model_name):
         return None
 
     validate_revision(revision)
     root = Path(cache_dir or hf_cache_dir(model_name)) / ".eole-snapshots"
-    cached = _cached_snapshot(root, revision)
+    cached = _cached_snapshot(root, revision, expected_architecture)
     if cached:
         return cached
     try:
@@ -170,7 +175,7 @@ def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, 
         config_path = hf_hub_download(filename="config.json", **options)
     except Exception as exc:
         raise RuntimeError(f"Hugging Face repo {model_name} config validation failed.") from exc
-    model = _load_eole_model_config(config_path)
+    model = _load_eole_model_config(config_path, expected_architecture)
     if model is None:
         return None
     if model.architecture == "silero_vad":
@@ -183,7 +188,7 @@ def resolve_preconverted_eole_hf_repo(model_name, token=None, revision=None, *, 
         snapshot_download(**options)
     except Exception as exc:
         raise RuntimeError(f"Hugging Face repo {model_name} download failed.") from exc
-    if not _complete_snapshot(directory, shards):
+    if not _complete_snapshot(directory, shards, expected_architecture):
         raise RuntimeError(f"Incomplete or invalid EOLE snapshot for {model_name} at {sha} in {directory}")
     _publish_manifest(root, sha, sha, shards)
     if revision is None:

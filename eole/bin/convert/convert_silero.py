@@ -8,7 +8,7 @@ import torch
 from safetensors.torch import save_file
 
 from eole.bin import BaseBin
-from eole.config.vad import SILERO_WEIGHTS, SileroCheckpointConfig
+from eole.config.vad import SileroCheckpointConfig
 from eole.modules.vad.silero import SileroVAD
 
 # snakers4/silero-vad, tags v6.2 through v6.2.3, src/silero_vad/data/silero_vad.jit.
@@ -32,10 +32,9 @@ def _convert_weights(source, sample_rate):
 def _save_checkpoint(output: Path, weights):
     output.mkdir(parents=True, exist_ok=True)
     config_path = output / "config.json"
-    weights_path = output / SILERO_WEIGHTS
-    if config_path.exists() or weights_path.exists():
+    if config_path.exists() or any(output.glob("model.*.safetensors")):
         raise FileExistsError(f"Refusing to overwrite an existing checkpoint in {output}.")
-    save_file(weights, weights_path)
+    save_file(weights, output / "model.00.safetensors")
     config = SileroCheckpointConfig.v6_2()
     config_path.write_text(config.model_dump_json(indent=2) + "\n", encoding="utf-8")
 

@@ -17,8 +17,14 @@ from eole.predict.translator import Translator
 
 def test_prediction_vad_config(tmp_path):
     options = dict(model_path=str(tmp_path), src="unused", data_type="audio")
-    config = PredictConfig(**options, vad='{"model_path":"./vad"}')
-    assert config.vad_mode == "none" and config.vad.threshold == 0.5
+    for path in ("./vad", "org/silero"):
+        config = PredictConfig(**options, vad=path)
+        assert config.vad == VADConfig(model_path=path)
+        assert config.vad_mode == "none" and not config.vad.speech_overrides()
+    config = PredictConfig(**options, vad=' {"model_path":"./vad","threshold":0.6}')
+    assert config.vad.speech_overrides() == {"threshold": 0.6}
+    with pytest.raises(ValueError, match="vad"):
+        PredictConfig(**options, vad='{"model_path":')
     with pytest.raises(ValueError, match="vad.model_path"):
         PredictConfig(**options, vad_mode="chunk_skip")
     with pytest.raises(ValueError, match="vad_mode"):

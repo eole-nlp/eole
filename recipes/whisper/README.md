@@ -99,7 +99,7 @@ Or use the existing English recipe from this directory:
 
 ```bash
 eole predict -config whisper_predict.yaml -src ./audio_files.txt -output ./captions.jsonl \
-  -vad '{"model_path":"eole-nlp/silero-vad-v6.2-eole"}' -vad_mode segment -timestamps both
+  -vad eole-nlp/silero-vad-v6.2-eole -vad_mode segment -timestamps both
 ```
 
 | `vad_mode` | What Whisper decodes |

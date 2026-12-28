@@ -185,7 +185,9 @@ class PredictConfig(
         description="HuggingFace access token for gated or private models. "
         "Used for Hugging Face IDs in ``model_path`` and ``vad.model_path``.",
     )
-    vad: VADConfig | None = Field(default=None, description="Voice activity detector for audio transcription.")
+    vad: VADConfig | None = Field(
+        default=None, description="VAD model directory, Hugging Face model ID or JSON configuration."
+    )
     reranking: RerankingConfig | None = Field(default=None, description="Quality estimation for file predictions.")
     src: str = Field(description="Source file to decode (one line per sequence).")
     tgt: str | None = Field(
@@ -213,7 +215,12 @@ class PredictConfig(
     @field_validator("vad", mode="before")
     @classmethod
     def _parse_vad(cls, value):
-        return VADConfig.model_validate_json(value) if isinstance(value, str) else value
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        if value.startswith("{"):
+            return VADConfig.model_validate_json(value)
+        return {"model_path": value}
 
     @field_validator("share_vocab", mode="before")
     @classmethod

@@ -1,7 +1,6 @@
 """Native Silero VAD v6.2 inference."""
 
 import torch
-from safetensors import safe_open
 from torch import nn
 from torch.nn import functional as F
 
@@ -40,23 +39,26 @@ class SileroVAD(VADBase):
     @classmethod
     def from_file(cls, path, sample_rate=16000, *, token=None, revision=None):
         """Load one sample rate from a local checkpoint directory or Hugging Face model ID."""
+        from eole.models import load_safetensors_shards
         from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf_repo
 
         if isinstance(path, str) and is_hf_model_id(path):
-            directory = resolve_preconverted_eole_hf_repo(path, token=token, revision=revision)
+            directory = resolve_preconverted_eole_hf_repo(
+                path, token=token, revision=revision, expected_architecture="silero_vad"
+            )
             if directory is None:
                 raise FileNotFoundError(f"Could not resolve a converted Silero VAD checkpoint from {path}.")
             path = directory
         elif revision is not None:
             raise ValueError("vad.revision requires a Hugging Face model ID in vad.model_path")
-        config, weights_path = resolve_silero_checkpoint(path)
+        config = resolve_silero_checkpoint(path)
         with torch.device("meta"):
             model = cls(sample_rate, config=config)
         prefix = f"{sample_rate}."
-        with safe_open(weights_path, framework="pt", device="cpu") as weights:
-            state = {
-                key.removeprefix(prefix): weights.get_tensor(key) for key in weights.keys() if key.startswith(prefix)
-            }
+        shards, index = load_safetensors_shards(path)
+        state = {
+            key.removeprefix(prefix): shards[i].get_tensor(key) for key, i in index.items() if key.startswith(prefix)
+        }
         model.load_state_dict(state, assign=True)
         return model.eval()
 
