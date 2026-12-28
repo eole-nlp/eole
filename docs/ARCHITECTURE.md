@@ -57,11 +57,11 @@ Rules worth preserving, because each one has a concrete cost when broken:
 
 | Rule | Why | Status |
 |---|---|---|
-| `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Holds |
-| `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Holds |
+| `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Checked by `tests/test_runtime_boundaries.py` |
+| `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Checked by `tests/test_runtime_boundaries.py` |
 | Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Checked by `tests/test_runtime_boundaries.py` |
-| `models/` never imports `bin/` | A library must not depend on its CLI | Holds |
-| `utils/` imports only stdlib + `config` + `constants` | Everything imports `utils/`; upward imports there create cycles | **Violated** in several modules |
+| `models/` never imports `bin/` | A library must not depend on its CLI | Checked by `tests/test_runtime_boundaries.py` |
+| Within Eole, `utils/` depends on `utils`, `config` and `constants` | Everything imports `utils/`; upward imports there create cycles | Existing exceptions tracked per file in `tests/test_runtime_boundaries.py` |
 
 ## Where does a new feature go?
 

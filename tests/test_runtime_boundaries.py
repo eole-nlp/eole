@@ -1,29 +1,66 @@
-"""Shared prediction and training code must work without interface modules."""
+"""Enforce package boundaries, including imports inside functions and type guards."""
 
 import ast
 from importlib.util import resolve_name
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[1] / "eole"
+INTERFACES = {"api", "bin", "server", "inference_engine", "trainer"}
+FORBIDDEN = {
+    "predict": INTERFACES,
+    "training": INTERFACES,
+    "models": {"bin"},
+    "config": {"predict", "server", "bin"},
+}
+
+# Existing upward imports only. Remove entries when moving their callers.
+UTILS_EXCEPTIONS = {
+    "chat_template.py": {"transforms.sft"},
+    "cnn_factory.py": {"modules.legacy.weight_norm"},
+    "comet_scorer.py": {"transforms", "transforms.tokenize"},
+    "earlystopping.py": {"scorers"},
+    "generate_utils.py": {"predict", "predict.prediction"},
+    "inference_backends.py": {"modules.gdn", "modules.gdn.gated_delta_net"},
+    "loss.py": {"models.model", "modules.legacy.sparse_losses", "modules.legacy.sparse_activations"},
+    "scorer.py": {"transforms", "transforms.tokenize"},
+    "scoring_utils.py": {"inputters.dynamic_iterator", "predict", "predict.audio_predictor", "transforms"},
+}
+
+
+def internal_imports(path):
+    parent = ".".join(path.parent.relative_to(ROOT.parent).parts)
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            module = resolve_name("." * node.level + (node.module or ""), parent)
+            names = [f"eole.{alias.name}" for alias in node.names] if module == "eole" else [module]
+        else:
+            continue
+        for name in names:
+            if name.startswith("eole."):
+                yield node.lineno, name.removeprefix("eole.")
+
 
 def test_runtime_imports_do_not_depend_on_interfaces():
-    root = Path(__file__).resolve().parents[1] / "eole"
-    interfaces = {"api", "bin", "server", "inference_engine", "trainer"}
     violations = []
-    for package in ("predict", "training"):
-        for path in (root / package).rglob("*.py"):
-            parent = ".".join(path.parent.relative_to(root.parent).parts)
-            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-                if isinstance(node, ast.Import):
-                    names = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    module = resolve_name("." * node.level + (node.module or ""), parent)
-                    names = [f"{module}.{alias.name}" for alias in node.names]
-                else:
-                    continue
-                for name in names:
-                    if name.startswith("eole.") and name.split(".")[1] in interfaces:
-                        violations.append(f"{path.relative_to(root)}:{node.lineno} imports {name}")
+    for package, forbidden in FORBIDDEN.items():
+        for path in (ROOT / package).rglob("*.py"):
+            for line, name in internal_imports(path):
+                if name.split(".")[0] in forbidden:
+                    violations.append(f"{path.relative_to(ROOT)}:{line} imports eole.{name}")
     assert not violations, "\n".join(violations)
+
+
+def test_utils_dependencies():
+    root = ROOT / "utils"
+    actual = {}
+    for path in root.rglob("*.py"):
+        for _, name in internal_imports(path):
+            if name.split(".")[0] not in {"utils", "config", "constants"}:
+                actual.setdefault(path.relative_to(root).as_posix(), set()).add(name)
+    # Exact equality also catches obsolete exceptions.
+    assert actual == UTILS_EXCEPTIONS
 
 
 def test_legacy_inference_imports_share_the_runtime_classes():
