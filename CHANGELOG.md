@@ -9,6 +9,10 @@
   targets PyTorch 2.15.0, CUDA 13.2 and Python 3.12. For a different stack,
   build the extension from source. Install `eole[fla]` for Gated DeltaNet GPU
   kernels. This extra and `eole[all]` include `fla-core==0.6.2`.
+- **Separate training and inference compilation.** Training now rejects
+  `EOLE_TORCH_COMPILE=1` because it enables inference-only operators. Unset it
+  or set it to `0` before starting Python. To compile the training model,
+  set `training.torch_compile: true` in your configuration.
 - **Choose how to resume.** By default, `pipeline.resume(path)` restores the
   optimizer and restarts data iteration. Older checkpoints cannot use exact
   mode. For [packed pretraining](recipes/fineweb-edu-and-more/README.md),
@@ -81,12 +85,6 @@
 - Publication now checks offline post-training, Gemma 3 conversion and
   configured GPU jobs. The installed CUDA wheel test covers Marlin, FLA
   and a short SFT run.
-
-### Known limitation
-
-- CUDA training can fail during backpropagation through `eole._sdpa` when
-  `EOLE_TORCH_COMPILE=1`. Leave this environment variable unset or set it to
-  `0` before starting training. This is separate from `training.torch_compile`.
 
 [Changes since 0.7.4](https://github.com/eole-nlp/eole/compare/0.7.4...main)
 

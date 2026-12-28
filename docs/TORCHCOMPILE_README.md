@@ -1,5 +1,21 @@
 # Notes on the usage of Torch Compile and cudagraphs
 
+## Training
+
+Leave `EOLE_TORCH_COMPILE` unset or set it to `0` before starting Python.
+Eole reads the flag at import time and rejects training when inference-only
+operators are enabled. If you already imported Eole with the flag enabled, restart Python.
+
+To compile the training model, add the following setting to your training YAML.
+It defaults to `false` and works independently of the inference modes below.
+
+```yaml
+training:
+  torch_compile: true
+```
+
+## Inference
+
 Starting at version 0.5 we have refactored the code to be torch.compile friendly
 
 torch.compile is very tricky to tune and the set up changes regularly on each new version of pytorch.
