@@ -91,18 +91,28 @@ def test_transcribe(config):
         infer.assert_awaited_once_with([waveform], settings=dict(task="transcribe", timestamps="none", n_best=1))
 
 
-@pytest.mark.parametrize("error, status", [(RuntimeError("codec error"), 422), (ImportError("missing codec"), 503)])
-def test_decode_error(config, error, status):
+@pytest.mark.parametrize(
+    "decoded, status",
+    [(RuntimeError("codec error"), 422), (torch.zeros(1599), 422), (ImportError("missing codec"), 503)],
+)
+def test_rejected_recording_keeps_chat_loaded(config, decoded, status):
+    server = Server()
     with (
-        patch.object(Model, "load", load_speech),
+        patch("eole.server.app.Server", return_value=server),
+        patch.object(Model, "load") as load,
         patch.object(Model, "infer_async") as infer,
         patch("eole.server.ui.Hardware.read", return_value={}),
-        patch("eole.server.audio.load_audio", side_effect=error),
+        patch("eole.server.audio.load_audio", side_effect=[decoded]),
         TestClient(create_app(config)) as client,
     ):
+        chat = server.models["chat"]
+        chat.loaded = True
+        chat.engine = SimpleNamespace(predictor=None, terminate=lambda: None)
         response = client.post("/ui/transcribe", content=b"invalid", headers={"content-type": "audio/webm"})
         assert response.status_code == status
+        assert chat.loaded and not server.models["speech"].loaded
         assert client.get("/ui/state").json()["recent"][0]["status"] == "error"
+        load.assert_not_called()
         infer.assert_not_awaited()
 
 
@@ -175,6 +185,17 @@ class TestDictationLifecycle(unittest.IsolatedAsyncioTestCase):
                 text = await asyncio.wait_for(transcribe(self.model, b"clip"), 2)
         self.assertEqual(text, "hello")
 
+    async def test_cold_predictor_with_a_custom_sample_rate(self):
+        async def prepare():
+            load_speech(self.model)
+            self.model.engine.predictor.sample_rate = 8000
+
+        self.model.infer_async = AsyncMock(return_value=([[0]], [["hello"]]))
+        with patch("eole.server.audio.decode_recording", side_effect=lambda data, rate: torch.zeros(rate)):
+            await transcribe(self.model, b"clip", prepare=prepare)
+        (waveforms,) = self.model.infer_async.await_args.args
+        self.assertEqual(waveforms[0].numel(), 8000)
+
     async def test_api_rejects_text_model_before_switching(self):
         self.server.models["chat"] = Model(model_id="chat")
         load_speech(self.model)
@@ -203,6 +224,18 @@ class TestDictationLifecycle(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(error.exception.status_code, 499)
         self.server.prepare_model.assert_not_awaited()
         self.assertEqual(self.routes.recent[0]["status"], "cancelled")
+
+    async def test_cancel_during_decode_skips_model_switch(self):
+        self.server.prepare_model = AsyncMock()
+
+        def decode(data, sample_rate):
+            next(iter(self.routes.active.values()))["cancel"].set()
+            return torch.zeros(sample_rate)
+
+        with patch("eole.server.audio.decode_recording", decode), self.assertRaises(HTTPException) as error:
+            await self.start_dictation()
+        self.assertEqual(error.exception.status_code, 499)
+        self.server.prepare_model.assert_not_awaited()
 
     async def test_disconnect_drains_inference_before_model_switch(self):
         started, release = asyncio.Event(), asyncio.Event()

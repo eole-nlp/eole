@@ -31,14 +31,23 @@ def check_cancelled(cancel_event):
         raise GenerationCancelled()
 
 
-async def transcribe(model, recording: bytes, *, cancel_event=None) -> str:
-    """Transcribe one encoded recording. The caller prepares and holds the model lease."""
+async def transcribe(model, recording: bytes, *, prepare=None, cancel_event=None) -> str:
+    """Transcribe under the caller's lease, awaiting prepare only after the recording is valid."""
     check_cancelled(cancel_event)
+    # Both native speech models default to 16 kHz. Don't fetch a cold checkpoint just to validate a clip.
+    predictor = getattr(model.engine, "predictor", None)
+    sample_rate = getattr(predictor, "sample_rate", 16000)
+    waveform = await asyncio.to_thread(decode_recording, recording, sample_rate)
+    check_cancelled(cancel_event)
+    if prepare is not None:
+        await prepare()
+        check_cancelled(cancel_event)
     engine = model.engine
-    if engine.config.world_size != 1 or engine.config.data_type != "audio":
+    if engine is None or engine.config.world_size != 1 or engine.config.data_type != "audio":
         raise InvalidAudio("Transcription requires a single-process audio model.")
-    waveform = await asyncio.to_thread(decode_recording, recording, engine.predictor.sample_rate)
-    check_cancelled(cancel_event)
+    if engine.predictor.sample_rate != sample_rate:
+        waveform = await asyncio.to_thread(decode_recording, recording, engine.predictor.sample_rate)
+        check_cancelled(cancel_event)
     settings = {"task": "transcribe", "timestamps": "none", "n_best": 1}
     task = asyncio.create_task(model.infer_async([waveform], settings=settings))
     try:

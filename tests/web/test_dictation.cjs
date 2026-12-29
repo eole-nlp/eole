@@ -207,3 +207,101 @@ test("Chat and Translate share one cancellable microphone session", async () => 
   assert.equal(chat.disabled, false);
   assert.equal(prompt.value, "My draft Hello");
 });
+
+// Exercise dictation and the real file queue together, including the POST payload.
+async function translationQueue() {
+  const elements = new Map(),
+    payloads = [];
+  function element(id) {
+    if (!elements.has(id))
+      elements.set(id, {
+        id,
+        value: "",
+        classList: { toggle() {}, add() {}, remove() {} },
+        addEventListener() {},
+        getAttribute: () => "Dictate",
+        setAttribute() {},
+        focus() {},
+        dispatchEvent(event) {
+          this[`on${event.type}`]?.();
+        },
+      });
+    return elements.get(id);
+  }
+  const mic = element("mic");
+  mic.dataset = { dictate: "tr-input" };
+  const page = vm.createContext({
+    document: {
+      getElementById: element,
+      querySelectorAll: (selector) =>
+        selector === "[data-dictate]" ? [mic] : [],
+      addEventListener() {},
+    },
+    window: { MediaRecorder, addEventListener() {} },
+    navigator: {
+      mediaDevices: { getUserMedia: async () => ({ getTracks: () => [] }) },
+    },
+    EoleUI: {
+      escape: String,
+      async *events() {
+        yield { type: "done", text: "Translated", complete: true, stats: {} };
+      },
+    },
+    async fetch(url, options) {
+      if (url === "/ui/transcribe")
+        return { ok: true, json: async () => ({ text: "Dictated" }) };
+      assert.equal(url, "/ui/translate");
+      payloads.push(JSON.parse(options.body).text);
+    },
+    MediaRecorder,
+    Blob,
+    Event,
+    AbortController,
+    TextDecoder,
+    crypto: require("node:crypto"),
+    setTimeout,
+    clearTimeout,
+    toast: assert.fail,
+  });
+  vm.runInContext(source, page);
+  vm.runInContext(
+    fs.readFileSync("eole/server/web/translator.js", "utf8"),
+    page,
+  );
+  const files = ["First", "Second"].map((text) => ({
+    name: `${text}.txt`,
+    arrayBuffer: () => new Blob([text]).arrayBuffer(),
+  }));
+  await element("tr-file-input").onchange({ target: { files } });
+  const click = (target) => element("tr-file-list").onclick({ target });
+  const open = (i) => click({ closest: () => ({ dataset: { trFile: i } }) });
+  const runAll = () => click({ id: "tr-run-all", closest: () => null });
+  return { mic, input: element("tr-input"), payloads, open, runAll };
+}
+
+test("Translate all sends each file's typed and dictated draft", async () => {
+  const { mic, input, payloads, open, runAll } = await translationQueue();
+  input.value += " edited";
+  input.oninput();
+  await open(1);
+  const recording = mic.onclick();
+  await tick();
+  await mic.onclick();
+  await recording;
+  assert.equal(input.value, "Second Dictated");
+  await runAll();
+  assert.deepEqual(payloads, ["First edited", "Second Dictated"]);
+});
+
+test("Translate all does not replace the draft or cancel active dictation", async () => {
+  const { mic, input, payloads, open, runAll } = await translationQueue();
+  await open(1);
+  const recording = mic.onclick();
+  await tick();
+  await runAll();
+  assert.deepEqual(payloads, []);
+  assert.equal(mic.title, "Stop dictation");
+  await mic.onclick();
+  await recording;
+  assert.equal(input.value, "Second Dictated");
+});

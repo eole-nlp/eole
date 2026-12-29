@@ -234,11 +234,14 @@ class UIRoutes:
         started = perf_counter()
         async with self.workspace.track(model_id, "dictation") as row, self.lock:
             cancel = row["cancel"]
-            try:
-                audio.check_cancelled(cancel)
+
+            async def prepare():
                 await self.workspace.prepare(model_id, model, row)
                 row["status"] = "transcribing"
-                text = await audio.transcribe(model, recording, cancel_event=cancel)
+
+            try:
+                row["status"] = "preparing"
+                text = await audio.transcribe(model, recording, prepare=prepare, cancel_event=cancel)
             except Exception:
                 row["status"] = "cancelled" if cancel.is_set() else "error"
                 raise

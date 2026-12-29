@@ -149,6 +149,12 @@
       `${$("tr-output").value.length.toLocaleString()} characters · editable`;
   }
   $("tr-input").oninput = () => {
+    const file = files[selectedFile];
+    if (file) {
+      file.text = $("tr-input").value;
+      file.result = null;
+      renderFiles();
+    }
     count();
     if (last) status("Source changed. Translate again to update the result.");
   };
@@ -160,9 +166,11 @@
       last.edited = true;
     }
   };
-  function setSource(text) {
+  function setSource(text, fileIndex = -1) {
     EoleUI.cancelDictation("tr-input");
+    selectedFile = fileIndex;
     $("tr-input").value = text;
+    renderFiles();
   }
   $("tr-clear").onclick = () => {
     if (running) return;
@@ -373,19 +381,19 @@
       requestId = null;
     }
   }
+  function canTranslate() {
+    if (running) return false;
+    if ($("tr-input").ariaBusy !== "true") return true;
+    notify("Finish dictation before translating.");
+    return false;
+  }
   async function run(alternative = false) {
-    if (running) return;
-    if ($("tr-input").ariaBusy === "true")
-      return notify("Finish dictation before translating.");
+    if (!canTranslate()) return;
     try {
       if (!$("tr-input").value.trim())
         throw new Error("Add text or open a file first.");
-      const originalFile = files[selectedFile];
-      const source =
-        originalFile &&
-        originalFile.text.replace(/\r\n/g, "\n") === $("tr-input").value
-          ? originalFile.text
-          : $("tr-input").value;
+      const file = files[selectedFile];
+      const source = file?.text ?? $("tr-input").value;
       const payload = request(source, $("tr-format").value, alternative);
       stop = false;
       last = null;
@@ -396,11 +404,11 @@
       status("Preparing the model…");
       const result = await translate(
         payload,
-        files[selectedFile]?.name ||
+        file?.name ||
           `translation.${{ text: "txt", markdown: "md", srt: "srt", vtt: "vtt", json: "json" }[payload.format]}`,
       );
-      if (files[selectedFile]) {
-        files[selectedFile].result = result;
+      if (file) {
+        file.result = result;
         renderFiles();
       }
     } catch (e) {
@@ -600,10 +608,9 @@
           throw new Error(`${file.name}: maximum 80,000 characters.`);
         imported.push({ name: file.name, text, format });
       }
+      if (!imported.length) return;
       files = imported;
-      selectedFile = -1;
-      renderFiles();
-      if (files.length) openFile(0);
+      openFile(0);
     } catch (error) {
       notify(error.message);
     } finally {
@@ -612,15 +619,13 @@
   };
   function openFile(i) {
     if (running) return;
-    selectedFile = i;
     const f = files[i];
-    setSource(f.text);
+    setSource(f.text, i);
     $("tr-format").value = f.format;
     $("tr-output").value = f.result?.text || "";
     last = f.result || null;
     resultButtons(!!last);
     count();
-    renderFiles();
     status(`Opened ${f.name}. Translate this file, or translate the queue.`);
   }
   function renderFiles() {
@@ -638,7 +643,7 @@
   $("tr-file-list").onclick = async (e) => {
     const file = e.target.closest("[data-tr-file]");
     if (file) return openFile(Number(file.dataset.trFile));
-    if (e.target.id !== "tr-run-all" || running) return;
+    if (e.target.id !== "tr-run-all" || !canTranslate()) return;
     stop = false;
     try {
       for (let i = 0; i < files.length; i++) {
