@@ -69,6 +69,8 @@ the same interface, monitoring and local server.
   regenerate, continuation after an output limit, basic Markdown/code rendering,
   copy/export, text-file and image attachments, separate thinking, and light/dark themes.
   Vision models support image previews, drag-and-drop, paste, and visual follow-up questions.
+- **[Dictation](#dictation-in-chat-and-translate):** use a local speech model to
+  draft messages or translation input with the microphone.
 - **Generation settings:** Fast uses greedy selection and configured MTP when
   eligible. Creative uses sampling and turns MTP off. The response footer shows
   actual MTP activity and acceptance, not just the configured option.
@@ -344,6 +346,44 @@ workspace:
 
 To showcase HunyuanOCR instead, replace the OCR model entry with the one from
 `serve-ocr-hunyuan.yaml` and set `workspace.models.ocr: hunyuan-ocr`.
+
+### Dictation in Chat and Translate
+
+[serve-dictation.yaml](serve-dictation.yaml) preloads two small models on one
+BF16-capable GPU: Qwen3.5-0.8B for Chat and Translate, and
+[Cohere Transcribe Nano](../cohere_asr_v2/README.md) for dictation.
+Install `eole[audio]` and the [FFmpeg libraries](../whisper/README.md). Run from
+the repository root, skipping conversions for existing Eole checkpoints:
+
+```bash
+export EOLE_MODEL_DIR=/path/to/models
+export COHERE_MODEL="$EOLE_MODEL_DIR/cohere-transcribe-2.0-nano-eole"
+mkdir -p "$EOLE_MODEL_DIR"
+eole convert HF --model_dir Qwen/Qwen3.5-0.8B --output "$EOLE_MODEL_DIR/qwen3.5-0.8B"
+eole convert HF --model_dir CohereLabs/cohere-transcribe-2.0-nano --output "$COHERE_MODEL"
+eole serve -c recipes/ui/serve-dictation.yaml --host 127.0.0.1 --port 5000
+```
+
+Nano detects the spoken language independently of the translation language pair.
+Change `transcript_mode: clean` to `verbatim` to keep fillers and repetitions.
+To enable dictation in another recipe, add a model with `config.data_type: audio`
+and set `workspace.models.audio` to its ID. With `model_policy: single`, preload
+at most one model and expect dictation to evict the chat model.
+
+Open the workspace on localhost or HTTPS in a browser with microphone recording
+support. Click the microphone to start and the red stop button to finish. The
+browser sends the recording to **your Eole server** for in-memory transcription.
+The text is appended to the editable draft, never sent or translated automatically.
+Press Escape or change views to discard dictation. Recording stops automatically
+just before two minutes; the server accepts 0.1–120 seconds and up to 8 MiB per request.
+
+Tools can also post one encoded recording directly to the same workspace endpoint
+(no multipart form or model argument). It returns JSON with a `text` field:
+
+```bash
+curl --fail-with-body http://127.0.0.1:5000/ui/transcribe \
+  -H 'Content-Type: audio/wav' --data-binary @recording.wav
+```
 
 ### Images in Chat
 

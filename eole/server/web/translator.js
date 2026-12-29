@@ -56,6 +56,7 @@
     } catch {}
   };
   function setMode(mode) {
+    EoleUI.cancelDictation("tr-input");
     $("tr-saved").hidden = mode !== "saved";
     $("tr-workbench").hidden = mode === "saved";
     $("tr-files").hidden = mode !== "files";
@@ -159,9 +160,13 @@
       last.edited = true;
     }
   };
+  function setSource(text) {
+    EoleUI.cancelDictation("tr-input");
+    $("tr-input").value = text;
+  }
   $("tr-clear").onclick = () => {
     if (running) return;
-    $("tr-input").value = "";
+    setSource("");
     $("tr-output").value = "";
     last = null;
     resultButtons(false);
@@ -170,8 +175,9 @@
   };
   $("tr-example").onclick = () => {
     if (running) return;
-    $("tr-input").value =
-      "Our new workspace brings translation and conversation together.\n\nKeep your data on your machine, and share your ideas with the world.";
+    setSource(
+      "Our new workspace brings translation and conversation together.\n\nKeep your data on your machine, and share your ideas with the world.",
+    );
     $("tr-format").value = "text";
     count();
   };
@@ -182,7 +188,7 @@
     $("tr-source").value = $("tr-target").value;
     $("tr-target").value = source;
     if ($("tr-output").value) {
-      $("tr-input").value = $("tr-output").value;
+      setSource($("tr-output").value);
       $("tr-output").value = "";
       last = null;
       resultButtons(false);
@@ -369,6 +375,8 @@
   }
   async function run(alternative = false) {
     if (running) return;
+    if ($("tr-input").ariaBusy === "true")
+      return notify("Finish dictation before translating.");
     try {
       if (!$("tr-input").value.trim())
         throw new Error("Add text or open a file first.");
@@ -513,7 +521,7 @@
       updateLanguages();
       $("tr-source").value = item.source;
       $("tr-target").value = item.target;
-      $("tr-input").value = item.sourceText;
+      setSource(item.sourceText);
       $("tr-output").value = item.text;
       $("tr-format").value = item.format;
       $("tr-tone").value = item.tone || "default";
@@ -606,7 +614,7 @@
     if (running) return;
     selectedFile = i;
     const f = files[i];
-    $("tr-input").value = f.text;
+    setSource(f.text);
     $("tr-format").value = f.format;
     $("tr-output").value = f.result?.text || "";
     last = f.result || null;

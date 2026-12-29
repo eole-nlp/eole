@@ -1,0 +1,29 @@
+# Keep Qwen and Cohere Transcribe Nano on one GPU between turns.
+models_root: "${EOLE_MODEL_DIR}"
+model_policy: keep_loaded
+workspace:
+  models:
+    chat: qwen3.5-0.8B
+    translate: qwen3.5-0.8B
+    audio: cohere-transcribe-nano
+models:
+  - id: qwen3.5-0.8B
+    path: "${EOLE_MODEL_DIR}/qwen3.5-0.8B"
+    preload: true
+    config:
+      compute_dtype: bf16
+      self_attn_backend: pytorch
+      beam_size: 1
+      top_k: 1
+      max_length: 2048
+      batch_size: 1
+  - id: cohere-transcribe-nano
+    path: "${COHERE_MODEL}"
+    preload: true
+    config:
+      data_type: audio
+      compute_dtype: bf16
+      language: auto
+      transcript_mode: clean
+      beam_size: 1
+      batch_size: 1

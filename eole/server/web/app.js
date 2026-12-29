@@ -277,6 +277,8 @@ async function consume(payload, onDelta) {
 async function send(text = null) {
   if (busy) return;
   if (imageUploads) return toast("Wait for the image preview before sending.");
+  if ($("prompt").ariaBusy === "true")
+    return toast("Finish dictation before sending.");
   text = (text ?? $("prompt").value).trim();
   if (!text && !attached && !chatImages.length) return;
   const imageCount =
@@ -414,6 +416,7 @@ function renderMonitor() {
                   queued: "Queued",
                   preparing: "Preparing model / reading prompt",
                   generating: "Generating",
+                  transcribing: "Transcribing",
                   stopping: "Stopping after the current step",
                 })[r.status] || r.status,
             )
@@ -741,6 +744,7 @@ document.addEventListener("click", (event) => {
   if (target.dataset.continue) send("Continue from where you stopped.");
   if (target.dataset.view) switchView(target.dataset.view);
   if (target.dataset.prompt) {
+    EoleUI.cancelDictation("prompt");
     $("prompt").value = target.dataset.prompt;
     $("prompt").focus();
   }
@@ -762,7 +766,10 @@ document.addEventListener("click", (event) => {
   if (target.dataset.delete) {
     if (busy) return;
     chats = chats.filter((c) => c.id !== target.dataset.delete);
-    if (selected === target.dataset.delete) selected = null;
+    if (selected === target.dataset.delete) {
+      EoleUI.cancelDictation("prompt");
+      selected = null;
+    }
     save();
     renderHistory();
     renderMessages();
@@ -778,6 +785,7 @@ document.addEventListener("click", (event) => {
       chat = current(),
       message = chat?.messages[index];
     if (!message || busy) return;
+    EoleUI.cancelDictation("prompt");
     if (message.role === "user") {
       $("prompt").value = message.content;
       chatImages = (message.images || []).slice();

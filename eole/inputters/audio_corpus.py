@@ -1,7 +1,7 @@
 """Audio corpus classes for inference and training data loading."""
 
 import wave
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 
 from eole.utils.logging import logger
 
@@ -36,7 +36,7 @@ def _check_clip_length(path, samples, features):
 
 
 class AudioCorpus(object):
-    """Corpus that reads audio file paths (one per line from src)."""
+    """Read an audio path list, or infer from paths, encoded bytes or mono waveforms."""
 
     def __init__(self, name, src, is_train=False):
         self.id = name
@@ -44,19 +44,15 @@ class AudioCorpus(object):
         self.is_train = is_train
 
     def load(self, offset=0, stride=1):
-        if isinstance(self.src, list):
-            for i, path in enumerate(self.src):
+        sources = nullcontext(self.src) if isinstance(self.src, list) else open(self.src, encoding="utf-8")
+        with sources as stream:
+            for i, source in enumerate(stream):
                 if (i // stride) % stride == offset:
-                    yield {"audio_path": path.strip()}
-        else:
-            with open(self.src, mode="r", encoding="utf-8") as f:
-                for i, line in enumerate(f):
-                    if (i // stride) % stride == offset:
-                        yield {"audio_path": line.strip()}
+                    yield {"audio_path": source.strip() if isinstance(source, str) else source}
 
     def __str__(self):
-        cls_name = type(self).__name__
-        return f"{cls_name}({self.id}, {self.src})"
+        src = f"{len(self.src)} inputs" if isinstance(self.src, list) else self.src
+        return f"{type(self).__name__}({self.id}, {src})"
 
 
 class AudioTextCorpus(object):
@@ -151,19 +147,24 @@ class AudioCorpusIterator(object):
         self.sample_rate = sample_rate
 
     def _process(self, stream):
+        import torch
         from eole.inputters.audio_utils import load_audio
 
         for i, example in enumerate(stream):
-            audio_path = example["audio_path"]
+            source = example["audio_path"]
             line_number = i * self.stride + self.offset
-
-            audio = load_audio(audio_path, sample_rate=self.sample_rate)
+            if isinstance(source, torch.Tensor):
+                if source.ndim != 1 or not source.is_floating_point():
+                    raise ValueError("Expected a mono floating-point waveform at the model sample rate.")
+                audio = source
+            else:
+                audio = load_audio(source, sample_rate=self.sample_rate)
 
             yield {
                 "src": audio,
                 "src_type": "waveform",
                 "tgt": None,
-                "audio_file": audio_path,
+                "audio_file": source if isinstance(source, str) else "<memory>",
                 "cid": self.cid,
                 "cid_line_number": line_number,
             }, self.transform, self.cid

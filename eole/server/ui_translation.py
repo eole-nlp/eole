@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 from eole.predict.generator import GeneratorLM
-from eole.server.model import require_model
+from eole.server.model import is_audio_model, require_model
 from eole.server.ui_runtime import event
 from eole.predict.translation_utils import TranslationRequest, check_placeholders, translation_prompt
 from eole.utils.documents import Document
@@ -77,6 +77,8 @@ class TranslationRoutes:
 
     async def translate(self, request: TranslationRequest):
         model = require_model(self.server, request.model)
+        if is_audio_model(model):
+            raise HTTPException(422, "Select a text model for translation.")
         document = self._document(request)
         return StreamingResponse(
             self._events(model, request, document),

@@ -172,6 +172,7 @@ class TestProtocolRoutes(unittest.TestCase):
             "/ui/state": UIRoutes,
             "/ui/cancel/{request_id}": UIRoutes,
             "/ui/chat": UIRoutes,
+            "/ui/transcribe": UIRoutes,
             "/ui/knowledge/info": KnowledgeRoutes,
             "/ui/knowledge/embedding-device": KnowledgeRoutes,
             "/ui/knowledge/session": KnowledgeRoutes,
