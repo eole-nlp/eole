@@ -105,6 +105,31 @@ def test_nested_tokenizer_follows_latest_and_rollback(saver, tmp_path, monkeypat
     assert alias.is_symlink() != copy
 
 
+def test_text_checkpoint_keeps_local_huggingface_tokenizer(tmp_path, monkeypatch):
+    from eole import TrainingPipeline
+    from eole.transforms.tokenize_id import HuggingfaceTokenizer
+    from tests.recovery_utils import recipe, tokenizer
+
+    monkeypatch.setenv("MODEL_PATH", str(tmp_path))
+    tokenizer(tmp_path)
+    original = tmp_path / "tokenizer.json"
+    text = tmp_path / "train.txt"
+    text.write_text("one two three\n")
+    config = recipe(tmp_path, "sft", "trained")
+    config["data"] = {"train": {"path_src": str(text)}}
+    config["transforms"] = ["huggingface_tokenize"]
+    config["transforms_configs"] = {"huggingface_tokenize": {"path": str(original)}}
+    checkpoint = TrainingPipeline(config).train(train_steps=1).checkpoint
+    original.rename(tmp_path / "offline.json")
+
+    for path in (checkpoint, checkpoint.parent):
+        saved = model_saver.get_metadata(str(path))["config"]
+        transform = HuggingfaceTokenizer(saved)
+        assert transform.path == str(path / "tokenizer.json")
+        transform.warm_up()
+        assert transform.apply({"src": "one two three"})["src_ids"] == [10, 11, 12]
+
+
 def test_frozen_modules_survive_strict_resume(saver, tmp_path):
     from eole.models.checkpoint_io import CheckpointLoader
 

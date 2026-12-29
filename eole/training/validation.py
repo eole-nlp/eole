@@ -71,9 +71,9 @@ class ScoringPreparator:
             predict_kwargs["batch_size"] = self.config.training.valid_batch_size
 
         if self.config.inference is not None:
-            fields = {"max_length", "max_length_ratio", "beam_size", "length_penalty", "seed"}
+            fields = {"language", "task", "max_length", "max_length_ratio", "beam_size", "length_penalty", "seed"}
             if data_type == "audio":
-                fields.update({"language", "task", "transcript_mode"})
+                fields.add("transcript_mode")
             predict_kwargs.update(self.config.inference.model_dump(include=fields, exclude_none=True))
 
         prefix_config = getattr(self.config.transforms_configs, "prefix", None)

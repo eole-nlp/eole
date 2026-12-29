@@ -1,6 +1,7 @@
 """Native prompted transcription training with a tiny local checkpoint."""
 
 import json
+import wave
 from pathlib import Path
 from unittest.mock import patch
 
@@ -8,16 +9,16 @@ import pytest
 import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
 
+from benchmarks.audio.prepare import write_wav
 from eole.config.cli import read_config_file
 from eole.config.run import PredictConfig, TrainConfig
 from eole.constants import CorpusTask
-from eole.inputters.audio_utils import NormalizedLogMel
+from eole.inputters.audio_utils import NormalizedLogMel, load_audio
 from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
 from eole.inputters.vocab_io import dict_to_vocabs, save_vocab
 from eole.models import AudioEncoderDecoderModel
 from eole.models.model_saver import get_metadata
 from eole.predict import build_predictor
-from eole.predict.transcription import PromptedTranscriptionPredictor
 from eole.training.worker import TrainingInitializer, prepare_trainer
 
 PROMPT = ["▁", "<|context|>", "<|bos|>", "<|pnc|>", "<|{transcript_mode}|>", "<|{language}|>"]
@@ -43,7 +44,7 @@ def job(tmp_path, monkeypatch):
     Tokenizer(models.WordLevel({"a": 0, "▁": 1})).save(str(base / "alignment_tokenizer/tokenizer.json"))
     model = dict(
         architecture="cohere_asr_v2",
-        audio_features={"chunk_length": 1},
+        audio_features={"chunk_length": 1, "chunking": {"search_window_seconds": 0}},
         decoder_prompt=PROMPT,
         languages=["en"],
         auto_language_token="auto",
@@ -85,10 +86,10 @@ def job(tmp_path, monkeypatch):
         training={"batch_type": "tokens"},
     )
     (base / "config.json").write_text(json.dumps(metadata))
-    clips = {"short": torch.randn(3200), "long": torch.randn(5120)}
-    monkeypatch.setattr("eole.inputters.audio_utils.load_audio", lambda path, sample_rate: clips[path])
+    for name, samples in (("short", 3200), ("long", 5120)):
+        write_wav(tmp_path / f"{name}.wav", torch.randn(samples))
     for split in ("train", "valid"):
-        (tmp_path / f"{split}_audio_paths.txt").write_text("long\nshort\n")
+        (tmp_path / f"{split}_audio_paths.txt").write_text(f"{tmp_path}/long.wav\n{tmp_path}/short.wav\n")
         (tmp_path / f"{split}_transcripts.txt").write_text("hello world\nhello\n")
     config = read_config_file(Path(__file__).parents[1] / "recipes/cohere_asr_v2/finetune.yaml")
     config["training"].update(
@@ -100,8 +101,8 @@ def job(tmp_path, monkeypatch):
         bucket_size=2,
         accum_count=[1],
     )
-    config["inference"].update(max_length=12, transcript_mode="clean")
-    return TrainConfig(**config), clips
+    config["inference"].update(max_length=len(PROMPT), transcript_mode="clean")
+    return TrainConfig(**config)
 
 
 def batches(context, task=CorpusTask.TRAIN):
@@ -111,7 +112,7 @@ def batches(context, task=CorpusTask.TRAIN):
 def test_prompted_training_and_reload(job, tmp_path):
     from safetensors.torch import save_file
 
-    config, clips = job
+    config = job
     initial = TrainingInitializer(config).initialize()
     model = AudioEncoderDecoderModel.for_training(
         initial.config.model, initial.vocabs, initial.config.training, device_id=-1
@@ -124,7 +125,8 @@ def test_prompted_training_and_reload(job, tmp_path):
     assert not any(p.requires_grad for p in model.alignment_head.parameters())
     batch, _ = next(iter(batches(context)))
     valid, _ = next(iter(batches(context, CorpusTask.VALID)))
-    expected = NormalizedLogMel(context.config.model.audio_features, 16).batch([clips["short"], clips["long"]], "cpu")
+    clips = [load_audio(str(tmp_path / name)) for name in ("short.wav", "long.wav")]
+    expected = NormalizedLogMel(context.config.model.audio_features, 16).batch(clips, "cpu")
     for key in ("src", "srclen"):
         torch.testing.assert_close(batch[key], expected[key])
     assert batch["srclen"].tolist() == [20, 32]
@@ -153,11 +155,15 @@ def test_prompted_training_and_reload(job, tmp_path):
     assert model.decoder.transformer_layers[0].self_attn.linear_query.weight.grad.abs().sum() > 0
     trainer.optim.step()
 
-    with patch.object(PromptedTranscriptionPredictor, "_predict", autospec=True) as predict:
-        predict.return_value = (None, None, [["hello world"], ["hello"]])
+    # Leave one free decoding step after the forced prefix. Both clips predict "hello".
+    with torch.no_grad():
+        model.generator.bias[TOKENS.index("hello")] = 100
+    inputs = []
+    with model.tgt_emb.register_forward_pre_hook(lambda module, args: inputs.append(args[0])):
         stats = trainer.validate([(valid, 0)])
-        assert predict.call_args.args[0]._prefix == prefix
-        assert stats.computed_metrics["WER"] == 0
+    assert torch.cat(inputs[1:], dim=1).tolist() == [prefix, prefix]
+    assert stats.computed_metrics["WER"] == pytest.approx(100 / 3)
+    assert model.decoder.cache_seqlens is None
     assert model.training and not model.decoder.transformer_layers[0].self_attn.fused_kvq
     trainer.model_saver.save(1)
     assert context.config.transforms_configs.huggingface_tokenize.path == str(tmp_path / "base/tokenizer.json")
@@ -176,11 +182,25 @@ def test_prompted_training_and_reload(job, tmp_path):
 
 
 @pytest.mark.parametrize("samples", [319, 16001])
-def test_reject_out_of_window_clip(job, samples):
-    config, clips = job
-    clips["long"] = torch.zeros(samples)
-    with pytest.raises(ValueError, match="long: expected 320 to 16000 samples"):
-        next(iter(batches(TrainingInitializer(config).initialize())))
+def test_reject_out_of_window_clip_before_iteration(job, tmp_path, samples):
+    write_wav(tmp_path / "short.wav", torch.zeros(samples))
+    with pytest.raises(ValueError, match=r"valid_audio_paths.txt:2: .*short.wav: expected 320 to 16000 samples"):
+        batches(TrainingInitializer(job).initialize(), CorpusTask.VALID)
+
+
+def test_preflight_checks_resampled_length(job, tmp_path):
+    with wave.open(str(tmp_path / "short.wav"), "wb") as wav:
+        wav.setparams((1, 2, 8000, 0, "NONE", ""))
+        wav.writeframes(bytes(8100 * 2))
+    with pytest.raises(ValueError, match=r"train_audio_paths.txt:2: .*short.wav: .*got 16200"):
+        batches(TrainingInitializer(job).initialize())
+
+
+def test_preflight_rejects_truncated_wav(job, tmp_path):
+    clip = tmp_path / "short.wav"
+    clip.write_bytes(clip.read_bytes()[:-1])
+    with pytest.raises(ValueError, match=r"train_audio_paths.txt:2: .*short.wav: truncated WAV"):
+        batches(TrainingInitializer(job).initialize())
 
 
 @pytest.mark.parametrize(
@@ -194,17 +214,15 @@ def test_reject_out_of_window_clip(job, samples):
     ],
 )
 def test_reject_incomplete_or_prefixed_transcripts(job, tmp_path, text, reason):
-    config, _ = job
-    (tmp_path / "train_transcripts.txt").write_text(text + "\nhello\n")
-    with pytest.raises(ValueError, match=reason):
-        next(iter(batches(TrainingInitializer(config).initialize())))
+    (tmp_path / "train_transcripts.txt").write_text(f"hello\n{text}\n")
+    with pytest.raises(ValueError, match=f"train_transcripts.txt:2: .*{reason}"):
+        batches(TrainingInitializer(job).initialize())
 
 
 def test_training_prompt_options(job):
-    config, _ = job
-    config.inference.language = "auto"
-    config.inference.transcript_mode = "verbatim"
-    context = TrainingInitializer(config).initialize()
+    job.inference.language = "auto"
+    job.inference.transcript_mode = "verbatim"
+    context = TrainingInitializer(job).initialize()
     batch, _ = next(iter(batches(context)))
     assert batch["tgt"][0, :6].tolist() == [3, 4, 5, 6, 7, 10]
     context.config.inference.language = "fi"
@@ -216,7 +234,7 @@ def test_training_prompt_options(job):
 
 
 def test_frozen_conformer_preserves_batch_norm(job):
-    config, _ = job
+    config = job
     config.training.freeze_encoder = True
     context = TrainingInitializer(config).initialize()
     model = AudioEncoderDecoderModel.for_training(context.config.model, context.vocabs, config.training, device_id=-1)
@@ -233,7 +251,7 @@ def test_frozen_conformer_preserves_batch_norm(job):
 def test_conformer_training_excludes_padding_from_batch_norm(job):
     from copy import deepcopy
 
-    config, _ = job
+    config = job
     context = TrainingInitializer(config).initialize()
     model = AudioEncoderDecoderModel.for_training(context.config.model, context.vocabs, config.training, device_id=-1)
     encoder = model.encoder
@@ -252,29 +270,33 @@ def test_conformer_training_excludes_padding_from_batch_norm(job):
 
 
 def test_audio_rejects_mismatched_files(job, tmp_path):
-    config, _ = job
     (tmp_path / "train_transcripts.txt").write_text("hello\n")
-    with pytest.raises(ValueError, match="shorter"):
-        next(iter(batches(TrainingInitializer(config).initialize())))
+    with pytest.raises(ValueError, match=r"train_audio_paths.txt.*2 lines.*train_transcripts.txt.*1 line"):
+        batches(TrainingInitializer(job).initialize())
+
+
+def test_audio_rejects_short_score_file(job, tmp_path):
+    scores = tmp_path / "scores.txt"
+    scores.write_text("1.0\n")
+    job.data["train"].path_sco = str(scores)
+    with pytest.raises(ValueError, match=r"train_audio_paths.txt.*2 lines.*scores.txt.*1 line"):
+        batches(TrainingInitializer(job).initialize())
 
 
 def test_audio_rejects_mismatched_tokenizer(job):
-    config, _ = job
-    context = TrainingInitializer(config).initialize()
+    context = TrainingInitializer(job).initialize()
     context.transforms["huggingface_tokenize"].tokenizer.add_tokens(["extra"])
     with pytest.raises(ValueError, match="target vocabulary"):
         batches(context)
 
 
 def test_audio_rejects_tokenizer_truncation(job):
-    config, _ = job
-    config.transforms_configs.huggingface_tokenize.max_length = 1
+    job.transforms_configs.huggingface_tokenize.max_length = 1
     with pytest.raises(ValueError, match="truncation"):
-        batches(TrainingInitializer(config).initialize())
+        batches(TrainingInitializer(job).initialize())
 
 
 def test_fleurs_writes_plain_aligned_pairs(tmp_path):
-    import wave
     from recipes.cohere_asr_v2.prepare_fleurs import write_split
 
     def row(text, length):

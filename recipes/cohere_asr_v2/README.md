@@ -83,7 +83,10 @@ Training does not chunk a recording or truncate its transcript. Split each
 recording **and its text** into matching clips first (20 ms to 35 s for the
 published models). The decoder prompt plus tokenized transcript must fit the
 checkpoint context (4,096 positions). The FLEURS script skips out-of-window
-clips; the trainer rejects them.
+clips. Before the first training step, Eole checks the file counts, clip
+lengths and transcripts for both splits. It reports invalid pairs rather than
+skipping them, so validation predictions stay aligned with their references.
+Use 16 kHz PCM WAVs to avoid decoding each clip twice.
 
 - Set `inference.language` and `inference.transcript_mode` once for the run.
   The YAML uses English (`en`) and `verbatim`. For example, use `--config fr_fr`

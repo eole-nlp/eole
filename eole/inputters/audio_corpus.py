@@ -1,5 +1,39 @@
 """Audio corpus classes for inference and training data loading."""
 
+import wave
+from contextlib import suppress
+
+from eole.utils.logging import logger
+
+
+def _sample_count(path, sample_rate):
+    # Prepared PCM WAVs have an exact frame count. Other formats and resampling
+    # need the same decoder as training, not a duration estimate.
+    if not path:
+        raise ValueError("empty audio path")
+    if path.lower().endswith(".wav"):
+        with suppress(wave.Error, EOFError), wave.open(path, "rb") as wav:
+            if wav.getframerate() == sample_rate:
+                frames = wav.getnframes()
+                if frames:
+                    wav.setpos(frames - 1)
+                    if len(wav.readframes(1)) != wav.getnchannels() * wav.getsampwidth():
+                        raise ValueError("truncated WAV file")
+                return frames
+    from eole.inputters.audio_utils import load_audio
+
+    return len(load_audio(path, sample_rate=sample_rate))
+
+
+def _check_clip_length(path, samples, features):
+    minimum = 2 * features.hop_length
+    maximum = round(features.chunk_length * features.sample_rate)
+    if not minimum <= samples <= maximum:
+        raise ValueError(
+            f"{path}: expected {minimum} to {maximum} samples at {features.sample_rate} Hz "
+            f"per transcript, got {samples}"
+        )
+
 
 class AudioCorpus(object):
     """Corpus that reads audio file paths (one per line from src)."""
@@ -39,6 +73,33 @@ class AudioTextCorpus(object):
         self.src = path_src
         self.tgt = path_tgt
         self.sco = path_sco
+        counts = {}
+        for path in (path_src, path_tgt, path_sco):
+            if path is not None:
+                with open(path, encoding="utf-8") as stream:
+                    counts[path] = sum(1 for _ in stream)
+        if len(set(counts.values())) != 1:
+            details = ", ".join(f"{path} ({count} line{'s' if count != 1 else ''})" for path, count in counts.items())
+            raise ValueError(f"{name}: mismatched line counts: {details}")
+        if not counts[path_src]:
+            raise ValueError(f"{name}: empty audio corpus: {path_src}, {path_tgt}")
+
+    def validate_transcriptions(self, features, tokenizer, target):
+        """Check paired clips and transcripts once before starting data loader workers."""
+        logger.info("Checking audio and transcripts in %s and %s", self.src, self.tgt)
+        for line, example in enumerate(self.load(), 1):
+            try:
+                ids, _ = tokenizer.tokenize_string(example["tgt"], side="tgt")
+                target.validate(ids)
+            except ValueError as error:
+                raise ValueError(f"{self.tgt}:{line}: {error}") from error
+            path = example["audio_path"]
+            location = f"{self.src}:{line}: {path}"
+            try:
+                samples = _sample_count(path, features.sample_rate)
+            except (OSError, RuntimeError, ValueError) as error:
+                raise ValueError(f"{location}: {error}") from error
+            _check_clip_length(location, samples, features)
 
     def load(self, offset=0, stride=1):
         from eole.inputters.text_corpus import exfile_open
@@ -149,6 +210,7 @@ class AudioTextCorpusIterator(object):
         self.chunk_samples = round(chunk_length * sample_rate)
         self.n_frames = self.chunk_samples // hop_length
         self._mel_transform = None
+        self.audio_features = audio_features
         self.features = None
         if audio_features is not None:
             from eole.inputters.audio_utils import NormalizedLogMel
@@ -182,11 +244,7 @@ class AudioTextCorpusIterator(object):
             audio = load_audio(audio_path, sample_rate=self.sample_rate)
 
             if self.features is not None:
-                if not self.features.min_samples <= len(audio) <= self.chunk_samples:
-                    raise ValueError(
-                        f"{audio_path}: expected {self.features.min_samples} to {self.chunk_samples} samples "
-                        f"at {self.sample_rate} Hz per transcript, got {len(audio)}"
-                    )
+                _check_clip_length(audio_path, len(audio), self.audio_features)
                 mel, length = self.features(audio)
             else:
                 if audio.shape[0] < self.chunk_samples:

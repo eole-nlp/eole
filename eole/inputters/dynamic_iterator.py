@@ -337,6 +337,10 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             from eole.inputters.audio_utils import TranscriptionTarget
 
             audio_target = TranscriptionTarget(config, vocabs, transforms)
+            for name, corpus in corpora.items():
+                if "huggingface_tokenize" not in corpora_info[name].transforms:
+                    raise ValueError(f"{name}: Cohere Transcribe requires huggingface_tokenize on plain transcripts.")
+                corpus.validate_transcriptions(audio_features, transforms["huggingface_tokenize"], audio_target)
         audio = audio_features or encoder
         sample_rate = getattr(audio, "sample_rate", 16000)
         num_mel_bins = getattr(encoder, "num_mel_bins", 80)

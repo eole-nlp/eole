@@ -300,3 +300,8 @@ Options:
 Transform name: `huggingface_tokenize`. Configure `huggingface_model` or a local
 `path` under `transforms_configs.huggingface_tokenize`. Converted checkpoints
 save their tokenization configuration; inference loads it automatically.
+
+When you train with a local `path`, Eole copies the tokenizer into each
+checkpoint and rewrites the saved path relative to `${MODEL_PATH}`. This
+applies to both text and audio training. The original tokenizer file is not
+needed to reload the checkpoint.

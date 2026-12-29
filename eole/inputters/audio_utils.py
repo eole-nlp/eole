@@ -203,16 +203,21 @@ class TranscriptionTarget:
             if token.special and token.content != specials["unk_token"]
         )
 
-    def __call__(self, example):
+    def validate(self, ids):
         from eole.inputters.decoder_text import check_context
 
-        ids = example.get("tgt_ids")
         if ids is None:
             raise ValueError("Cohere Transcribe requires huggingface_tokenize on plain transcripts.")
         if not ids or not self.reserved.isdisjoint(ids):
-            line = f"{example['cid']}:{example['cid_line_number'] + 1}"
-            raise ValueError(f"{line}: expected plain text without control tokens, PAD or EOS")
+            raise ValueError("expected plain text without control tokens, PAD or EOS")
         check_context(len(self.prefix), len(ids) + 1, self.context)
+
+    def __call__(self, example):
+        ids = example.get("tgt_ids")
+        try:
+            self.validate(ids)
+        except ValueError as error:
+            raise ValueError(f"{example['cid']}:{example['cid_line_number'] + 1}: {error}") from error
         # Numericalizer recognizes the decoder start token and appends EOS exactly once.
         example["tgt_ids"] = self.prefix + ids
 

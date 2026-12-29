@@ -51,6 +51,6 @@ cat "$EOLE_LORA_DIR/prediction.txt"
 ```
 
 The 12-step train, merge, and predict sequence was smoke-tested on an RTX 4090.
-The merged model is a full checkpoint. Keep the base model directory available
-for this example because the saved tokenizer configuration points to its
-`tokenizer.json`.
+The merged model contains the full weights. Keep the adapter checkpoint at
+`$EOLE_LORA_DIR/adapter/step_12` because the merged configuration points to
+its copy of `tokenizer.json`.
