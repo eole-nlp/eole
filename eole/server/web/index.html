@@ -5,11 +5,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Eole · Local workspace</title>
     <link rel="icon" href="/ui/assets/favicon.svg" />
-    <link rel="stylesheet" href="/ui/assets/app.css?v=benchmark-2" />
+    <link rel="stylesheet" href="/ui/assets/app.css?v=dictation-wave" />
     <script src="/ui/assets/workspace.js" defer></script>
+    <script src="/ui/assets/dictation.js?v=dictation" defer></script>
     <script src="/ui/assets/benchmark.js" defer></script>
-    <script src="/ui/assets/app.js?v=benchmark-2" defer></script>
-    <script src="/ui/assets/translator.js" defer></script>
+    <script src="/ui/assets/app.js?v=dictation" defer></script>
+    <script src="/ui/assets/translator.js?v=dictation" defer></script>
     <script src="/ui/assets/knowledge.js" defer></script>
     <link rel="stylesheet" href="/ui/assets/knowledge.css" />
     <script src="/ui/assets/katex.min.js" defer></script>
@@ -368,7 +369,13 @@
                     multiple
                     accept=".txt,.md,.py,.js,.ts,.json,.csv,.yaml,.yml,.html,.css,.log"
                     hidden
-                  /><span class="small muted" id="image-hint"
+                  /><button
+                    class="icon-button"
+                    data-dictate="prompt"
+                    aria-label="Dictate a message"
+                    hidden
+                  ></button>
+                  <span class="small muted" id="image-hint"
                     >Shift + Enter for a new line</span
                   >
                 </div>
@@ -455,6 +462,12 @@
                 <div class="translation-editor-head">
                   <span>Original</span>
                   <div>
+                    <button
+                      class="icon-button"
+                      data-dictate="tr-input"
+                      aria-label="Dictate source text"
+                      hidden
+                    ></button>
                     <button id="tr-example" class="quiet-button">
                       Try an example</button
                     ><button

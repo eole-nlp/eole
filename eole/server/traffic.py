@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ROUTES = {
     "/infer": "native",
+    "/ui/transcribe": "native",
     "/v1/chat/completions": "chat",
     "/openai/chat/completions": "chat",
     "/v1/messages": "messages",

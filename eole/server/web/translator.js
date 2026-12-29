@@ -56,6 +56,7 @@
     } catch {}
   };
   function setMode(mode) {
+    EoleUI.cancelDictation("tr-input");
     $("tr-saved").hidden = mode !== "saved";
     $("tr-workbench").hidden = mode === "saved";
     $("tr-files").hidden = mode !== "files";
@@ -148,6 +149,12 @@
       `${$("tr-output").value.length.toLocaleString()} characters · editable`;
   }
   $("tr-input").oninput = () => {
+    const file = files[selectedFile];
+    if (file) {
+      file.text = $("tr-input").value;
+      file.result = null;
+      renderFiles();
+    }
     count();
     if (last) status("Source changed. Translate again to update the result.");
   };
@@ -159,9 +166,15 @@
       last.edited = true;
     }
   };
+  function setSource(text, fileIndex = -1) {
+    EoleUI.cancelDictation("tr-input");
+    selectedFile = fileIndex;
+    $("tr-input").value = text;
+    renderFiles();
+  }
   $("tr-clear").onclick = () => {
     if (running) return;
-    $("tr-input").value = "";
+    setSource("");
     $("tr-output").value = "";
     last = null;
     resultButtons(false);
@@ -170,8 +183,9 @@
   };
   $("tr-example").onclick = () => {
     if (running) return;
-    $("tr-input").value =
-      "Our new workspace brings translation and conversation together.\n\nKeep your data on your machine, and share your ideas with the world.";
+    setSource(
+      "Our new workspace brings translation and conversation together.\n\nKeep your data on your machine, and share your ideas with the world.",
+    );
     $("tr-format").value = "text";
     count();
   };
@@ -182,7 +196,7 @@
     $("tr-source").value = $("tr-target").value;
     $("tr-target").value = source;
     if ($("tr-output").value) {
-      $("tr-input").value = $("tr-output").value;
+      setSource($("tr-output").value);
       $("tr-output").value = "";
       last = null;
       resultButtons(false);
@@ -367,17 +381,19 @@
       requestId = null;
     }
   }
+  function canTranslate() {
+    if (running) return false;
+    if ($("tr-input").ariaBusy !== "true") return true;
+    notify("Finish dictation before translating.");
+    return false;
+  }
   async function run(alternative = false) {
-    if (running) return;
+    if (!canTranslate()) return;
     try {
       if (!$("tr-input").value.trim())
         throw new Error("Add text or open a file first.");
-      const originalFile = files[selectedFile];
-      const source =
-        originalFile &&
-        originalFile.text.replace(/\r\n/g, "\n") === $("tr-input").value
-          ? originalFile.text
-          : $("tr-input").value;
+      const file = files[selectedFile];
+      const source = file?.text ?? $("tr-input").value;
       const payload = request(source, $("tr-format").value, alternative);
       stop = false;
       last = null;
@@ -388,11 +404,11 @@
       status("Preparing the model…");
       const result = await translate(
         payload,
-        files[selectedFile]?.name ||
+        file?.name ||
           `translation.${{ text: "txt", markdown: "md", srt: "srt", vtt: "vtt", json: "json" }[payload.format]}`,
       );
-      if (files[selectedFile]) {
-        files[selectedFile].result = result;
+      if (file) {
+        file.result = result;
         renderFiles();
       }
     } catch (e) {
@@ -513,7 +529,7 @@
       updateLanguages();
       $("tr-source").value = item.source;
       $("tr-target").value = item.target;
-      $("tr-input").value = item.sourceText;
+      setSource(item.sourceText);
       $("tr-output").value = item.text;
       $("tr-format").value = item.format;
       $("tr-tone").value = item.tone || "default";
@@ -592,10 +608,9 @@
           throw new Error(`${file.name}: maximum 80,000 characters.`);
         imported.push({ name: file.name, text, format });
       }
+      if (!imported.length) return;
       files = imported;
-      selectedFile = -1;
-      renderFiles();
-      if (files.length) openFile(0);
+      openFile(0);
     } catch (error) {
       notify(error.message);
     } finally {
@@ -604,15 +619,13 @@
   };
   function openFile(i) {
     if (running) return;
-    selectedFile = i;
     const f = files[i];
-    $("tr-input").value = f.text;
+    setSource(f.text, i);
     $("tr-format").value = f.format;
     $("tr-output").value = f.result?.text || "";
     last = f.result || null;
     resultButtons(!!last);
     count();
-    renderFiles();
     status(`Opened ${f.name}. Translate this file, or translate the queue.`);
   }
   function renderFiles() {
@@ -630,7 +643,7 @@
   $("tr-file-list").onclick = async (e) => {
     const file = e.target.closest("[data-tr-file]");
     if (file) return openFile(Number(file.dataset.trFile));
-    if (e.target.id !== "tr-run-all" || running) return;
+    if (e.target.id !== "tr-run-all" || !canTranslate()) return;
     stop = false;
     try {
       for (let i = 0; i < files.length; i++) {

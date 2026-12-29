@@ -85,7 +85,9 @@ class InferenceEngine:
 
         return scores, estims, preds
 
-    def _build_inference_iterator(self, src: Optional[List[str]] = None, tgt: Optional[str] = None):
+    def _build_inference_iterator(
+        self, src: Optional[List[str | bytes | torch.Tensor]] = None, tgt: Optional[str] = None
+    ):
         """Build dynamic dataset iterator for inference."""
         return build_dynamic_dataset_iter(
             self.config,
@@ -99,9 +101,9 @@ class InferenceEngine:
         )
 
     def infer_list(
-        self, src: List[str], settings: Optional[Dict[str, Any]] = None
+        self, src: List[str | bytes | torch.Tensor], settings: Optional[Dict[str, Any]] = None
     ) -> Tuple[List[List[float]], Optional[List[List[float]]], List[List[str]]]:
-        """List of strings inference."""
+        """Infer from strings, or for audio, paths, encoded bytes or mono waveforms at the model sample rate."""
         settings = settings or {}
 
         if self.config.world_size <= 1:

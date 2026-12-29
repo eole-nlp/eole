@@ -6,13 +6,15 @@ import threading
 from typing import Literal
 from time import perf_counter
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 import eole
-from eole.server.model import require_model
+from eole.predict.streamer import GenerationCancelled
+from eole.server import audio
+from eole.server.model import is_audio_model, require_model
 from eole.server.ui_images import ChatImage, chat_prompt, image_capabilities
 from eole.server.ui_runtime import Workspace, event
 from eole.server.ui_speculation import capabilities, selection
@@ -111,8 +113,22 @@ class Hardware:
             return out
 
 
+async def read_recording(request: Request) -> bytes:
+    media = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if not media.startswith("audio/") and media not in ("video/mp4", "video/webm", "application/octet-stream"):
+        raise HTTPException(415, "Send one audio recording as the request body.")
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > audio.MAX_BYTES:
+            raise HTTPException(413, "Recording exceeds 8 MiB.")
+        data.extend(chunk)
+    if not data:
+        raise HTTPException(422, "The recording is empty.")
+    return bytes(data)
+
+
 class UIRoutes:
-    """The bundled workspace: home page, state, cancellation and chat."""
+    """The bundled workspace: home page, state, cancellation, dictation and chat."""
 
     def __init__(self, server, workspace, assets):
         self.server = server
@@ -133,16 +149,18 @@ class UIRoutes:
             config = getattr(model.engine, "config", None) if model.loaded else None
             settings = model.pre_config
             ocr = ocr_adapter(model)
+            is_audio = is_audio_model(model)
+            accepts_text = ocr is None and not is_audio
             translation = translation_capabilities(model)
+            chat = accepts_text and not translation["preferred"] and translation["prompt_style"] != "raw"
             speculation = capabilities(model)
             models.append(
                 {
                     "id": model_id,
                     "loaded": model.loaded,
-                    "translation": {**translation, "available": translation["available"] and ocr is None},
-                    "chat_available": ocr is None
-                    and not translation["preferred"]
-                    and translation["prompt_style"] != "raw",
+                    "audio": is_audio,
+                    "translation": {**translation, "available": accepts_text and translation["available"]},
+                    "chat_available": chat,
                     "images_supported": image_capabilities(model),
                     "ocr": ocr is not None,
                     "ocr_layout": bool(ocr and ocr.layout),
@@ -165,7 +183,8 @@ class UIRoutes:
                     "fuse_kvq": getattr(config, "fuse_kvq", settings.get("fuse_kvq", False)),
                     "fuse_gate": getattr(config, "fuse_gate", settings.get("fuse_gate", False)),
                     "speculation": speculation,
-                    "streaming_supported": getattr(config, "world_size", settings.get("world_size", 1)) == 1
+                    "streaming_supported": not is_audio
+                    and getattr(config, "world_size", settings.get("world_size", 1)) == 1
                     and (not model.loaded or isinstance(model.engine.predictor, GeneratorLM)),
                 }
             )
@@ -190,8 +209,49 @@ class UIRoutes:
         row["status"] = "stopping"
         return {"status": "stopping"}
 
+    async def transcribe(self, request: Request) -> dict[str, str]:
+        """Post one raw audio recording (up to 8 MiB, 120 seconds) to the workspace audio model.
+
+        Send encoded bytes, not a file path or a multipart form. Returns `{"text": "..."}`.
+        """
+        model_id = getattr(self.server, "workspace", {}).get("models", {}).get("audio")
+        if model_id is None:
+            raise HTTPException(404, "Dictation is not configured for this workspace.")
+        recording = await read_recording(request)
+        try:
+            return {"text": await self._dictate(model_id, recording)}
+        except GenerationCancelled as exc:
+            raise HTTPException(499, "Dictation cancelled.") from exc
+        except audio.InvalidAudio as exc:
+            raise HTTPException(422, str(exc)) from exc
+        except ImportError as exc:
+            raise HTTPException(503, str(exc)) from exc
+
+    async def _dictate(self, model_id, recording):
+        model = require_model(self.server, model_id)
+        if not is_audio_model(model):
+            raise audio.InvalidAudio("Dictation requires an audio model.")
+        started = perf_counter()
+        async with self.workspace.track(model_id, "dictation") as row, self.lock:
+            cancel = row["cancel"]
+
+            async def prepare():
+                await self.workspace.prepare(model_id, model, row)
+                row["status"] = "transcribing"
+
+            try:
+                row["status"] = "preparing"
+                text = await audio.transcribe(model, recording, prepare=prepare, cancel_event=cancel)
+            except Exception:
+                row["status"] = "cancelled" if cancel.is_set() else "error"
+                raise
+            row.update(status="complete", request_seconds=perf_counter() - started)
+            return text
+
     async def chat(self, request: UIChat):
         model = require_model(self.server, request.model)
+        if is_audio_model(model):
+            raise HTTPException(422, "Select a chat model for this conversation.")
 
         async def events():
             started = perf_counter()
@@ -271,3 +331,6 @@ def register_ui(app, server):
     app.get("/ui/state")(routes.state)
     app.post("/ui/cancel/{request_id}")(routes.cancel)
     app.post("/ui/chat")(routes.chat)
+    binary = {"schema": {"type": "string", "format": "binary"}}
+    body = {"required": True, "content": {"application/octet-stream": binary, "audio/*": binary}}
+    app.post("/ui/transcribe", openapi_extra={"requestBody": body})(routes.transcribe)

@@ -22,6 +22,12 @@ from eole.server.ui_speculation import capabilities
 from eole.server.traffic import Traffic
 
 
+def is_audio_model(model):
+    config = getattr(getattr(model, "engine", None), "config", None)
+    settings = getattr(model, "pre_config", {})
+    return getattr(config, "data_type", settings.get("data_type")) == "audio"
+
+
 def require_model(server, model_id):
     """Return the loaded model for *model_id*, or the 404 every route answers with."""
     model = server.models.get(model_id)
@@ -66,9 +72,14 @@ class Server(object):
             if len(server_config["models"]) != 1 or self.model_policy == "single":
                 raise ValueError("Continuous serving requires a dedicated single-model server without single policy")
         defaults = self.workspace.get("models", {})
-        ids = {model["id"] for model in server_config["models"]}
-        if set(defaults) - {"chat", "translate", "ocr", "knowledge"} or set(defaults.values()) - ids:
-            raise ValueError("workspace.models must map chat, translate, ocr or knowledge to configured model IDs")
+        models = {model["id"]: model for model in server_config["models"]}
+        roles = {"chat", "translate", "ocr", "knowledge", "audio"}
+        if defaults.keys() - roles or set(defaults.values()) - models.keys():
+            raise ValueError(
+                "workspace.models must map chat, translate, ocr, knowledge or audio to configured model IDs"
+            )
+        if "audio" in defaults and models[defaults["audio"]].get("config", {}).get("data_type") != "audio":
+            raise ValueError("workspace.models.audio requires a model configured with data_type: audio")
         if self.workspace.get("default_view", "chat") not in ("chat", "translate", "ocr", "knowledge"):
             raise ValueError("workspace.default_view must be chat, translate, ocr or knowledge")
         if self.model_policy == "single" and sum(bool(m.get("preload")) for m in server_config["models"]) > 1:
@@ -152,11 +163,15 @@ class Server(object):
             if not cleanup.done():
                 await asyncio.shield(cleanup)
 
-    async def maybe_load_model(self, model_id_to_load):
-        """Prepare weights before any API handler renders a template."""
+    async def maybe_load_model(self, model_id_to_load, *, audio=False):
+        """Check the requested input type before switching API models."""
+        model = require_model(self, model_id_to_load)
+        if is_audio_model(model) != audio:
+            detail = "Select an audio model" if audio else "Text inference is not available for audio models"
+            raise HTTPException(422, detail)
         if self.model_policy != "keep_loaded":
             await self._unload_others(model_id_to_load)
-        await self.models[model_id_to_load].ensure_loaded()
+        await model.ensure_loaded()
 
     async def _unload_others(self, model_id_to_load):
         try:

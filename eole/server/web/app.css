@@ -474,6 +474,72 @@ kbd {
   font-size: 19px;
   color: var(--muted);
 }
+[data-dictate] {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  flex: none;
+  padding: 0;
+}
+[data-dictate].recording {
+  position: relative;
+  background: #b3261e;
+  color: white;
+}
+[data-dictate].recording svg {
+  display: none;
+}
+[data-dictate].recording::after {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: currentColor;
+}
+.translation-editor-head > div:has([data-dictate]:not([hidden])) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+[data-dictate]:has(.dictation-wave) ~ :is(#image-hint, #tr-example) {
+  visibility: hidden;
+}
+.dictation-wave {
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+.dictation-wave i {
+  width: 2px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .dictation-wave i {
+    transition: height 60ms linear;
+  }
+}
+@media (max-width: 370px), (min-width: 701px) and (max-width: 850px) {
+  .dictation-wave i:nth-last-child(n + 9) {
+    display: none;
+  }
+  [data-dictate]:not([hidden]) ~ #tr-example {
+    padding: 4px;
+    line-height: 1.3;
+  }
+}
+@media (max-width: 370px) {
+  .composer-bar:has([data-dictate]:not([hidden])) #send {
+    gap: 8px;
+    padding-inline: 12px;
+  }
+}
 .primary-button {
   background: var(--accent);
   color: var(--paper);

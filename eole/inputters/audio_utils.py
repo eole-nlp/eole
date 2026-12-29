@@ -347,8 +347,8 @@ def median_filter(inputs, filter_width=7):
     return windows.median(dim=-1).values
 
 
-def load_audio(audio_path, sample_rate=16000):
-    """Load audio file and resample to target sample rate.
+def load_audio(audio_path, sample_rate=16000, *, max_seconds=None):
+    """Decode a path or encoded bytes and resample to the target sample rate.
 
     Returns:
         1D float tensor of mono audio samples at the target sample rate.
@@ -358,8 +358,15 @@ def load_audio(audio_path, sample_rate=16000):
     except ImportError as error:
         raise optional_dependency_error("Speech decoding", "audio", "torchcodec") from error
 
-    samples = AudioDecoder(audio_path, sample_rate=sample_rate).get_all_samples()
-    waveform = samples.data
+    if max_seconds is not None:
+        # Decode only a little past the limit, even when the container has no duration.
+        decoder = AudioDecoder(audio_path, sample_rate=sample_rate, num_channels=1)
+        samples = decoder.get_samples_played_in_range(stop_seconds=max_seconds + 1)
+        if samples.data.shape[-1] > sample_rate * max_seconds:
+            raise ValueError(f"Recording exceeds {max_seconds} seconds.")
+        return samples.data.squeeze(0)
+
+    waveform = AudioDecoder(audio_path, sample_rate=sample_rate).get_all_samples().data
     if waveform.dim() > 1 and waveform.shape[0] > 1:
         waveform = waveform.mean(dim=0, keepdim=True)
     return waveform.squeeze(0)
