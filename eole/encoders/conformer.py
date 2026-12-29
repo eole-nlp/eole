@@ -56,11 +56,27 @@ class ConformerConvolution(nn.Module):
         self.batch_norm = nn.BatchNorm1d(width)
         self.pointwise_conv2 = nn.Conv1d(width, width, 1, bias=bias)
 
-    def forward(self, x, pad):
+    def train(self, mode=True):
+        super().train(mode)
+        # Frozen encoders and adapters must not modify unsaved running statistics.
+        if not self.batch_norm.weight.requires_grad:
+            self.batch_norm.eval()
+        return self
+
+    def forward(self, x, pad, valid_frames):
         x = F.glu(self.pointwise_conv1(x.transpose(1, 2)), dim=1)
         x = self.depthwise_conv(x.masked_fill(pad[:, None, :], 0))
-        x = F.silu(self.batch_norm(x))
-        return self.pointwise_conv2(x).transpose(1, 2)
+        norm = self.batch_norm
+        if not norm.training:
+            x = norm(x)
+        elif valid_frames.numel() == 1:
+            # A single subsampled frame cannot supply a batch variance.
+            x = F.batch_norm(x, norm.running_mean, norm.running_var, norm.weight, norm.bias, eps=norm.eps)
+        else:
+            frames = x.transpose(1, 2).flatten(0, 1)
+            normalized = norm(frames.index_select(0, valid_frames))
+            x = frames.index_copy(0, valid_frames, normalized).view_as(x.transpose(1, 2)).transpose(1, 2)
+        return self.pointwise_conv2(F.silu(x)).transpose(1, 2)
 
 
 class ConformerLayer(nn.Module):
@@ -77,11 +93,11 @@ class ConformerLayer(nn.Module):
         self.norm_feed_forward2 = norm(config.hidden_size, eps=config.norm_eps)
         self.feed_forward2 = MLP(config, running_config)
 
-    def forward(self, x, pad, attn_mask, rope):
+    def forward(self, x, pad, attn_mask, rope, valid_frames):
         x = x + self.ffn_scale * self.feed_forward1(self.norm_feed_forward1(x))
         attn, _ = self.self_attn(self.norm_self_att(x), attn_mask=attn_mask, position_embeddings=rope)
         x = x + attn
-        x = x + self.conv(self.norm_conv(x), pad)
+        x = x + self.conv(self.norm_conv(x), pad, valid_frames)
         return x + self.ffn_scale * self.feed_forward2(self.norm_feed_forward2(x))
 
 
@@ -108,6 +124,8 @@ class ConformerEncoder(AudioEncoderBase):
             lengths = (~pad_mask).reshape(features.size(0), -1).sum(-1)
         x, pad = self.subsampler(features, lengths)
         attn_mask = (~pad)[:, None, None, :]
+        # Reuse the unpadded positions across all training BatchNorm layers.
+        valid_frames = attn_mask.flatten().nonzero().flatten() if self.training else None
         rope = self.rope.update(x.size(1))
         if rope is not None:
             rope = rope[: x.size(1)]
@@ -115,7 +133,7 @@ class ConformerEncoder(AudioEncoderBase):
         hidden = {} if return_layers else None
         last_layer = max(return_layers) if layers_only and return_layers else None
         for index, layer in enumerate(self.transformer_layers):
-            x = layer(x, pad, attn_mask, rope)
+            x = layer(x, pad, attn_mask, rope, valid_frames)
             if index in return_layers:
                 hidden[index] = x
                 if index == last_layer:

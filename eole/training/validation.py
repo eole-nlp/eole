@@ -1,6 +1,7 @@
 import codecs
 import os
-from eole.predict import GNMTGlobalScorer, Translator
+
+from eole.predict import GNMTGlobalScorer, Translator, get_infer_class
 from eole.config.run import PredictConfig
 from eole.constants import CorpusTask
 from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
@@ -51,11 +52,6 @@ class ScoringPreparator:
 
         data_type = getattr(self.config.training, "data_type", "text")
 
-        # This is somewhat broken and we shall remove or improve
-        # (take 'inference' field of config if exists?)
-        # Set "default" translation options on empty cfgfile
-        self.config.training.num_workers = 0
-
         model_path = self.config.training.get_model_path()
 
         predict_kwargs = dict(
@@ -71,11 +67,14 @@ class ScoringPreparator:
             data_type=data_type,
         )
 
+        if data_type == "audio":
+            predict_kwargs["batch_size"] = self.config.training.valid_batch_size
+
         if self.config.inference is not None:
-            for field in ("language", "task", "max_length", "max_length_ratio", "beam_size", "length_penalty", "seed"):
-                value = getattr(self.config.inference, field, None)
-                if value is not None:
-                    predict_kwargs[field] = value
+            fields = {"language", "task", "max_length", "max_length_ratio", "beam_size", "length_penalty", "seed"}
+            if data_type == "audio":
+                fields.add("transcript_mode")
+            predict_kwargs.update(self.config.inference.model_dump(include=fields, exclude_none=True))
 
         prefix_config = getattr(self.config.transforms_configs, "prefix", None)
         if prefix_config is not None:
@@ -87,30 +86,19 @@ class ScoringPreparator:
 
         scorer = GNMTGlobalScorer.from_config(predict_config)
 
-        if data_type == "audio":
-            from eole.predict.audio_predictor import AudioPredictor
-
-            translator = AudioPredictor(
-                model,
-                self.vocabs,
-                predict_config,
-                model_config,
-                device_id=gpu_rank,
-                global_scorer=scorer,
-                report_score=False,
-                logger=None,
-            )
-        else:
-            translator = Translator(
-                model,
-                self.vocabs,
-                predict_config,
-                model_config,
-                device_id=gpu_rank,
-                global_scorer=scorer,
-                report_score=False,
-                logger=None,
-            )
+        predictor = get_infer_class(model_config) if data_type == "audio" else Translator
+        translator = predictor(
+            model,
+            self.vocabs,
+            predict_config,
+            model_config,
+            device_id=gpu_rank,
+            global_scorer=scorer,
+            report_score=False,
+            logger=None,
+            # Never fuse projections on the live training model.
+            prepare_projections=False,
+        )
 
         # ################### #
         # Validation iterator #

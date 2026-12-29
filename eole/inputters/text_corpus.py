@@ -457,6 +457,7 @@ def build_corpora_iters(
     n_fft=400,
     hop_length=160,
     chunk_length=30,
+    audio_features=None,
 ):
     """Return `ParallelCorpusIterator` for all corpora defined in opts."""
     corpora_iters = dict()
@@ -476,6 +477,7 @@ def build_corpora_iters(
                 n_fft=n_fft,
                 hop_length=hop_length,
                 chunk_length=chunk_length,
+                audio_features=audio_features,
             )
         elif isinstance(corpus, ParallelCorpus):
             corpus_iter = ParallelCorpusIterator(

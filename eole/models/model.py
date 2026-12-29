@@ -2151,7 +2151,7 @@ class AudioEncoderDecoderModel(BaseModel):
         super(AudioEncoderDecoderModel, self).__init__(**kwargs)
         self.encoder_projection = kwargs.get("encoder_projection")
         self.alignment_head = kwargs.get("alignment_head")
-        self.tgt_shift = 1
+        self.tgt_shift = kwargs.get("tgt_shift", 1)
         self.tgt_pad_idx = self.tgt_emb.word_padding_idx
         if self.encoder is None or self.decoder is None:
             raise ValueError("An AudioEncoderDecoderModel requires both an Encoder and a Decoder")
@@ -2172,7 +2172,9 @@ class AudioEncoderDecoderModel(BaseModel):
         if model_config.encoder.hidden_size != model_config.decoder.hidden_size:
             projection = nn.Linear(model_config.encoder.hidden_size, model_config.decoder.hidden_size, bias=False)
         alignment = getattr(model_config, "alignment_head", None)
+        prompt = getattr(model_config, "decoder_prompt", None)
         return cls(
+            tgt_shift=len(prompt) if prompt else 1,
             encoder=encoder,
             decoder=decoder,
             tgt_emb=tgt_emb,
@@ -2181,6 +2183,12 @@ class AudioEncoderDecoderModel(BaseModel):
             add_estimator=model_config.add_estimator,
             hidden_size=model_config.decoder.hidden_size,
         )
+
+    def _apply_freezing(self, running_config):
+        super()._apply_freezing(running_config)
+        if self.alignment_head is not None:
+            # Transcripts provide no supervision for CTC or boundary prediction.
+            self.alignment_head.requires_grad_(False)
 
     def _prepare_for_inference(self, running_config):
         super()._prepare_for_inference(running_config)
@@ -2220,8 +2228,14 @@ class AudioEncoderDecoderModel(BaseModel):
             src_pad_mask=src_pad_mask,
         )
 
-        estim = None
-        return ModelOutput(dec_out=dec_out, attns=attns, estim=estim)
+        # The last forced token predicts the first transcript token, tgt[:, tgt_shift].
+        if self.tgt_shift > 1:
+            start = self.tgt_shift - 1
+            dec_out = dec_out[:, start:].contiguous()
+            for name in ("std", "align"):
+                if attns.get(name) is not None:
+                    attns[name] = attns[name][:, start:]
+        return ModelOutput(dec_out=dec_out, attns=attns)
 
     def update_dropout(self, dropout, attention_dropout):
         self.encoder.update_dropout(dropout, attention_dropout)

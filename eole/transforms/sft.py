@@ -36,7 +36,6 @@ class SFTTokenizer(HuggingfaceTokenizer):
         self.pad, self.eos = prepare_tokenizer(self.tokenizer, specials, vocabs)
         if getattr(getattr(self.full_config, "training", None), "zero_out_prompt_loss", False):
             raise ValueError("sft_tokenize replaces zero_out_prompt_loss. Disable the legacy mask.")
-        self.artifacts = ["path"]
 
     def apply(self, example, is_train=False, stats=None, **kwargs):
         try:

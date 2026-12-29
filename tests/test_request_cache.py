@@ -9,6 +9,7 @@ import torch
 from eole.config.inference import InferenceConfig
 from eole.config.models import TransformerDecoderConfig
 from eole.decoders.transformer import TransformerDecoder
+from eole.modules.attention.multi_headed_attn import SelfMHA
 from eole.modules.attention.rope import apply_rotary_emb
 from eole.utils.request_cache import RequestCache
 
@@ -91,6 +92,45 @@ class RequestCacheTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "layouts"):
             bank.copy_row(0, source)
         self.assertEqual(bank.metadata["cache_seqlens"].count_nonzero(), 0)
+
+    def test_amp_casts_promoted_qk_only_for_cached_decoding(self):
+        config = TransformerDecoderConfig(
+            hidden_size=16,
+            heads=2,
+            heads_kv=1,
+            head_dim=8,
+            layer_norm="rms",
+            query_norm=True,
+            key_norm=True,
+            position_encoding_type="Rotary",
+            rope_config={"rotary_dim": 8},
+        )
+        attention = SelfMHA(config)
+        for layer in attention.modules():
+            if isinstance(layer, torch.nn.Linear):
+                layer.reset_parameters()
+        x, table = torch.randn(1, 2, 16), torch.randn(2, 8)
+        with torch.autocast("cpu", dtype=torch.bfloat16):
+            key, value, query = attention._prepare_inputs(x, x, x, table)
+        self.assertEqual(query.dtype, torch.float32)
+        self.assertEqual(key.dtype, torch.float32)
+        self.assertEqual(value.dtype, torch.bfloat16)
+        (query.sum() + key.sum()).backward()
+        self.assertTrue(torch.isfinite(attention.q_norm.weight.grad).all())
+
+        attention.eval()
+        attention.kcache, attention.vcache = torch.zeros_like(value), torch.zeros_like(value)
+        with torch.no_grad(), torch.autocast("cpu", dtype=torch.bfloat16):
+            with patch.object(
+                attention, "flash_attn_with_kvcache", create=True, return_value=query.bfloat16()
+            ) as flash:
+                attention(x, position_embeddings=table)
+                q, _, _, k, v = flash.call_args.args
+                torch.testing.assert_close(q, query.bfloat16())
+                torch.testing.assert_close(k, key.bfloat16())
+                torch.testing.assert_close(v, value)
+            attention(x, position_embeddings=table, cache_slice=torch.arange(2))
+            torch.testing.assert_close(attention.kcache, key.bfloat16())
 
     def test_rotary_mixed_positions_equal_separate_rows(self):
         torch.manual_seed(51)

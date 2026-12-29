@@ -578,6 +578,9 @@ class SelfMHA(MultiHeadedAttention):
             )
 
         if self.kcache is not None:
+            # AMP can promote Q/K to FP32 in normalization or RoPE. Only cached decoding needs a cast.
+            if query.dtype != value.dtype or key.dtype != value.dtype:
+                query, key = query.to(value.dtype), key.to(value.dtype)
 
             if cache_slice is not None:
                 # sdpa or manual attn

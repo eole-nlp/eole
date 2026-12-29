@@ -19,6 +19,86 @@ def predictor():
     return p
 
 
+def test_whisper_training_and_reload(tmp_path, monkeypatch):
+    from tokenizers import Tokenizer, models, pre_tokenizers
+
+    from eole.config.run import PredictConfig, TrainConfig
+    from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+    from eole.predict import build_predictor
+    from eole.training.worker import prepare_trainer
+
+    base, output = tmp_path / "base", tmp_path / "output"
+    base.mkdir()
+    monkeypatch.setenv("MODEL_PATH", str(base))
+    eos, start = "<|endoftext|>", "<|startoftranscript|>"
+    prefix = ["<|en|>", "<|transcribe|>", "<|notimestamps|>"]
+    tokens = [eos, start, *prefix, "hello", "world"]
+    (base / "vocab.txt").write_text("\n".join(tokens) + "\n")
+    tokenizer = Tokenizer(models.WordLevel({token: i for i, token in enumerate(tokens)}, unk_token=eos))
+    tokenizer.add_special_tokens(tokens[:5])
+    tokenizer.pre_tokenizer = pre_tokenizers.WhitespaceSplit()
+    tokenizer.save(str(base / "tokenizer.json"))
+    paths, targets = tmp_path / "paths", tmp_path / "targets"
+    paths.write_text("short\nlong\n")
+    targets.write_text("".join("".join(prefix) + text + eos + "\n" for text in ("hello world", "hello")))
+    clips = {"short": torch.zeros(3200), "long": torch.zeros(24000)}
+    monkeypatch.setattr("eole.inputters.audio_utils.load_audio", lambda path, sample_rate: clips[path])
+    config = TrainConfig(
+        src_vocab=str(base / "vocab.txt"),
+        share_vocab=True,
+        vocab_size_multiple=1,
+        decoder_start_token=start,
+        bos_token=eos,
+        eos_token=eos,
+        pad_token=eos,
+        unk_token=eos,
+        transforms=["huggingface_tokenize"],
+        transforms_configs={"huggingface_tokenize": {"path": str(base / "tokenizer.json")}},
+        data={"train": dict(path_src=str(paths), path_tgt=str(targets), weight=1)},
+        model=dict(
+            architecture="whisper",
+            hidden_size=16,
+            heads=2,
+            transformer_ff=32,
+            layers=1,
+            embeddings=dict(word_vec_size=16, position_encoding_type="Learned", n_positions=16),
+            encoder=dict(chunk_length=1, max_source_positions=50),
+            no_timestamps_token_id=4,
+        ),
+        training=dict(
+            data_type="audio",
+            model_path=str(output),
+            num_workers=0,
+            batch_type="sents",
+            batch_size=2,
+            bucket_size=2,
+            compute_dtype="fp32",
+            use_amp=False,
+            optim="adamw",
+            normalization="tokens",
+        ),
+        inference=dict(data_type="audio", language="en", task="transcribe", max_length=16),
+    )
+    context, trainer = prepare_trainer(config, -1)
+    batch, _ = next(iter(build_dynamic_dataset_iter(context.config, context.transforms, context.vocabs)))
+    assert batch["src"].shape == (2, 80, 100)
+    assert batch["srclen"].tolist() == [100, 100]
+    assert batch["tgt"].tolist() == [[1, 2, 3, 4, 5, 0, 0], [1, 2, 3, 4, 5, 6, 0]]
+    assert trainer.train_loss.tgt_shift_index == 1
+    assert next(trainer._accum_batches([(batch, 0)]))[1] == 7
+    out, attns, _ = trainer.model(batch["src"], batch["tgt"], batch["srclen"])
+    loss, stats, _ = trainer.train_loss(batch, out, attns)
+    assert stats.n_tokens == 9  # Whisper supervises language, task and no-timestamps; EOS is also PAD.
+    loss.backward()
+    trainer.optim.step()
+    trainer.model_saver.save(1)
+    base.rename(tmp_path / "offline")
+    predictor = build_predictor(PredictConfig(model_path=str(output), src="unused", compute_dtype="fp32"), device_id=-1)
+    assert isinstance(predictor, AudioPredictor)
+    assert predictor._decode_token_ids([2, 3, 4, 5, 6, 0]) == "hello world"
+    assert predictor._tokenizer is not None
+
+
 def test_sequential_features():
     for attr, value in [
         ("condition_on_previous_text", True),

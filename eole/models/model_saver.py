@@ -6,7 +6,7 @@ from collections import deque
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from eole.utils.logging import logger
-from eole.inputters.inputter import vocabs_to_dict
+from eole.inputters.vocab_io import save_vocab, vocabs_to_dict
 from eole.modules.mlp.lora import lora_state_dict
 from eole.config import recursive_model_fields_set
 from eole.config.run import TrainConfig
@@ -217,21 +217,26 @@ class TrainingModelSaver(ModelSaverBase):
 
         return full_state_dict
 
-    def _save_tokenizer(self):
-        pass
-
     def _publish(self, staging, destination):
         """Install stable root aliases, then commit all files with one pointer swap."""
         root = destination.parent
         pending = staging / "latest"
-        files = list(destination.iterdir())
+        files = []
+        for path in destination.rglob("*"):
+            relative = path.relative_to(destination)
+            if path.is_dir():
+                if (root / relative).is_symlink():
+                    raise ValueError(f"Refusing to publish through a directory symlink: {root / relative}")
+                (staging / relative).mkdir(parents=True, exist_ok=True)
+            else:
+                files.append(relative)
         try:
             pending.symlink_to(destination.name, target_is_directory=True)
         except PermissionError:
             # Windows without symlink privileges: stage all copies before
             # touching root files, and roll them back on publication errors.
             for path in files:
-                shutil.copy2(path, staging / path.name)
+                shutil.copy2(destination / path, staging / path)
         else:
             latest = root / "latest"
             # Upgrade legacy step_N/file links without changing their targets
@@ -242,22 +247,24 @@ class TrainingModelSaver(ModelSaverBase):
                 if old_step.parent == root.resolve() and old_step.name.startswith("step_"):
                     latest.symlink_to(old_step.name, target_is_directory=True)
             for path in files:
-                alias = root / path.name
-                target = Path("latest") / path.name
+                alias = root / path
+                target = Path(os.path.relpath(latest / path, alias.parent))
                 if not alias.is_symlink() or alias.readlink() != target:
-                    (staging / path.name).symlink_to(target)
-            files.append(pending)
+                    (staging / path).symlink_to(target)
+            files.append(Path("latest"))
 
         backup = staging / ".backup"
         backup.mkdir()
         changed = []
         try:
             for path in files:
-                source = staging / path.name
+                source = staging / path
                 if not source.is_symlink() and not source.exists():
                     continue
-                alias = root / path.name
-                saved = backup / path.name
+                alias = root / path
+                saved = backup / path
+                alias.parent.mkdir(parents=True, exist_ok=True)
+                saved.parent.mkdir(parents=True, exist_ok=True)
                 if alias.is_symlink():
                     saved.symlink_to(alias.readlink())
                 elif alias.exists():
@@ -288,28 +295,35 @@ class TrainingModelSaver(ModelSaverBase):
         # needs the frozen weights. Adapter-only saves are handled by _maybe_lora.
         save_file(model_state_dict, model_path)
 
-    def _save_vocab(self):
+    def _save_vocab(self, config_data):
+        if getattr(self.config, "data_type", None) == "audio" and self.config.share_vocab:
+            save_vocab(self.vocabs.copy(), self.vocabs["src"], self.step_dir)
+            config_data["src_vocab"] = "${MODEL_PATH}/vocab.txt"
+            return
         vocab_data = vocabs_to_dict(self.vocabs)
-        vocab_path = os.path.join(self.model_path, self.step_dir, "vocab.json")
-        with open(vocab_path, "w", encoding="utf-8") as f:
+        with open(Path(self.step_dir) / "vocab.json", "w", encoding="utf-8") as f:
             json.dump(vocab_data, f, indent=2, ensure_ascii=False)
 
     def _save_config(self):
         config_data = recursive_model_fields_set(self.config)
-        config_path = os.path.join(self.model_path, self.step_dir, "config.json")
-        with open(config_path, "w", encoding="utf-8") as f:
+        self._save_vocab(config_data)
+        self._save_transforms_artifacts(config_data)
+        with open(Path(self.step_dir) / "config.json", "w", encoding="utf-8") as f:
             json.dump(config_data, f, indent=2, ensure_ascii=False)
 
-    def _save_transforms_artifacts(self):
-        if self.transforms is not None:
-            checkpoint_path = os.path.join(self.model_path, self.step_dir)
-            for transform_name, transform in self.transforms.items():
-                transform_save_config, _ = transform._save_artifacts(checkpoint_path)
-                setattr(
-                    self.config.transforms_configs,
-                    transform_name,
-                    transform_save_config,
-                )
+    def _save_transforms_artifacts(self, config_data):
+        # Only the saved config should use checkpoint-relative artifact paths.
+        for name, transform in (self.transforms or {}).items():
+            saved, artifacts = transform._save_artifacts(self.step_dir)
+            if artifacts:
+                config_data.setdefault("transforms_configs", {})[name] = recursive_model_fields_set(saved)
+
+        alignment = getattr(self.config.model, "alignment_head", None)
+        if alignment is not None:
+            from eole.models.hf_tokenizer_assets import prepare_alignment_tokenizer
+
+            base = Path(self.transforms["huggingface_tokenize"].path).parent
+            prepare_alignment_tokenizer(base / "alignment_tokenizer/tokenizer.json", alignment, self.step_dir)
 
     # previously _st_save
     def _save(self, step):
@@ -338,8 +352,6 @@ class TrainingModelSaver(ModelSaverBase):
                 logger.info("Saving checkpoint to %s", destination)
                 self._save_optimizer()
                 self._save_weights(model_state_dict)
-                self._save_transforms_artifacts()
-                self._save_vocab()
                 self._save_config()
                 if self.recovery_state is not None:
                     (checkpoint / "recovery.json").write_text(json.dumps(self.recovery_state(step)))

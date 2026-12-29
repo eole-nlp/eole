@@ -224,6 +224,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         hop_length=160,
         chunk_length=30,
         adjust_corpus_weights=False,
+        audio_features=None,
+        audio_target=None,
     ):
         super(DynamicDatasetIter).__init__()
         self.corpora = corpora
@@ -268,6 +270,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         self.n_fft = n_fft
         self.hop_length = hop_length
         self.chunk_length = chunk_length
+        self.audio_features = audio_features
+        self.audio_target = audio_target
         self.numericalizer = Numericalizer(self.vocabs, model_type=self.model_type, task=self.task)
 
     @classmethod
@@ -310,8 +314,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             corpora_info[CorpusTask.INFER] = Dataset()
             corpora_info[CorpusTask.INFER].transforms = config.transforms
             corpora_info[CorpusTask.INFER].weight = 1
-            # bucket_size = batch_size
-            bucket_size = 16384
+            # Audio inference preserves input order and need not buffer a corpus of raw waveforms.
+            bucket_size = batch_size if running_config.data_type == "audio" else 16384
             bucket_size_init = -1
             bucket_size_increment = 0
             skip_empty_level = getattr(config, "skip_empty_level", "warning")
@@ -328,8 +332,15 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         mm_tokens_per_image = getattr(encoder, "mm_tokens_per_image", 280)
         # Whisper stores its feature settings on the encoder.
         audio_features = getattr(config.model, "audio_features", None)
+        audio_target = None
         if audio_features is not None and task != CorpusTask.INFER:
-            raise ValueError("Training with this audio frontend is not supported.")
+            from eole.inputters.audio_utils import TranscriptionTarget
+
+            audio_target = TranscriptionTarget(config, vocabs, transforms)
+            for name, corpus in corpora.items():
+                if "huggingface_tokenize" not in corpora_info[name].transforms:
+                    raise ValueError(f"{name}: Cohere Transcribe requires huggingface_tokenize on plain transcripts.")
+                corpus.validate_transcriptions(audio_features, transforms["huggingface_tokenize"], audio_target)
         audio = audio_features or encoder
         sample_rate = getattr(audio, "sample_rate", 16000)
         num_mel_bins = getattr(encoder, "num_mel_bins", 80)
@@ -367,6 +378,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             n_fft=n_fft,
             hop_length=hop_length,
             chunk_length=chunk_length,
+            audio_features=audio_features,
+            audio_target=audio_target,
         )
 
     def _init_datasets(self, worker_id):
@@ -393,6 +406,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             n_fft=self.n_fft,
             hop_length=self.hop_length,
             chunk_length=self.chunk_length,
+            audio_features=self.audio_features,
         )
         datasets_weights = {ds_name: int(self.corpora_info[ds_name].weight) for ds_name in datasets_iterables.keys()}
         if self.task == CorpusTask.TRAIN:
@@ -424,6 +438,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             for example in transformed_bucket:
                 if example is not None:
                     mel = example.pop("mel", None)
+                    if self.audio_target is not None:
+                        self.audio_target(example)
                     example = self.numericalizer(example)
                     example["src"] = {"src": mel, "src_type": "mel"}
                     results.append(example)
@@ -590,7 +606,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
     def _iter_audio(self):
         """Audio iteration with training and inference paths.
 
-        Training/validation: sort by tgt length, batch, tensorify with mel+text.
+        Training/validation: group by mel length for variable clips, target length for fixed windows.
         Inference: group ``batch_size`` waveforms per batch for timestamp-seeking.
         """
         if self.task == CorpusTask.INFER:
@@ -606,7 +622,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
 
             for bucket, bucket_idx in self._bucketing():
                 indexed_bucket = [(ex, idx) for idx, ex in enumerate(bucket)]
-                indexed_bucket.sort(key=lambda x: len(x[0].get("tgt", {}).get("tgt_ids", [])))
+                indexed_bucket.sort(key=lambda x: (x[0]["mel_length"], len(x[0]["tgt"]["tgt_ids"])))
 
                 batches = list(self._audio_batch_iter(indexed_bucket, self.batch_size))
 

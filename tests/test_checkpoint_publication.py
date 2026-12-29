@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import pytest
 import torch
@@ -73,6 +73,61 @@ def test_copy_fallback(saver, tmp_path):
     assert (tmp_path / "optimizer.pt").is_file()
     assert not (tmp_path / "optimizer.pt").is_symlink()
     torch.testing.assert_close(load_file(tmp_path / "model.00.safetensors"), saver.model.state_dict())
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_nested_tokenizer_follows_latest_and_rollback(saver, tmp_path, monkeypatch, copy):
+    relative = Path("alignment_tokenizer/tokenizer.json")
+
+    def write_tokenizer(config_data):
+        path = Path(saver.step_dir) / relative
+        path.parent.mkdir()
+        path.write_text(path.parents[1].name)
+
+    monkeypatch.setattr(saver, "_save_transforms_artifacts", write_tokenizer)
+    if copy:
+        monkeypatch.setattr(Path, "symlink_to", Mock(side_effect=PermissionError))
+    saver.save(1)
+    alias = tmp_path / relative
+    assert alias.read_text() == "step_1"
+    replace = os.replace
+
+    def interrupt(src, dst):
+        if dst == (alias if copy else tmp_path / "latest"):
+            raise OSError("interrupted")
+        replace(src, dst)
+
+    with patch("os.replace", side_effect=interrupt), pytest.raises(OSError, match="interrupted"):
+        saver.save(2)
+    assert alias.read_text() == "step_1"
+    saver.save(2)
+    assert alias.read_text() == "step_2" and not (tmp_path / "step_1").exists()
+    assert alias.is_symlink() != copy
+
+
+def test_text_checkpoint_keeps_local_huggingface_tokenizer(tmp_path, monkeypatch):
+    from eole import TrainingPipeline
+    from eole.transforms.tokenize_id import HuggingfaceTokenizer
+    from tests.recovery_utils import recipe, tokenizer
+
+    monkeypatch.setenv("MODEL_PATH", str(tmp_path))
+    tokenizer(tmp_path)
+    original = tmp_path / "tokenizer.json"
+    text = tmp_path / "train.txt"
+    text.write_text("one two three\n")
+    config = recipe(tmp_path, "sft", "trained")
+    config["data"] = {"train": {"path_src": str(text)}}
+    config["transforms"] = ["huggingface_tokenize"]
+    config["transforms_configs"] = {"huggingface_tokenize": {"path": str(original)}}
+    checkpoint = TrainingPipeline(config).train(train_steps=1).checkpoint
+    original.rename(tmp_path / "offline.json")
+
+    for path in (checkpoint, checkpoint.parent):
+        saved = model_saver.get_metadata(str(path))["config"]
+        transform = HuggingfaceTokenizer(saved)
+        assert transform.path == str(path / "tokenizer.json")
+        transform.warm_up()
+        assert transform.apply({"src": "one two three"})["src_ids"] == [10, 11, 12]
 
 
 def test_frozen_modules_survive_strict_resume(saver, tmp_path):

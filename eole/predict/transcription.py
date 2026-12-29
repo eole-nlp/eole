@@ -9,7 +9,7 @@ from unicodedata import category, east_asian_width
 import torch
 
 from eole.inputters.audio_chunking import build_audio_chunker, chunks_with_speech, merge_speech_chunks
-from eole.inputters.audio_utils import NormalizedLogMel
+from eole.inputters.audio_utils import NormalizedLogMel, transcription_language, transcription_prompt
 from eole.inputters.audio_vad import build_speech_detector
 from eole.predict.alignment.cohere import CohereWordAligner, is_han_or_kana
 from eole.predict.audio_settings import audio_defaults, audio_request, search_settings
@@ -69,9 +69,6 @@ class PromptedTranscriptionPredictor(Translator):
         self._detect_speech = build_speech_detector(config.vad, self.sample_rate, token=config.hf_token)
         self.max_length_ratio = 0
         self.tgt_file_prefix = True
-        self.prompt_template = model_config.decoder_prompt
-        self.languages = model_config.languages
-        self.auto_language_token = model_config.auto_language_token
         self._defaults = audio_defaults(config)
         tokenizer_path = Path(config.get_model_path()) / "tokenizer.json"
         if not tokenizer_path.is_file():
@@ -92,31 +89,16 @@ class PromptedTranscriptionPredictor(Translator):
             self.aligner = CohereWordAligner(self.tokenizer, self.alignment_path, self.model_config)
         return self.aligner
 
-    def _audio_request(self, overrides):
-        request = audio_request(self._defaults, overrides, self._vad_config)
-        if request.language not in (None, "auto") and request.language not in self.languages:
-            raise ValueError(f"Unsupported transcription language: {request.language}")
-        return request
-
     def update_settings(self, **kwargs):
-        request = self._audio_request(kwargs)
-        language = request.language
-        if request.task == "translate" or request.initial_prompt or request.condition_on_previous_text:
-            raise ValueError("Cohere Transcribe supports transcription without text prompts or previous context.")
-        language_token = self.auto_language_token if language in (None, "auto") else language
-        prefix = [
-            self._tgt_vocab.lookup_token(token.format(language=language_token, transcript_mode=request.transcript_mode))
-            for token in self.prompt_template
-        ]
-        if self._tgt_unk_idx in prefix or prefix[0] != self._tgt_start_with:
-            raise ValueError("The transcription prompt does not match the model vocabulary or decoder start token.")
+        request = audio_request(self._defaults, kwargs, self._vad_config)
+        prefix = transcription_prompt(self.model_config, self.vocabs, request)
         if not len(prefix) <= request.max_length <= self.model.decoder.kvcache_maxsize:
             raise ValueError("max_length must allow a full transcription prompt and fit within decoder capacity.")
         search = search_settings(request, self._tgt_vocab)
         if wants_words(request.timestamps):
             self._word_aligner()
         super().update_settings(**search)
-        self.language = language
+        self.language = request.language
         self.transcript_mode = request.transcript_mode
         self.vad_mode = request.vad_mode
         self.timestamps_output = request.timestamps
@@ -139,7 +121,8 @@ class PromptedTranscriptionPredictor(Translator):
     def align_audio(self, waveform, text, *, language, refine_word_timestamps):
         """Project one chunk at a time, without decoding or changing transcription settings."""
         overrides = {"language": language, "refine_word_timestamps": refine_word_timestamps}
-        request = self._audio_request({key: value for key, value in overrides.items() if value is not None})
+        request = audio_request(self._defaults, {k: v for k, v in overrides.items() if v is not None}, self._vad_config)
+        transcription_language(self.model_config, request.language)
         aligner = self._word_aligner()
         waveform = waveform.cpu()
         # Reference alignment needs the full timeline, regardless of transcription settings.

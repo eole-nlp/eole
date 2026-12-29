@@ -91,18 +91,26 @@ class RMSNorm(torch.nn.Module):
         self.weight = nn.Parameter(torch.full((hidden_size,), self.initial_weight))
 
     def forward(self, hidden_states):
-        if hidden_states.is_cuda and _CPP_OPS_AVAILABLE and not torch.compiler.is_compiling():
+        inp_dtype = hidden_states.dtype
+        if (
+            hidden_states.is_cuda
+            and _CPP_OPS_AVAILABLE
+            and self.weight.dtype == inp_dtype
+            and not torch.compiler.is_compiling()
+        ):
             if self.training or torch.is_grad_enabled():
                 return RMSNormFunc.apply(hidden_states, self.weight, self.eps, False)
             else:
                 out = torch.empty_like(hidden_states)
                 rms_norm(out, hidden_states, self.weight, self.eps, gemma=False)
                 return out
-        inp_dtype = hidden_states.dtype
-        x = hidden_states.to(torch.float32)
+        cast_to_fp32 = inp_dtype != torch.float32
+        x = hidden_states.float() if cast_to_fp32 else hidden_states
         variance = x.pow(2).mean(-1, keepdim=True)
         x = x * torch.rsqrt(variance + self.eps)
-        return x.to(inp_dtype) * self.weight
+        if cast_to_fp32:
+            x = x.to(inp_dtype)
+        return x * self.weight
 
     def extra_repr(self):
         return f"{tuple(self.weight.shape)}, eps={self.eps}"

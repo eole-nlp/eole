@@ -44,6 +44,7 @@ below for the model, commands, and expected output.
 | Workflow | Recipe |
 |---|---|
 | Fine-tune a chat model with LoRA on one GPU | [Qwen LoRA](finetuning/README.md) |
+| Fine-tune speech recognition with audio and transcripts | [Cohere Transcribe 2 and Nano](cohere_asr_v2/README.md#fine-tune-on-paired-audio-and-text) |
 | Train a Transformer on CPU, then scale to WMT on GPU | [English–German translation tutorial](wmt17/README.md) |
 | Train a language model from scratch | [WikiText-103](wiki_103/README.md), [FineWeb](fineweb10B/README.md) |
 | Pretrain a 350M hybrid language model on streamed text | [FineWeb-Edu and more](fineweb-edu-and-more/README.md) |
