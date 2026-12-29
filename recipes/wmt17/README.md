@@ -109,6 +109,9 @@ The preparation script downloads English and German training text and the
 development archive over HTTPS. It sets aside Newstest2014 and Newstest2015 for
 validation and Newstest2016 for testing. It learns 32,000 shared BPE merges from
 the training text.
+It then shuffles all sentence pairs once with seed 1234, keeping the two
+languages aligned. Training uses four workers and fixed buckets of 262,144
+examples. Reuse the prepared files to keep the same global order.
 
 ```bash
 export WMT17_RUN="$PWD/runs/wmt17-full"
