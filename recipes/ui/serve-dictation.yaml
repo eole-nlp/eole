@@ -18,7 +18,7 @@ models:
       max_length: 2048
       batch_size: 1
   - id: cohere-transcribe-nano
-    path: "${COHERE_MODEL}"
+    path: "${EOLE_MODEL_DIR}/cohere-transcribe-2.0-nano-eole"
     preload: true
     config:
       data_type: audio
