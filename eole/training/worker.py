@@ -127,6 +127,7 @@ class TrainingInitializer:
         # group has already been created using this job's topology.
         for key in (
             "resume_mode",
+            "indexed_dataset",
             "reset_optim",
             "world_size",
             "gpu_ranks",
@@ -252,7 +253,9 @@ def train_worker(
             device_id=device_id,
         )
 
-        if context.config.training.indexed_dataset:
+        from eole.inputters.indexed import IndexedIterator
+
+        if isinstance(train_iter, IndexedIterator):
             recovery_source = train_iter
 
     if valid_iter is None and not (preferences or ordered):

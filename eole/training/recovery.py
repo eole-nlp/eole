@@ -32,7 +32,7 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def settings(config):
+def settings(config, indexed=False):
     # Output and launch choices may change across an otherwise identical run.
     excluded = {
         "train_from",
@@ -44,7 +44,7 @@ def settings(config):
         "keep_checkpoint",
     }
     # Preserve the signature of older non-indexed recovery files.
-    if not config.training.indexed_dataset:
+    if not indexed:
         excluded.add("indexed_dataset")
     if config.training.decay_method == "cosine":
         excluded.remove("train_steps")
@@ -98,7 +98,10 @@ def configure_recovery(config, trainer, source):
     elif source is None:
         reason = "the training iterator has no committed cursor"
 
-    signature = settings(config) if reason is None else None
+    from eole.inputters.indexed import IndexedIterator
+
+    indexed = isinstance(source, IndexedIterator)
+    signature = settings(config, indexed) if reason is None else None
 
     def snapshot(step):
         unavailable = reason
@@ -120,14 +123,25 @@ def configure_recovery(config, trainer, source):
         )
 
     saver.recovery_state = snapshot
-    if running.resume_mode != "exact":
+    auto = running.resume_mode == "auto"
+    if auto:
+        if not indexed or not running.train_from or running.reset_optim != "none":
+            return
+    elif running.resume_mode != "exact":
         return
     path = Path(running.train_from) / "recovery.json"
     if not path.is_file():
+        if auto:
+            return
         raise ValueError("Exact resume requires recovery.json. Use restart for older checkpoints.")
     state = json.loads(path.read_text())
     if state.get("version") != 1:
         raise ValueError("Unsupported recovery version")
+    if auto and state["unavailable"]:
+        from eole.utils.logging import logger
+
+        logger.info("Starting data iteration from the beginning: %s", state["unavailable"])
+        return
     if reason or state["unavailable"]:
         raise ValueError(f"Exact resume unavailable: {reason or state['unavailable']}")
     if state["step"] != optim.training_step - 1 or state["decay_step"] != optim._decay_step:

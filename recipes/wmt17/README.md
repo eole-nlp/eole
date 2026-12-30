@@ -135,26 +135,31 @@ microbatches contribute to each optimizer update.
 
 ### Resume an indexed run
 
-The full recipe enables `training.indexed_dataset`. For example, to continue
-from a completed 40K checkpoint, set the following fields in the same YAML
-and rerun the training command. Keep the original data files and worker count.
-Use a fresh output directory if later checkpoints already exist.
+With the defaults (`indexed_dataset: true`, `resume_mode: auto` and
+`reset_optim: none`), set just `train_from` in the existing training section
+and rerun the training command. Keep the original data files and worker
+count. Use a fresh output directory if later checkpoints already exist.
 
 ```yaml
 training:
     train_from: "${WMT17_RUN}/model/step_40000"
-    resume_mode: exact
-    reset_optim: none
 ```
 
 Each worker seeks to the start of its saved bucket, repeats the same shuffle
 and skips the minibatches already consumed. Prefetch does not advance the
 saved position. One training process can use zero or more data workers.
-Changing their number changes the shards. This mode supports one local
-parallel training corpus with deterministic BPE and length filtering or
-plain text. It checks input hashes on startup. Older checkpoints without
-cursors still require the default `resume_mode: restart`, which begins data
-iteration again. GPU kernels can still introduce numerical differences.
+Changing their number changes the shards. Input hashes are checked at
+startup. GPU kernels can still introduce numerical differences.
+
+Indexing covers one local line-based corpus, either parallel translation
+files or a decoder-only source file. Supported preprocessing includes
+plain text, length filtering and deterministic local tokenizers. Streaming,
+mixed corpora and distributed jobs do not use these indices.
+
+With an older checkpoint lacking an index, automatic mode starts data
+iteration from the beginning. Set `resume_mode: exact` to require recovery
+or `resume_mode: restart` to deliberately start data iteration over.
+Set `indexed_dataset: false` to disable indexing.
 
 ### Evaluate a saved checkpoint
 

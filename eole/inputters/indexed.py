@@ -1,4 +1,4 @@
-"""Committed bucket positions for deterministic parallel text training."""
+"""Committed bucket positions for deterministic local text training."""
 
 import hashlib
 import json
@@ -8,23 +8,53 @@ from eole.inputters.text_corpus import ParallelCorpus
 from eole.utils.misc import RandomShuffler
 
 
-def input_identity(config, dataset):
-    if config.training.world_size != 1 or len(dataset.corpora) != 1 or dataset.adjust_corpus_weights:
-        raise ValueError("Indexed training requires one rank and one parallel corpus")
-    corpus = next(iter(dataset.corpora.values()))
-    if not isinstance(corpus, ParallelCorpus) or not corpus.tgt or corpus.sco or corpus.align:
-        raise ValueError("Indexed training requires paired local text without scores or alignments")
+def indexed_paths(config, corpora):
+    """Return local inputs in role order, or None for a non-replayable stream."""
+    run = config.training
+    if (
+        not getattr(run, "indexed_dataset", False)
+        or run.world_size != 1
+        or len(corpora) != 1
+        or run.adjust_corpus_weights
+        or run.average_decay
+        or run.lora_layers
+        or run.lora_embedding
+    ):
+        return None
+    corpus = next(iter(corpora.values()))
+    if not isinstance(corpus, ParallelCorpus) or corpus.sco or corpus.align:
+        return None
     paths = [corpus.src, corpus.tgt]
-    if not all(isinstance(path, str) and Path(path).is_file() for path in paths):
-        raise ValueError("Indexed training requires seekable local text files")
+    for name in config.data[corpus.id].transforms or []:
+        if name == "filtertoolong":
+            continue
+        if name not in ("bpe", "onmt_tokenize", "sentencepiece", "huggingface_tokenize"):
+            return None
+        tokenizer = getattr(config.transforms_configs, name)
+        if name == "huggingface_tokenize":
+            if not tokenizer.path:
+                return None
+            paths.append(tokenizer.path)
+            continue
+        if tokenizer.src_subword_alpha or tokenizer.tgt_subword_alpha:
+            return None
+        paths.extend(
+            [
+                tokenizer.src_subword_model,
+                tokenizer.tgt_subword_model,
+                tokenizer.src_subword_vocab,
+                tokenizer.tgt_subword_vocab,
+            ]
+        )
+    paths = [p for p in paths if p]
+    if not paths or not all(isinstance(p, str) and Path(p).is_file() for p in paths):
+        return None
+    return paths
+
+
+def input_identity(dataset, paths):
+    corpus = next(iter(dataset.corpora.values()))
     transforms = dataset.corpora_info[corpus.id].transforms or []
-    if set(transforms) - {"bpe", "filtertoolong"}:
-        raise ValueError("Indexed training supports deterministic BPE and length filtering")
-    if "bpe" in transforms:
-        bpe = config.transforms_configs.bpe
-        if bpe.src_subword_alpha or bpe.tgt_subword_alpha:
-            raise ValueError("Indexed training requires BPE dropout disabled")
-        paths.extend([bpe.src_subword_model, bpe.tgt_subword_model, bpe.src_subword_vocab, bpe.tgt_subword_vocab])
     digests = {}
     for path in paths:
         if path and path not in digests:
@@ -56,7 +86,8 @@ class BucketReader:
     def open(self, src, tgt):
         self.files = src, tgt
         src.seek(self.position["src"])
-        tgt.seek(self.position["tgt"])
+        if tgt is not None:
+            tgt.seek(self.position["tgt"])
         self.line = self.position["line"]
         self.local = self.position["local"]
         # Subsequent passes through the corpus always start at the beginning.
@@ -65,7 +96,9 @@ class BucketReader:
     def start_bucket(self, dataset, size):
         if self.files:
             src, tgt = self.files
-            position = dict(line=self.line, local=self.local, src=src.tell(), tgt=tgt.tell())
+            position = dict(
+                line=self.line, local=self.local, src=src.tell(), tgt=tgt.tell() if tgt is not None else None
+            )
         else:
             position = self.position
         # A string keeps DataLoader from recursively converting 625 RNG integers per batch.
@@ -81,8 +114,8 @@ class BucketReader:
 class IndexedIterator:
     """Commit only what reached the optimizer, independently of worker prefetch."""
 
-    def __init__(self, config, dataset, loader):
-        self.identity = input_identity(config, dataset)
+    def __init__(self, dataset, loader, paths):
+        self.identity = input_identity(dataset, paths)
         self.dataset = dataset
         self.loader = loader
         self.cursors = [None] * max(1, dataset.num_workers)

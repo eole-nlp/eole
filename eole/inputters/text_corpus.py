@@ -231,7 +231,7 @@ class ParallelCorpus(object):
             ) as fsco, exfile_open(self.align, mode="rb") as fa:
                 reader = self.reader
                 if reader:
-                    reader.open(fs, ft)
+                    reader.open(fs, ft if self.tgt is not None else None)
                 for i, (sline, tline, scoline, align) in enumerate(
                     zip(fs, ft, fsco, fa), start=reader.line if reader else 0
                 ):

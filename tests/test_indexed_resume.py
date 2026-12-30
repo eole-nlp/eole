@@ -25,7 +25,6 @@ def recipe(root, workers):
         save_data=str(root / "data"),
     )
     config["training"].update(
-        indexed_dataset=True,
         num_workers=workers,
         batch_size=2,
         bucket_size=10,
@@ -60,7 +59,7 @@ def test_indexed_resume(tmp_path, workers):
     assert data["next_worker"] == 15 % max(workers, 1)
     assert len(data["cursors"]) == max(workers, 1)
     assert any(state["position"]["src"] > state["position"]["tgt"] for state in data["cursors"])
-    resumed = pipeline.resume(split.checkpoint, mode="exact", train_steps=10)
+    resumed = pipeline.resume(split.checkpoint, train_steps=10)
     first, second = full.checkpoint, resumed.checkpoint
     expected, actual = [torch.load(path / "optimizer.pt", weights_only=True) for path in (first, second)]
     for left, right in zip(expected["optimizer"], actual["optimizer"], strict=True):
@@ -89,3 +88,48 @@ def test_reject_worker_change(tmp_path):
     config["training"]["num_workers"] = 1
     with pytest.raises(ValueError, match="unchanged training"):
         TrainingPipeline(config).resume(split.checkpoint, mode="exact", train_steps=10)
+
+
+def test_decoder_only_default_resume(tmp_path):
+    cfg = recipe(tmp_path, 1)
+    cfg["data"]["train"].pop("path_tgt")
+    cfg["model"] = dict(
+        architecture="transformer_lm",
+        layers=1,
+        hidden_size=32,
+        heads=2,
+        transformer_ff=64,
+        max_position_embeddings=128,
+        embeddings=dict(word_vec_size=32, position_encoding_type="Rotary"),
+        decoder=dict(decoder_type="transformer"),
+    )
+    first = TrainingPipeline(cfg).train(train_steps=5)
+    cursor = json.loads((first.checkpoint / "recovery.json").read_text())["data"]["cursors"][0]
+    assert cursor["position"]["src"] > 0 and cursor["position"]["tgt"] is None
+    cfg["training"]["model_path"] = str(tmp_path / "whole")
+    whole = TrainingPipeline(cfg).train(train_steps=10)
+    cfg["training"].update(train_from=str(first.checkpoint), model_path=str(tmp_path / "restored"))
+    resumed = TrainingPipeline(cfg).train(train_steps=10)
+    torch.testing.assert_close(
+        load_file(whole.checkpoint / "model.00.safetensors"),
+        load_file(resumed.checkpoint / "model.00.safetensors"),
+        atol=0,
+        rtol=0,
+    )
+
+
+def test_missing_index_and_explicit_restart(tmp_path):
+    cfg = recipe(tmp_path, 0)
+    cfg["training"]["indexed_dataset"] = False
+    first = TrainingPipeline(cfg).train(train_steps=5)
+    assert json.loads((first.checkpoint / "recovery.json").read_text())["data"] is None
+    cfg["training"].pop("indexed_dataset")
+    pipeline = TrainingPipeline(cfg)
+    with pytest.raises(ValueError, match="no committed cursor"):
+        pipeline.resume(first.checkpoint, mode="exact", train_steps=10)
+    continued = pipeline.resume(first.checkpoint, train_steps=10)
+    assert json.loads((continued.checkpoint / "recovery.json").read_text())["data"]
+    (tmp_path / "en").write_text((tmp_path / "en").read_text() * 2)
+    with pytest.raises(ValueError, match="unchanged input files"):
+        pipeline.resume(continued.checkpoint, train_steps=15)
+    assert pipeline.resume(continued.checkpoint, mode="restart", train_steps=15).step == 15

@@ -732,9 +732,9 @@ def build_dynamic_dataset_iter(
         num_workers = getattr(config.training, "num_workers", 0)
     else:
         num_workers = 0
-    indexed = task == CorpusTask.TRAIN and getattr(config.training, "indexed_dataset", False)
-    if indexed:
-        from eole.inputters.indexed import IndexedIterator
+    from eole.inputters.indexed import IndexedIterator, indexed_paths
+
+    paths = indexed_paths(config, corpora) if task == CorpusTask.TRAIN else None
 
     if num_workers == 0 or task == CorpusTask.INFER:
         # single thread - create batch directly on GPU if device is gpu
@@ -750,8 +750,8 @@ def build_dynamic_dataset_iter(
             model_type=model_type,
         )
         data_iter.num_workers = num_workers
-        if indexed:
-            return IndexedIterator(config, data_iter, data_iter)
+        if paths:
+            return IndexedIterator(data_iter, data_iter, paths)
         data_iter._init_datasets(0)  # when workers=0 init_fn not called
         return data_iter
     else:
@@ -771,7 +771,7 @@ def build_dynamic_dataset_iter(
             data_iter,
             batch_size=None,
             # Recreating a loader must not advance the restored model RNG.
-            generator=torch.Generator().manual_seed(config.seed) if indexed else None,
+            generator=torch.Generator().manual_seed(config.seed) if paths else None,
             pin_memory=True,
             multiprocessing_context="spawn",
             num_workers=data_iter.num_workers,
@@ -780,4 +780,4 @@ def build_dynamic_dataset_iter(
         )
         # Move tensor_batch from cpu to device
         loader = OnDeviceDatasetIter(data_loader, device)
-        return IndexedIterator(config, data_iter, loader) if indexed else loader
+        return IndexedIterator(data_iter, loader, paths) if paths else loader
