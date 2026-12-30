@@ -168,6 +168,9 @@ class TrainingConfig(
         default=None,
         description="Prepared COMET-26 directory for native frozen-encoder joint score-head training.",
     )
+    indexed_dataset: bool = Field(
+        default=False, description="Save per-worker bucket positions for exact resume of paired text."
+    )
     num_workers: int = Field(
         default=2, description="Number of workers for pytorch.DataLoader objects."
     )  # dataloading related stuff (move to dataloader config ?

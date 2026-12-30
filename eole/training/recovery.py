@@ -43,6 +43,9 @@ def settings(config):
         "save_checkpoint_steps",
         "keep_checkpoint",
     }
+    # Preserve the signature of older non-indexed recovery files.
+    if not config.training.indexed_dataset:
+        excluded.add("indexed_dataset")
     if config.training.decay_method == "cosine":
         excluded.remove("train_steps")
     return fingerprint(

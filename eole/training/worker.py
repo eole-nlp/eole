@@ -252,6 +252,9 @@ def train_worker(
             device_id=device_id,
         )
 
+        if context.config.training.indexed_dataset:
+            recovery_source = train_iter
+
     if valid_iter is None and not (preferences or ordered):
         valid_iter = build_dynamic_dataset_iter(
             context.config,
