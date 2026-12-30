@@ -51,6 +51,8 @@ The prepared input hashes and domain manifests are recorded in [benchmark-manife
 
 ## Extended evaluation
 
+See the [evaluation commands](README.md#reproduce-the-extended-evaluation) to score the checkpoints and regenerate the tables.
+
 The original release tables above use scores recorded during model export. The tables below use fresh Eole inference on the exported FP16 models and the original Unbabel regression heads with the same frozen backbones. Small differences from the release are visible in the [side-by-side checks](evaluation/holdouts.csv). [MetricX-24 Hybrid Large v2p6](https://huggingface.co/eole-nlp/metricx-24-hybrid-large-v2p6-eole/tree/64f0e8e48ff3bc9b00220b353652c226ae363b42) ran in FP32 on WMT26 only, without adaptation.
 
 **The choice of measure changes the conclusion.** On WMT26 software with a reference, adapted XCOMET-XXL agreed with human preferences on 68.74% of eligible pairs, compared with 68.09% for MetricX. When selecting just one output per source, MetricX obtained a higher mean human rating (75.40 vs. 70.89). These are point estimates on the available candidates.
