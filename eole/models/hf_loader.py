@@ -31,9 +31,10 @@ from eole.models.hf_checkpoint import (
     get_weight,
 )
 from eole.models.hf_config import build_config_dict, check_generation_config
-from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, HF_TOKENIZER_REQUIRED, TOK_TABLE, global_weights
+from eole.models.hf_mappings import KEY_MAPS, ARCH_TABLE, DTYPE_TABLE, HF_TOKENIZER_REQUIRED, TOK_TABLE, global_weights
 from eole.models.hf_tokenizer_assets import (
     check_bpe_tokenizer,
+    check_ctc_vocabulary,
     check_sentencepiece_tokenizer,
     check_special_tokens,
     check_tokenizer_config,
@@ -92,7 +93,7 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
         tokenizer_pref: ``"hf"`` to use the HuggingFace tokenizer transform;
             ``"onmt"`` to use the ONMT tokenizer transform.
         dtype: Optional compute-dtype string (e.g. ``"fp16"``). Falls back to
-            the model's ``torch_dtype`` or ``dtype`` field and then to ``"fp16"``.
+            the model's ``torch_dtype`` or ``dtype`` field, then the architecture default.
         use_env_path: When ``True``, the ONMT tokenizer model path in the
             produced transforms config uses the ``${MODEL_PATH}`` environment
             variable prefix — suitable for on-disk ``config.json`` files that
@@ -120,13 +121,21 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
 
     model_config, training_config, params = build_config_dict(hf)
 
-    compute_dtype = dtype or hf.config.get("torch_dtype") or hf.config.get("dtype") or "fp16"
+    compute_dtype = dtype or hf.config.get("torch_dtype") or hf.config.get("dtype") or DTYPE_TABLE[hf.arch]
     gpt2_pretok = False
 
     add_bos_token, chat_template, optional_eos, mapped_tokens = check_tokenizer_config(hf)
     vocabs = check_special_tokens(hf)
 
-    if hf.tokenizer_model is not None:
+    if TOK_TABLE[hf.arch] == "ctc":
+        if tokenizer_pref != "hf":
+            raise ValueError(f"{hf.arch} requires its original CTC vocabulary (--tokenizer hf).")
+        delimiter = hf.tokenizer_config.get("word_delimiter_token", "|")
+        model_config["word_delimiter_token"] = delimiter
+        model_config.pop("rope_config", None)
+        src_vocab = check_ctc_vocabulary(hf, vocabs["specials"], delimiter)
+        tokenizer_basename = None
+    elif hf.tokenizer_model is not None:
         src_subword_type = "sentencepiece"
         src_vocab, tokenizer_basename = check_sentencepiece_tokenizer(hf)
     else:
@@ -145,12 +154,16 @@ def build_train_config(hf, output_dir, tokenizer_pref="hf", dtype=None, use_env_
     vocabs["tgt"] = src_vocab
 
     # Configure transforms
-    if use_env_path:
-        tokenizer_model_path = os.path.join("${MODEL_PATH}", tokenizer_basename)
-    else:
-        tokenizer_model_path = os.path.join(output_dir, tokenizer_basename)
+    if tokenizer_basename is not None:
+        if use_env_path:
+            tokenizer_model_path = os.path.join("${MODEL_PATH}", tokenizer_basename)
+        else:
+            tokenizer_model_path = os.path.join(output_dir, tokenizer_basename)
 
     match TOK_TABLE[hf.arch], tokenizer_pref:
+        case "ctc", _:
+            transforms = []
+            transforms_configs = {}
         case "huggingface_tokenize", "hf":
             transforms = ["huggingface_tokenize"]
             tokenizer_path = hf.tokenizer_json

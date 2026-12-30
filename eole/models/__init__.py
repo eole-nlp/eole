@@ -8,6 +8,7 @@ checkpoint reader) are not re-exported here on purpose.
 
 from eole.models.checkpoint_io import CheckpointLoader, load_safetensors_shards
 from eole.models.model import (
+    AudioAlignmentModel,
     AudioEncoderDecoderModel,
     BaseModel,
     DecoderModel,
@@ -17,6 +18,7 @@ from eole.models.model import (
     EncoderScoringModel,
     ModelOutput,
     VisionEncoderDecoderModel,
+    Wav2Vec2Model,
     build_adapter,
     build_decoder,
     build_encoder,
@@ -26,6 +28,7 @@ from eole.models.model import (
 from eole.models.registry import get_model_class
 
 __all__ = [
+    "AudioAlignmentModel",
     "AudioEncoderDecoderModel",
     "BaseModel",
     "CheckpointLoader",
@@ -36,6 +39,7 @@ __all__ = [
     "EncoderScoringModel",
     "ModelOutput",
     "VisionEncoderDecoderModel",
+    "Wav2Vec2Model",
     "build_adapter",
     "build_decoder",
     "build_encoder",

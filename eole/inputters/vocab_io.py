@@ -8,6 +8,19 @@ import pyonmttok
 from eole.constants import DefaultTokens
 
 
+def validate_ctc_tokens(tokens, specials, delimiter):
+    """Check the character vocabulary shared by Wav2Vec2 conversion and inference."""
+    if (
+        not isinstance(specials, dict)
+        or specials.get("pad_token") not in tokens
+        or delimiter not in tokens
+        or delimiter in specials.values()
+    ):
+        raise ValueError("Wav2Vec2 requires distinct CTC blank and word separator tokens.")
+    if any(len(token) != 1 and token not in specials.values() and token != delimiter for token in tokens):
+        raise ValueError("Only character-level Wav2Vec2 CTC vocabularies are supported.")
+
+
 def get_sentencepiece_vocab(model_path):
     """Get the vocabulary from a SentencePiece model.
 

@@ -123,9 +123,9 @@ window. Internal pauses stay in the audio. Longer gaps separate windows, and
 continuous speech longer than one window is split without dropping the tail.
 A segment is a decoding window, not necessarily a sentence.
 
-All output modes below work with VAD. Word times still use Whisper's own
-cross-attention heads, not an external forced aligner. In `segment` mode the
-alignment excludes encoder padding and uses the original recording offsets.
+All output modes below work with VAD. By default word times use Whisper's own
+cross-attention heads. In `segment` mode this alignment excludes encoder
+padding and uses the original recording offsets.
 After alignment, Eole checks word edges against the **unmerged** speech spans.
 If an edge falls in a pause of at least 250 ms, it trims that edge to the
 adjacent speech boundary when at least 80 ms of the word would remain. This
@@ -186,12 +186,49 @@ Outputs JSON with per-word timing via cross-attention DTW alignment:
 eole predict -config whisper_predict.yaml -src ./audio_files.txt -output ./words.json -timestamps word
 ```
 
-Word-level timestamps require a model with `alignment_heads` in its
+The default alignment requires a model with `alignment_heads` in its
 `generation_config.json` (e.g. `whisper-base.en`, `whisper-small`,
 `whisper-large-v3`). In all VAD modes, trailing punctuation stays in the
 word text. When Whisper aligns it as a separate token after the word starts,
 the word can end at the punctuation rather than extending through a pause
 until the next word. Adjacent word timestamps need not touch.
+
+### Choose a separate word aligner
+
+Set `alignment.model_path` in the prediction recipe to keep Whisper's text,
+segments and scores but time its words with another model. This works even
+when Whisper has no alignment heads. For example:
+
+```yaml
+model_path: ./whisper-base-eole
+data_type: audio
+src: audio.txt
+language: en
+task: transcribe
+timestamps: both
+alignment:
+  model_path: ./wav2vec2-en
+```
+
+Use a local converted [Wav2Vec2 CTC](../wav2vec2/README.md#convert-and-transcribe)
+checkpoint for the spoken language, or change just `alignment.model_path` to a
+[Cohere Transcribe 2 or Nano](../cohere_asr_v2/README.md#timestamps) directory
+with alignment heads and both tokenizers. The CLI shorthand is
+`--alignment ./wav2vec2-en`. Omit `alignment` for Whisper's own word timing.
+The choice belongs to the recipe or `PredictConfig`, not the checkpoint or a
+request. Use `--check-config` to validate metadata and sample rates offline.
+
+The engine loads the aligner once, in FP32 on the transcription device, on
+first use. `none` and `segment` skip it. VAD still selects windows independently.
+For `word` and `both`, the aligner receives only the committed speech and text
+of each window, without Whisper DTW or pause trimming. Times are relative to
+the original recording. `both` reports any missing words on the affected
+segment in `unaligned_words` and `alignment_error`. Don't use word alignment
+with `task: translate`: the text must be in the spoken language.
+
+In Python, `engine.align_audio(audio, text, language="en")` uses the same
+configured aligner for a supplied transcript, without decoding or applying VAD.
+Whisper's own attention timing cannot align an arbitrary transcript.
 
 ### Combined timestamps
 
@@ -199,7 +236,7 @@ Use `-timestamps both` for one JSON object per input line. `text`, `segments`
 and `words` come from the same decode. Times are in seconds from the start of
 that recording. `meta` includes `timestamps`, `language` and `task`.
 Whisper uses timestamp tokens (or VAD windows in `segment` mode) for segments
-and cross-attention for words.
+and cross-attention for words unless `alignment` is set.
 [Cohere Transcribe](../cohere_asr_v2/README.md#timestamps)
 uses the same format with decoding chunks and native word alignment.
 

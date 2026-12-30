@@ -26,7 +26,7 @@ from eole.decoders import str2dec
 from eole.adapters import str2adapter
 from eole.constants import DefaultTokens, LayerNormFP32, TORCH_DTYPES
 from eole.modules.mlp.embeddings import Embeddings, RobertaEmbeddings
-from eole.models.checkpoint_io import CheckpointLoader
+from eole.models.checkpoint_io import CheckpointLoader, load_safetensors_shards
 from eole.models.model_saver import get_metadata
 from eole.modules.alignment.heads import AudioAlignmentHead
 from eole.modules.mlp.estimator import FeedForward
@@ -2141,7 +2141,59 @@ class VisionEncoderDecoderModel(MTPDraftingMixin, BaseModel):
         self.tgt_emb.update_dropout(dropout)
 
 
-class AudioEncoderDecoderModel(BaseModel):
+class Wav2Vec2Model(BaseModel):
+    """Encoder-only speech model. Feature extraction does not require a CTC projection."""
+
+    @classmethod
+    def build_blocks(cls, model_config, vocabs, running_config=None):
+        model = cls(encoder=build_encoder(model_config, running_config))
+        size = model_config.ctc_vocab_size
+        if size is not None and len(vocabs["tgt"]) != size:
+            raise ValueError("Wav2Vec2 vocabulary size does not match the CTC head.")
+        model.ctc_head = nn.Linear(model_config.encoder.hidden_size, size) if size is not None else None
+        return model
+
+    def _prepare_for_inference(self, running_config):
+        super()._prepare_for_inference(running_config)
+        nn.utils.parametrize.remove_parametrizations(self.encoder.position, "weight")
+
+    def forward(self, waveform):
+        """Return contextual speech features [batch, frames, hidden]."""
+        return ModelOutput(self.encoder(waveform)[0])
+
+    def emissions(self, waveform):
+        """Return unnormalised CTC logits [batch, frames, classes]."""
+        if self.ctc_head is None:
+            raise ValueError("Wav2Vec2 transcription and alignment require a CTC head.")
+        return self.ctc_head(self(waveform).dec_out)
+
+
+class AudioAlignmentModel(BaseModel):
+    """Audio encoder and timing heads, usable without a transcription decoder."""
+
+    @staticmethod
+    def for_alignment(model_config, running_config, device):
+        """Load only the encoder prefix through the last alignment tap and the heads."""
+        head = AudioAlignmentHead(model_config.encoder, model_config.alignment_head)
+        layers = max(head.required_layers(refine=True)) + 1
+        config = model_config.model_copy(deep=True)
+        config.encoder.layers = layers
+        model = AudioAlignmentModel(encoder=build_encoder(config, running_config))
+        model.alignment_head = head
+        shards, keys = load_safetensors_shards(running_config.get_model_path())
+        selected = {key: keys[key] for key in model.state_dict() if key in keys}
+        CheckpointLoader(model, running_config).load_shards(shards, selected, device=device, strict=True)
+        model._prepare_for_inference(running_config)
+        return model
+
+    def encode_for_alignment(self, features, lengths, *, refine):
+        """Return only the encoder states required to time a supplied transcript."""
+        layers = self.alignment_head.required_layers(refine)
+        _, hidden = self.encoder(features, lengths=lengths, return_layers=layers, layers_only=True)
+        return hidden
+
+
+class AudioEncoderDecoderModel(AudioAlignmentModel):
     """AudioEncoderDecoderModel for speech-to-text models.
 
     Audio encoder (no src_emb) + text decoder with cross-attention.
@@ -2198,12 +2250,6 @@ class AudioEncoderDecoderModel(BaseModel):
                     raise ValueError(f"Missing alignment_head.{name}; reconvert the audio checkpoint.")
             # Keep only the small boundary network in FP32, not the entire CTC vocabulary.
             self.alignment_head.boundary.float()
-
-    def encode_for_alignment(self, features, lengths, *, refine):
-        """Return only the encoder states required to time a supplied transcript."""
-        layers = self.alignment_head.required_layers(refine)
-        _, hidden = self.encoder(features, lengths=lengths, return_layers=layers, layers_only=True)
-        return hidden
 
     def encode_audio(self, features, lengths, *, with_alignment=False, refine_alignment=True):
         """Return decoder memory, valid lengths and optional unprojected alignment states."""

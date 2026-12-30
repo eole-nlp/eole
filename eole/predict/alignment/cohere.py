@@ -7,6 +7,9 @@ from itertools import accumulate, groupby, pairwise
 import numpy as np
 import torch
 
+from eole.inputters.audio_chunking import build_audio_chunker
+from eole.inputters.audio_utils import NormalizedLogMel, transcription_language
+from eole.models import AudioAlignmentModel
 from eole.models.hf_tokenizer_assets import load_alignment_tokenizer
 from eole.predict.alignment.ctc import align_chunks, forced_align, label_spans, place_word_boundaries, required_frames
 
@@ -53,9 +56,9 @@ class CohereWordAligner:
         self.hop = model_config.audio_features.hop_length
         self.sample_rate = model_config.audio_features.sample_rate
 
-    def _words(self, text, language):
+    def _words(self, text, no_spaces):
         decode = self.tokenizer.decoder.decode
-        if not no_space_language(text, language):
+        if not no_spaces:
             normalized = self.tokenizer.normalizer.normalize_str(text)
             for piece, _ in self.splitter.pre_tokenize_str(normalized):
                 yield decode([piece])
@@ -70,9 +73,11 @@ class CohereWordAligner:
                 for piece in group:
                     yield decode([piece])
 
-    def _targets(self, text, language):
+    def _targets(self, text, language, *, no_spaces=None):
+        if no_spaces is None:
+            no_spaces = no_space_language(text, language)
         labels, targets = [], []
-        for word in self._words(text, language):
+        for word in self._words(text, no_spaces):
             value = unicodedata.normalize("NFKC", word).casefold()
             ids = self.ctc_tokenizer.encode(value, add_special_tokens=False).ids
             start = len(labels)
@@ -80,6 +85,11 @@ class CohereWordAligner:
             if len(labels) > start:
                 targets.append((word, start, len(labels)))
         return targets, labels
+
+    def target_counts(self, texts, language):
+        # Infer the script once for the whole window, not independently for each segment.
+        no_spaces = no_space_language(" ".join(texts), language)
+        return [len(self._targets(text, language, no_spaces=no_spaces)[0]) for text in texts]
 
     def align(self, text, language, chunk, project):
         """Time a decoded chunk using the encoder states already held by the predictor."""
@@ -96,6 +106,8 @@ class CohereWordAligner:
         targets, labels = self._targets(text, language)
         if not labels:
             return [], {}
+        if not chunks:
+            return [], self._diagnostics(targets, 0)
         classes, remapped = np.unique(labels + [self.blank], return_inverse=True)
         blank = int(remapped[-1])
         labels = remapped[:-1].tolist()
@@ -178,3 +190,43 @@ class CohereWordAligner:
             "alignment_error": " ".join(errors),
             "unaligned_words": [{"text": targets[i][0], "index": i} for i in range(count, len(targets))],
         }
+
+
+class CohereAlignment:
+    """Reference timing using a transcription model's encoder or just its alignment layers."""
+
+    def __init__(self, model, model_config, aligner, features, chunker, device):
+        self.model = model
+        self.model_config = model_config
+        self.aligner = aligner
+        self.features = features
+        self.chunker = chunker
+        self.device = device
+        self.sample_rate = model_config.audio_features.sample_rate
+
+    @classmethod
+    def from_checkpoint(cls, model_config, aligner, config, device):
+        model = AudioAlignmentModel.for_alignment(model_config, config, device)
+        audio = model_config.audio_features
+        features = NormalizedLogMel(audio, model_config.encoder.num_mel_bins)
+        return cls(model, model_config, aligner, features, build_audio_chunker(audio), device)
+
+    def target_counts(self, texts, language):
+        return self.aligner.target_counts(texts, language)
+
+    @torch.inference_mode()
+    def align_audio(self, waveform, text, *, language=None, refine_word_timestamps=None):
+        transcription_language(self.model_config, language)
+        waveform = waveform.cpu()
+        refine = True if refine_word_timestamps is None else refine_word_timestamps
+
+        def project(chunk, classes, length):
+            clip = waveform[chunk.start_sample : chunk.end_sample]
+            batch = self.features.batch([clip], self.device)
+            hidden = self.model.encode_for_alignment(batch["src"], batch["srclen"], refine=refine)
+            return self.model.alignment_head(hidden, 0, batch["src"][0, :, :length], classes, refine=refine)
+
+        # Do not time a tiny committed tail using only the frontend's STFT padding.
+        chunks = self.chunker(waveform) if len(waveform) >= self.features.min_samples else []
+        words, diagnostics = self.aligner.align_recording(text, language, chunks, project)
+        return {"text": text, "words": words, "alignment_error": None, "unaligned_words": [], **diagnostics}

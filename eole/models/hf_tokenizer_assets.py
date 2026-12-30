@@ -9,7 +9,7 @@ import pyonmttok
 
 from eole.utils.chat_template import normalize_chat_template
 from eole.constants import DefaultTokens
-from eole.inputters.vocab_io import get_sentencepiece_vocab
+from eole.inputters.vocab_io import get_sentencepiece_vocab, validate_ctc_tokens
 
 
 def load_alignment_tokenizer(path, config):
@@ -79,6 +79,19 @@ def check_special_tokens(hf):
             elif isinstance(token, dict):
                 vocabs["specials"][token_name] = token["content"]
     return vocabs
+
+
+def check_ctc_vocabulary(hf, specials, delimiter):
+    """Keep classifier rows in source ID order, including the tokenizer's blank."""
+    vocab = hf.ctc_vocab
+    if (
+        not isinstance(vocab, dict)
+        or not all(type(i) is int for i in vocab.values())
+        or sorted(vocab.values()) != list(range(hf.vocab_size))
+    ):
+        raise ValueError("Expected a flat, contiguous character vocabulary matching the CTC head.")
+    validate_ctc_tokens(vocab, specials, delimiter)
+    return pyonmttok.build_vocab_from_tokens(sorted(vocab, key=vocab.get))
 
 
 def check_sentencepiece_tokenizer(hf):

@@ -117,6 +117,9 @@ def test_prompted_training_and_reload(job, tmp_path):
     model = AudioEncoderDecoderModel.for_training(
         initial.config.model, initial.vocabs, initial.config.training, device_id=-1
     )
+    # Seeded initialization visits the projection before the frozen timing heads.
+    modules = [name for name, _ in model.named_children()]
+    assert modules.index("encoder_projection") < modules.index("alignment_head")
     state = model.state_dict()
     del state["generator.weight"]
     save_file(state, tmp_path / "base/model.00.safetensors")

@@ -50,6 +50,7 @@ class HuggingfaceFiles:
     chat_template_jinja_path: Optional[str] = None
     dspark_path: Optional[str] = None
     processor_config_json: Optional[str] = None
+    ctc_vocab_json: Optional[str] = None
     alignment_tokenizer_json: Optional[str] = None
     revision: Optional[str] = None
 
@@ -99,8 +100,12 @@ class HuggingfaceFiles:
                     filename=file_name,
                     token=args.token,
                     revision=revision,
-                    # Keep source weights in the HF cache, not the converted output.
-                    local_dir=None if file_name.endswith((".safetensors", ".bin")) else args.output,
+                    # Source vocab.json and Eole vocab.json have different formats.
+                    local_dir=(
+                        None
+                        if file_name.endswith((".safetensors", ".bin")) or file_name == "vocab.json"
+                        else args.output
+                    ),
                 )
             except utils.EntryNotFoundError:
                 if required:
@@ -148,7 +153,12 @@ class HuggingfaceFiles:
         config = hf.config or {}
         if include_dspark and config.get("model_type") == "inkling2_loop" and config.get("mtp_config"):
             hf.dspark_path = get_file_fn("mtp.safetensors", required=False)
-        if config.get("architectures") and "processor_from_hf" in MODEL_OVERRIDES.get(hf.arch, {}):
+        if config.get("model_type") == "wav2vec2" and config.get("architectures") != ["Wav2Vec2ForCTC"]:
+            raise ValueError("Only Wav2Vec2ForCTC checkpoints are supported for Wav2Vec2 inference.")
+        if config.get("architectures") and hf.arch == "Wav2Vec2ForCTC":
+            hf.processor_config_json = get_file_fn("preprocessor_config.json", required=True)
+            hf.ctc_vocab_json = get_file_fn("vocab.json", required=True)
+        elif config.get("architectures") and "processor_from_hf" in MODEL_OVERRIDES.get(hf.arch, {}):
             hf.processor_config_json = get_file_fn("processor_config.json", required=True)
             if config.get("alignment_head_config"):
                 hf.alignment_tokenizer_json = get_file_fn("alignment_tokenizer/tokenizer.json", required=True)

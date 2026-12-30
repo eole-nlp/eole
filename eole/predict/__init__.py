@@ -5,6 +5,7 @@ from eole.predict.generator import GeneratorLM
 from eole.predict.encoder import Encoder
 from eole.predict.audio_predictor import AudioPredictor
 from eole.predict.transcription import PromptedTranscriptionPredictor
+from eole.predict.wav2vec2 import Wav2Vec2Predictor
 from eole.predict.streamer import GenerationStreamer  # noqa: F401
 
 from eole.predict.beam_search import GNMTGlobalScorer
@@ -16,6 +17,7 @@ from eole import EOLE_TORCH_COMPILE
 AUDIO_PREDICTORS = {
     "whisper": AudioPredictor,
     "cohere_asr_v2": PromptedTranscriptionPredictor,
+    "wav2vec2": Wav2Vec2Predictor,
 }
 
 
@@ -34,14 +36,14 @@ def get_infer_class(model_config):
         from eole.predict.encoder_decoder_scorer import EncoderDecoderScorer
 
         return EncoderDecoderScorer
+    if getattr(model_config.encoder, "data_type", "text") == "audio":
+        return AUDIO_PREDICTORS.get(architecture, AudioPredictor)
     if model_config.decoder is None:
         return Encoder
     elif model_config.encoder is None:
         return GeneratorLM
     elif model_config.encoder.encoder_type == "vision":
         return GeneratorLM
-    elif getattr(model_config.encoder, "data_type", "text") == "audio":
-        return AUDIO_PREDICTORS.get(architecture, AudioPredictor)
     else:
         return Translator
 
@@ -98,6 +100,8 @@ def build_predictor(config, device_id=0, report_score=True, logger=None):
         inductor_config.force_disable_caches = False  # Keep caches enabled
 
     config.update(model=model_config)
+    if getattr(config, "alignment", None) and model_config.architecture not in AUDIO_PREDICTORS:
+        raise ValueError("alignment requires a speech model with engine=eole.")
 
     scorer = GNMTGlobalScorer.from_config(config)
 

@@ -156,6 +156,12 @@ def check_predict(build_config, args):
         raise ValueError("engine must be eole or ct2.")
     for value in config.model_path:
         _check_model_path(value, config.engine)
+    if config.alignment:
+        from eole.predict.alignment.providers import audio_sample_rate, resolve_alignment_checkpoint
+
+        path = Path(_path_setting("alignment.model_path", config.alignment.model_path))
+        print(f"  alignment.model_path: {path.resolve()}")
+        resolve_alignment_checkpoint(path, audio_sample_rate(config.model) if config.model else 16000)
     if config.vad_mode != "none":
         value = _path_setting("vad.model_path", config.vad.model_path)
         if is_hf_model_id(value):
