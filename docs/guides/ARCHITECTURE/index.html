@@ -4,8 +4,8 @@
 <meta charset="UTF-8">
 <meta name="generator" content="Docusaurus v3.10.2">
 <title data-rh="true">Architecture map | Eole</title><meta data-rh="true" name="viewport" content="width=device-width,initial-scale=1"><meta data-rh="true" name="twitter:card" content="summary_large_image"><meta data-rh="true" property="og:url" content="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"><meta data-rh="true" property="og:locale" content="en"><meta data-rh="true" name="docusaurus_locale" content="en"><meta data-rh="true" name="docsearch:language" content="en"><meta data-rh="true" name="docusaurus_version" content="current"><meta data-rh="true" name="docusaurus_tag" content="docs-default-current"><meta data-rh="true" name="docsearch:version" content="current"><meta data-rh="true" name="docsearch:docusaurus_tag" content="docs-default-current"><meta data-rh="true" property="og:title" content="Architecture map | Eole"><meta data-rh="true" name="description" content="Read this before the code. It answers three questions:"><meta data-rh="true" property="og:description" content="Read this before the code. It answers three questions:"><link data-rh="true" rel="icon" href="/eole/img/eole-logo.ico"><link data-rh="true" rel="canonical" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE" hreflang="en"><link data-rh="true" rel="alternate" href="https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE" hreflang="x-default"><script data-rh="true" type="application/ld+json">{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Architecture map","item":"https://eole-nlp.github.io/eole/docs/guides/ARCHITECTURE"}]}</script><link rel="stylesheet" href="/eole/assets/css/styles.49bcfa79.css">
-<script src="/eole/assets/js/runtime~main.5fc70337.js" defer="defer"></script>
-<script src="/eole/assets/js/main.7d3a0050.js" defer="defer"></script>
+<script src="/eole/assets/js/runtime~main.a1c14f90.js" defer="defer"></script>
+<script src="/eole/assets/js/main.99b8a9e9.js" defer="defer"></script>
 </head>
 <body>
 <svg style="display: none;"><defs>
@@ -85,10 +85,10 @@ The runtime decides how to execute that task on the available devices.</p>
 
 
 
-<table><thead><tr><th>#</th><th>Layer</th><th>Packages</th><th>Owns</th></tr></thead><tbody><tr><td>1</td><td>Schema</td><td><code>eole/config/</code>, <code>eole/constants.py</code></td><td>Pydantic config classes and enums. The single source of defaults.</td></tr><tr><td>2</td><td>Blocks</td><td><code>eole/modules/</code>, <code>eole/decoders/</code>, <code>eole/encoders/</code>, <code>eole/adapters/</code></td><td><code>nn.Module</code>s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors.</td></tr><tr><td>3</td><td>Model</td><td><code>eole/models/</code></td><td>Assembles blocks into a model, loads checkpoints, exposes <code>for_training</code> / <code>for_inference</code>.</td></tr><tr><td>4</td><td>Data and metrics</td><td><code>eole/inputters/</code>, <code>eole/transforms/</code>, <code>eole/scorers/</code></td><td>Corpora → transform pipe → numericalized batches; metric adapters.</td></tr><tr><td>5</td><td>Execution</td><td><code>eole/predict/</code>, <code>eole/training/</code></td><td>Inference engines, decoding, per-process training, optimization and objectives.</td></tr><tr><td>6</td><td>Interfaces</td><td><code>eole/api/</code>, <code>eole/bin/</code>, <code>eole/server/</code></td><td>Python workflows, command-line arguments and HTTP requests.</td></tr><tr><td>—</td><td>Kernels</td><td><code>eole/ops/</code>, <code>eole/triton/</code>, <code>csrc/</code></td><td>CUDA/Triton entry points called from layer 2.</td></tr><tr><td>—</td><td>Cross-cutting</td><td><code>eole/utils/</code></td><td>Logging, distributed, CUDA-graph capture, caches, loss and optimizers.</td></tr></tbody></table>
+<table><thead><tr><th>#</th><th>Layer</th><th>Packages</th><th>Owns</th></tr></thead><tbody><tr><td>1</td><td>Schema</td><td><code>eole/config/</code>, <code>eole/constants.py</code></td><td>Pydantic config classes and enums. The single source of defaults.</td></tr><tr><td>2</td><td>Blocks</td><td><code>eole/modules/</code>, <code>eole/decoders/</code>, <code>eole/encoders/</code>, <code>eole/adapters/</code></td><td><code>nn.Module</code>s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors.</td></tr><tr><td>3</td><td>Model</td><td><code>eole/models/</code></td><td>Assembles blocks into a model, loads checkpoints, exposes <code>for_training</code> / <code>for_inference</code>.</td></tr><tr><td>4</td><td>Data and metrics</td><td><code>eole/inputters/</code>, <code>eole/transforms/</code>, <code>eole/scorers/</code></td><td>Corpora → transform pipe → numericalized batches; metric adapters.</td></tr><tr><td>5</td><td>Execution</td><td><code>eole/predict/</code>, <code>eole/training/</code></td><td>Inference engines, decoding, per-process training, optimization and objectives.</td></tr><tr><td>6</td><td>Interfaces</td><td><code>eole/api/</code>, <code>eole/bin/</code>, <code>eole/server/</code></td><td>Python workflows, command-line arguments and HTTP requests.</td></tr><tr><td>—</td><td>Kernels</td><td><code>eole/ops/</code>, <code>eole/triton/</code>, <code>csrc/</code></td><td>CUDA/Triton entry points called from layer 2.</td></tr><tr><td>—</td><td>Cross-cutting</td><td><code>eole/utils/</code></td><td>Logging, distributed, CUDA-graph capture and caches.</td></tr></tbody></table>
 <p>Layers 1 → 6 are a stack: an import points downward. Kernels are called by layer
-2 and depend on nothing above it. <code>eole/utils/</code> is cross-cutting by design, which
-is exactly why it is the hardest package to keep honest — see the deviations.</p>
+2 and depend on nothing above it. Shared utilities have callers at every layer.
+Keep their dependencies narrow so importing a helper cannot start a cycle.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="import-direction">Import direction<a href="#import-direction" class="hash-link" aria-label="Direct link to Import direction" title="Direct link to Import direction" translate="no">​</a></h2>
 <div class="language-text codeBlockContainer_Ckt0 theme-code-block" style="--prism-color:#393A34;--prism-background-color:#f6f8fa"><div class="codeBlockContent_QJqH"><pre tabindex="0" class="prism-code language-text codeBlock_bY9V thin-scrollbar" style="color:#393A34;background-color:#f6f8fa"><code class="codeBlockLines_e6Vv"><div class="token-line" style="color:#393A34"><span class="token plain">   Interface (layer 6)                Execution (layer 5)</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">   Inference: api/, bin/, server/  →  predict/engine.py → task predictors</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">   Training:  api/, bin/run/train.py → training/launcher.py → training/worker.py → training/trainer.py</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain" style="display:inline-block"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">   Both paths use inputters/, transforms/ and scorers/    layer 4 - data</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                        eole/models/                    layer 3 - assembly</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                          /        \</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                         v          v</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">              eole/decoders/      eole/encoders/        layer 2 - blocks</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">              eole/adapters/ &lt;--- eole/modules/</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                         \          /</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                          v        v</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">                     eole/ops/   eole/triton/           kernels</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain" style="display:inline-block"></span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">   eole/config/, eole/constants.py                       layer 1 - imported by all</span><br></div><div class="token-line" style="color:#393A34"><span class="token plain">   eole/utils/                                           cross-cutting</span><br></div></code></pre></div></div>
 <p>Rules worth preserving, because each one has a concrete cost when broken:</p>
@@ -127,7 +127,17 @@ is exactly why it is the hardest package to keep honest — see the deviations.<
 
 
 
-<table><thead><tr><th>Rule</th><th>Why</th><th>Status</th></tr></thead><tbody><tr><td><code>config/</code> imports nothing from <code>predict</code>, <code>server</code> or <code>bin</code></td><td>Config must be usable by tests, docs and tools without pulling in torch model code</td><td>Holds</td></tr><tr><td><code>predict/</code> never imports <code>server/</code></td><td>Decoding must be reusable outside HTTP</td><td>Holds</td></tr><tr><td>Execution modules keep imports of <code>api/</code>, <code>server/</code> and <code>bin/</code> out of shared runtime code</td><td>Python, CLI and HTTP callers can share the same implementation</td><td>Checked by <code>tests/test_runtime_boundaries.py</code></td></tr><tr><td><code>models/</code> never imports <code>bin/</code></td><td>A library must not depend on its CLI</td><td>Holds</td></tr><tr><td><code>utils/</code> imports only stdlib + <code>config</code> + <code>constants</code></td><td>Everything imports <code>utils/</code>; upward imports there create cycles</td><td><strong>Violated</strong> in several modules</td></tr></tbody></table>
+
+
+
+
+
+<table><thead><tr><th>Rule</th><th>Why</th><th>Status</th></tr></thead><tbody><tr><td><code>config/</code> imports nothing from <code>predict</code>, <code>server</code> or <code>bin</code></td><td>Config must be usable by tests, docs and tools without pulling in torch model code</td><td>Checked by <code>tests/test_runtime_boundaries.py</code></td></tr><tr><td><code>predict/</code> never imports <code>server/</code></td><td>Decoding must be reusable outside HTTP</td><td>Checked by <code>tests/test_runtime_boundaries.py</code></td></tr><tr><td>Execution modules keep imports of <code>api/</code>, <code>server/</code> and <code>bin/</code> out of shared runtime code</td><td>Python, CLI and HTTP callers can share the same implementation</td><td>Checked by <code>tests/test_runtime_boundaries.py</code></td></tr><tr><td><code>models/</code> never imports <code>bin/</code></td><td>A library must not depend on its CLI</td><td>Checked by <code>tests/test_runtime_boundaries.py</code></td></tr><tr><td><code>scorers/</code> stays independent of training and interfaces</td><td>Metrics serve prediction and training callers</td><td>Checked by <code>tests/test_runtime_boundaries.py</code></td></tr><tr><td>Within Eole, <code>utils/</code> depends on <code>utils</code>, <code>config</code> and <code>constants</code></td><td>Everything imports <code>utils/</code>; upward imports there create cycles</td><td>Only named compatibility modules may re-export higher layers</td></tr></tbody></table>
+<p><a href="https://github.com/eole-nlp/eole/blob/main/tests/test_runtime_boundaries.py" target="_blank" rel="noopener noreferrer" class=""><code>test_runtime_boundaries.py</code></a> checks imports
+inside functions and type guards as well as at module scope. Import each
+implementation from its owning package. The old utility modules remain available
+to external callers. The tests check that their public names resolve to the
+same objects and reject new internal imports through those paths.</p>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="where-does-a-new-feature-go">Where does a new feature go?<a href="#where-does-a-new-feature-go" class="hash-link" aria-label="Direct link to Where does a new feature go?" title="Direct link to Where does a new feature go?" translate="no">​</a></h2>
 
 
@@ -237,8 +247,14 @@ subclasses in <code>config/models.py</code>, collected into a discriminated unio
 union&#x27;s validator. <code>config/cli.py</code> turns a config class into argparse flags.
 Precedence, weakest to strongest: pydantic defaults, then the checkpoint&#x27;s
 <code>config.json</code> (which only fills fields you did not set), then YAML, then a flag
-passed explicitly on the command line. Nested fields cannot be overridden from
-the CLI; <code>docs/source/Config/config.md</code> covers which ones can.</p>
+passed explicitly on the command line. See <code>docs/source/Config/config.md</code> for
+general override rules.</p>
+<p>Configure voice activity detection (VAD) in the prediction YAML, CLI or Python
+API. The transcription checkpoint cannot select a VAD model or enable VAD
+automatically. The <code>-vad</code> CLI argument accepts a JSON object containing the
+detector&#x27;s local path or Hugging Face ID, optional <code>revision</code> and speech detection
+settings. Explicit settings override defaults in the VAD model&#x27;s <code>config.json</code>.
+To enable VAD, set <code>vad_mode</code> to <code>chunk_skip</code> or <code>segment</code>.</p>
 <p><code>eole/models/</code>
 : The assembly layer. <code>models/model.py</code> holds <code>BaseModel</code> plus one class per
 topology (<code>EncoderDecoderModel</code>, <code>DecoderModel</code>, <code>EncoderModel</code>,
@@ -274,8 +290,9 @@ grows and releases the per-layer caches, and <code>chunked_prefill.py</code> run
 prefill in windows with the optional prefill cache. Those three are mixins, so
 their methods still read <code>self</code> exactly as they did inline.
 <code>encoders/vision.py</code> and <code>encoders/deepseek_sam.py</code> implement vision encoders.
-<code>encoders/audio.py</code> (Whisper) and <code>encoders/conformer.py</code> (FastConformer)
-implement <code>AudioEncoderBase</code>, which reports valid lengths after subsampling.
+<code>encoders/audio.py</code> (Whisper), <code>encoders/conformer.py</code> (FastConformer) and
+<code>encoders/wav2vec2.py</code> implement <code>AudioEncoderBase</code>, which reports valid lengths
+after subsampling.
 <code>str2enc</code> and <code>str2dec</code> in the package <code>__init__.py</code> are the type → class
 tables used by the model builders.</p>
 <p><code>eole/adapters/</code>
@@ -299,6 +316,8 @@ Layer 2 code imports from <code>eole.ops</code>, never from <code>csrc/</code> d
 (<code>text_utils.py</code>), vocabulary construction (<code>inputter.py</code>), vocabulary I/O
 (<code>vocab_io.py</code>), and the dynamic batch iterator (<code>dynamic_iterator.py</code>).
 <code>audio_chunking.py</code> splits waveforms into absolute sample spans;
+<code>audio_vad.py</code> turns frame probabilities from a <code>VADBase</code> detector (<code>modules/vad/</code>)
+into speech spans using the same <code>AudioChunk</code> type.
 <code>audio_utils.py</code> extracts mel features and pads them into batches.
 The package name is inherited from OpenNMT-py
 and no longer describes it well: nothing here &quot;inputs&quot;.</p>
@@ -310,36 +329,49 @@ per-transform assertions.</p>
 <p><code>eole/scorers/</code>
 : Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
 <code>@register_scorer</code> into <code>AVAILABLE_SCORERS</code>, so a metric can be used both for
-validation and for scoring models.</p>
+validation and for scoring models. <code>common.py</code> handles input templates, segment
+rows and batch retries. <code>comet_inputs.py</code> prepares COMET inputs for both
+prediction and training.</p>
 <p><code>eole/utils/</code>
 : Cross-cutting runtime: <code>logging.py</code>, <code>misc.py</code> (device/dtype/path helpers),
 <code>distributed*.py</code>, <code>decoder_graph.py</code> (CUDA-graph capture for the decoder),
 the caches (<code>request_cache.py</code>, <code>verifier_cache.py</code>), plus training-side pieces
-(<code>loss.py</code>, <code>optimizers.py</code>, <code>earlystopping.py</code>, <code>statistics.py</code>,
-<code>report_manager.py</code>, <code>rl_loss.py</code>) and scorer plumbing (<code>scorer.py</code>,
-<code>comet_scorer.py</code>, <code>scoring_utils.py</code>). Treat additions here with suspicion: a
-new module in <code>utils/</code> is usually a module that should live in a layer.</p>
+(<code>statistics.py</code>, <code>report_manager.py</code>, <code>rl_loss.py</code>). Both the SFT transform
+and chat renderer use <code>messages.py</code> to validate conversation roles and text.
+The package loads its legacy optimizer and early stopping exports on demand.</p>
 <p><code>eole/predict/</code>
 : <code>engine.py</code> defines the common file, list and scoring operations and the
 native PyTorch engine. <code>ct2_engine.py</code> implements the optional CTranslate2
 backend. <code>parallel.py</code> manages inference processes. For continuous batching,
 <code>continuous_service.py</code> owns the worker, schedules requests and delivers
 tokens independently of HTTP.</p>
+<p><code>generate_utils.py</code> generates and scores in-memory batches with an existing
+model. <code>backends.py</code> prepares inference projections and reports the selected
+implementations. Device-specific kernel dispatch stays in <code>modules/</code>.</p>
 <p><code>decode_strategy.py</code> + <code>greedy_search.py</code> + <code>beam_search.py</code> implement
 search; <code>prediction.py</code> holds the batched result type; <code>generator.py</code>,
 <code>translator.py</code>, <code>encoder.py</code> and the two scorer predictors are per-task
-drivers. Audio drivers reuse <code>Translator</code> search: <code>audio_predictor.py</code> handles
-Whisper&#x27;s timestamp seeking and <code>transcription.py</code> decodes prompted chunks
-and rejoins them per recording. <code>audio_settings.py</code> resolves each request
-from the configured defaults and passes only supported search options to
-the generic predictor. <code>audio_timestamps.py</code> validates timestamp requests
-and serializes captions in absolute recording seconds. Segment
-selection and word alignment are separate: Whisper uses timestamp tokens
-and cross-attention DTW. <code>alignment/cohere.py</code> maps generated or supplied
-text to labels and uses <code>alignment/ctc.py</code> to find CTC paths and optionally
-refine word boundaries. <code>InferenceEnginePY.align_audio()</code> delegates reference
-alignment to the predictor: it stops the encoder at the last requested
-alignment layer and aligns one transcript across chunks without decoding.
+drivers. Two audio drivers reuse <code>Translator</code> search: <code>audio_predictor.py</code> handles
+Whisper&#x27;s timestamp seeking; <code>transcription.py</code> decodes Cohere&#x27;s prompted
+chunks and rejoins them per recording. Both can use a speech detector,
+loaded once per predictor on first use. <code>chunk_skip</code> skips silent windows
+on Whisper&#x27;s seek grid or filters Cohere&#x27;s energy-based chunks. <code>segment</code>
+groups speech spans with <code>audio_chunking.py</code> up to each model&#x27;s chunk limit,
+preserving internal gaps and absolute sample offsets.
+<code>audio_settings.py</code> resolves each request from the configured defaults and
+passes only supported search options to the generic predictor. <code>audio_timestamps.py</code>
+validates timestamp requests and serializes captions in absolute recording
+seconds. Segment selection and word alignment are separate: Whisper uses
+timestamp tokens or speech spans for segments. <code>alignment/whisper.py</code> uses
+cross-attention DTW for words, excluding encoder padding before smoothing
+VAD windows. It retains trailing punctuation in word text without assigning
+the punctuation&#x27;s duration to speech. In <code>segment</code> mode, <code>alignment/vad.py</code>
+trims word edges in pauses using the original, unmerged speech spans.
+<code>alignment/cohere.py</code> maps generated or supplied text to labels and
+uses <code>alignment/ctc.py</code> to find CTC paths and optionally
+refine word boundaries. <code>wav2vec2.py</code> uses greedy CTC decoding.
+<code>InferenceEnginePY.align_audio()</code> times a supplied transcript using the
+configured aligner or the model&#x27;s native aligner, without transcription or VAD.
 Aligners convert frames to absolute time; the formatter never shifts timestamps.
 <code>continuous*.py</code> are the continuous-batching
 runners; <code>streamer.py</code> pushes tokens out while decoding.</p>
@@ -374,7 +406,7 @@ the modules on disk. Name and help live in the manifest rather than on the
 class because importing a command module costs seconds, and <code>main.py</code> imports
 only the selected one — that is what keeps <code>eole --help</code> free of torch. <code>run/</code>
 holds the four user-facing verbs (<code>train</code>, <code>predict</code>, <code>build_vocab</code>, <code>serve</code>);
-<code>convert/</code> holds the HF/GGUF/COMET/MetricX checkpoint converters; <code>model/</code> holds
+<code>convert/</code> holds the HF/GGUF/COMET/MetricX/Silero checkpoint converters; <code>model/</code> holds
 checkpoint utilities; <code>tools/</code> holds standalone evaluation scripts. <strong>Note:</strong>
 despite the name, <code>bin/convert/</code> and <code>bin/tools/</code> also contain reusable library
 code — see the deviations.</p>
@@ -392,6 +424,12 @@ shallower than they look — <code>Path(__file__).parents[1]</code> is the repos
 <code>parallel.py</code> starts ranks and coordinates collective decisions.
 <code>worker.py</code> prepares each process, its model, optimizer and iterators.
 <code>trainer.py</code> owns the loop and gradient synchronization.
+<code>earlystopping.py</code> tracks patience and looks up metric direction in the scorer registry.
+<code>loss.py</code> computes supervised losses and batch statistics.
+<code>validation.py</code> builds validation predictors and collects predictions and
+references for training metrics.
+<code>optimizers.py</code> builds optimizers and manages learning-rate schedules and AMP scaling.
+<code>muon.py</code> supplies compensated Muon updates for pure FP16 and BF16 training.
 <code>trainer_rl.py</code> extends the loop for REINFORCE and <code>comet.py</code> fits a
 COMET scoring head. The original <code>eole.trainer</code> import remains available.</p>
 <p>Root modules
@@ -563,13 +601,11 @@ which re-serialises them in OpenAI (or Anthropic, or Responses) shape.</li>
 <h2 class="anchor anchorTargetStickyNavbar_Vzrq" id="known-deviations-from-the-layering">Known deviations from the layering<a href="#known-deviations-from-the-layering" class="hash-link" aria-label="Direct link to Known deviations from the layering" title="Direct link to Known deviations from the layering" translate="no">​</a></h2>
 <p>These are real today. Listing them keeps the rest of this page trustworthy.</p>
 <ul>
-<li class=""><code>utils/</code> imports <code>predict/</code> (via <code>generate_utils.py</code>,
-<code>scoring_utils.py</code> and others), so <code>utils/</code> is not a leaf. Expect import cycles
-if you add to it.</li>
 <li class=""><code>decoders/ensemble.py</code> contains <code>EnsembleModel</code>, which is a <em>model</em>, not a
 decoder, and is not reachable from <code>str2dec</code>.</li>
 <li class=""><code>modules/legacy/</code> is not uniformly legacy: <code>stacked_rnn.py</code> backs the default
-RNN path and <code>sparse_activations.py</code> is used by live attention code.</li>
+RNN path, <code>cnn_factory.py</code> provides blocks for the CNN encoder and decoder,
+and <code>sparse_activations.py</code> is used by live attention code.</li>
 <li class=""><code>ops/__init__.py</code> resolves one name across several implementations at import
 time, and <code>_CPP_OPS_AVAILABLE</code> means &quot;extension imported <strong>and</strong> CUDA present&quot;.</li>
 </ul>
