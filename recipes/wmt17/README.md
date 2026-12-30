@@ -22,7 +22,8 @@ per matrix element. AMP and FP32 training use native PyTorch Muon. The
 auxiliary AdamW updates stay unchanged.
 
 To run an AdamW baseline from scratch, set `training.optim` to `adamw`.
-See the [30K-step Muon and AdamW comparison](muon.md) for validation and test results.
+See the [50K comparison](#adamw-and-muon-at-50k-steps) below. The earlier
+[30K experiments](muon.md) used different data preparation and validation splits.
 
 ## Run the small example on CPU
 
@@ -106,11 +107,12 @@ pipeline and are too few to measure translation quality.
 The full run needs a BF16-capable NVIDIA GPU and several GB for data plus
 checkpoint storage. It uses the [WMT17 preprocessed parallel data](https://www.statmt.org/wmt17/translation-task.html).
 The preparation script downloads English and German training text and the
-development archive over HTTPS. It sets aside Newstest2014 and Newstest2015 for
+development archive over HTTPS. It sets aside Newstest2014 for
 validation and Newstest2016 for testing. It learns 32,000 shared BPE merges from
 the training text.
-It then shuffles all sentence pairs once with seed 1234, keeping the two
-languages aligned. Training uses four workers and fixed buckets of 262,144
+After building the vocabulary, run the shuffle command **once**. It applies
+the same permutation to both languages with seed 1234. Training uses four
+workers and fixed buckets of 262,144
 examples. Reuse the prepared files to keep the same global order.
 
 ```bash
@@ -118,6 +120,7 @@ export WMT17_RUN="$PWD/runs/wmt17-full"
 export EOLE_TORCH_COMPILE=0
 bash recipes/wmt17/prepare_wmt_ende_data.sh
 eole build_vocab -c recipes/wmt17/wmt17_ende_bpe.yaml --n_sample -1 --num_threads 4
+python recipes/wmt17/shuffle_pairs.py "$WMT17_RUN"
 eole train -c recipes/wmt17/wmt17_ende_bpe.yaml
 ```
 
@@ -130,7 +133,30 @@ if you need to limit disk usage. If VRAM is limited, reduce
 `training.batch_size` and adjust `training.accum_count` to change how many
 microbatches contribute to each optimizer update.
 
-Evaluate a saved checkpoint on the test set:
+### Resume an indexed run
+
+The full recipe enables `training.indexed_dataset`. For example, to continue
+from a completed 40K checkpoint, set the following fields in the same YAML
+and rerun the training command. Keep the original data files and worker count.
+Use a fresh output directory if later checkpoints already exist.
+
+```yaml
+training:
+    train_from: "${WMT17_RUN}/model/step_40000"
+    resume_mode: exact
+    reset_optim: none
+```
+
+Each worker seeks to the start of its saved bucket, repeats the same shuffle
+and skips the minibatches already consumed. Prefetch does not advance the
+saved position. One training process can use zero or more data workers.
+Changing their number changes the shards. This mode supports one local
+parallel training corpus with deterministic BPE and length filtering or
+plain text. It checks input hashes on startup. Older checkpoints without
+cursors still require the default `resume_mode: restart`, which begins data
+iteration again. GPU kernels can still introduce numerical differences.
+
+### Evaluate a saved checkpoint
 
 ```bash
 eole predict --model_path "$WMT17_RUN/model/step_50000" \
@@ -144,6 +170,45 @@ The release supplies tokenized, truecased text. The scoring commands use
 `--tokenize none` to match that preprocessing. Save SacreBLEU's signature with
 the score and use validation data when tuning settings. The paper's published
 scores use a different test set.
+
+## AdamW and Muon at 50K steps
+
+Both runs used the same 5,852,458 shuffled sentence pairs, vocabulary and seed
+(1234) on an RTX 5090. The full recipe defaults to Muon with Kahan compensation.
+For the baseline, install `torch-optimi` and set `training.optim: adamw`.
+Optimi also used Kahan compensation in this pure BF16 run. Both used
+`use_amp: false`, LayerNorm epsilon 1e-5, a Noam multiplier of 2, 4,000 warmup
+steps, 5,000-token microbatches and 10 accumulation steps. The runs used four
+workers, prefetch factor 400 and fixed 262,144-example buckets.
+
+The table reports every other 5K checkpoint. Newstest2014 (3,003 pairs) is
+the validation set for BLEU, perplexity and token accuracy. Newstest2016
+(2,999 pairs) uses the beam-5 command above and case-sensitive SacreBLEU
+2.6.0 with `tok:none`. Scores are for individual checkpoints from one seed.
+
+| Step | Optimizer | BLEU 2014 | BLEU 2016 | Validation PPL | Validation accuracy (%) |
+| ---: | :--- | ---: | ---: | ---: | ---: |
+| 10K | AdamW | 25.72 | 32.48 | 15.99 | 68.06 |
+| 10K | Muon + Kahan | 26.22 | 32.77 | 15.49 | 68.63 |
+| 20K | AdamW | 27.34 | 33.76 | 14.16 | 70.18 |
+| 20K | Muon + Kahan | 28.30 | 34.10 | 13.79 | 70.71 |
+| 30K | AdamW | 28.10 | 34.12 | 13.42 | 71.02 |
+| 30K | Muon + Kahan | 28.60 | 35.05 | 13.18 | 71.49 |
+| 40K | AdamW | 28.56 | 34.62 | 13.10 | 71.53 |
+| 40K | Muon + Kahan | 29.00 | 34.91 | 12.93 | 71.80 |
+| 50K | AdamW | 28.79 | 34.76 | 12.84 | 71.81 |
+| 50K | Muon + Kahan | 29.36 | 35.00 | 12.71 | 72.18 |
+
+Muon led at each reported step. At 50K the gains were 0.57 validation BLEU
+and 0.24 test BLEU. Validation BLEU kept improving after 30K, while the
+highest reported Muon test score was 35.05 at 30K.
+
+The Muon run stopped after step 47,100. These experiments predate indexed
+checkpoints. For the 50K row we restored the 45K checkpoint and replayed
+450,000 minibatches on CPU to recover the data position. All 450 logged
+sentence counts and nine corpus indices matched. A separate continuation
+that restarted the dataset at the beginning scored 29.48 and 34.95 BLEU,
+with validation perplexity 12.72 and accuracy 72.26%.
 
 The older [WMT17 settings and results](https://github.com/eole-nlp/eole/tree/282528e25acbb2dacdd0ee1a8e319d88f06a0798/recipes/wmt17)
 and WMT22 prompting experiments remain available in Git history.

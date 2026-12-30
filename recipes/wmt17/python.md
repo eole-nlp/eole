@@ -50,6 +50,10 @@ The saver refuses to overwrite an existing step.
   Use `train()` for a recipe that already specifies fine-tuning or optimizer
   reset options. Use `resume()` with a native training checkpoint containing
   optimizer state. Keep the same tensor-parallel layout when resuming.
+  For the full single-GPU recipe, use `pipeline.resume(checkpoint, mode="exact")`
+  to [restore indexed data positions](README.md#resume-an-indexed-run). Keep
+  the same number of loader workers. The smoke recipe defaults to restarting
+  data iteration.
 - The CLI handles `n_sample` exports. COMET training supports one process and
   exports a selected model without a resumable optimizer checkpoint.
 

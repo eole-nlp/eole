@@ -1,5 +1,6 @@
 """Globally shuffle aligned training lines once, preserving their bytes."""
 
+import argparse
 import random
 from pathlib import Path
 
@@ -28,4 +29,6 @@ def shuffle_pairs(directory: Path, seed: int = 1234) -> None:
 
 
 if __name__ == "__main__":
-    shuffle_pairs(Path.cwd())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    shuffle_pairs(parser.parse_args().directory)
