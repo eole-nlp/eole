@@ -191,18 +191,25 @@ the validation set for BLEU, perplexity and token accuracy. Newstest2016
 (2,999 pairs) uses the beam-5 command above and case-sensitive SacreBLEU
 2.6.0 with `tok:none`. Scores are for individual checkpoints from one seed.
 
-| Step | Optimizer | BLEU 2014 | BLEU 2016 | Validation PPL | Validation accuracy (%) |
-| ---: | :--- | ---: | ---: | ---: | ---: |
-| 10K | AdamW | 25.72 | 32.48 | 15.99 | 68.06 |
-| 10K | Muon + Kahan | 26.22 | 32.77 | 15.49 | 68.63 |
-| 20K | AdamW | 27.34 | 33.76 | 14.16 | 70.18 |
-| 20K | Muon + Kahan | 28.30 | 34.10 | 13.79 | 70.71 |
-| 30K | AdamW | 28.10 | 34.12 | 13.42 | 71.02 |
-| 30K | Muon + Kahan | 28.60 | 35.05 | 13.18 | 71.49 |
-| 40K | AdamW | 28.56 | 34.62 | 13.10 | 71.53 |
-| 40K | Muon + Kahan | 29.00 | 34.91 | 12.93 | 71.80 |
-| 50K | AdamW | 28.79 | 34.76 | 12.84 | 71.81 |
-| 50K | Muon + Kahan | 29.36 | 35.00 | 12.71 | 72.18 |
+For both sets we scored beam-5 translations using native Eole FP16 checkpoints.
+[COMETKiwi23-XL](https://huggingface.co/eole-nlp/wmt23-cometkiwi-da-xl-eole-fp16)
+uses the English source and German translation.
+[XCOMET-XXL](https://huggingface.co/eole-nlp/xcomet-xxl-eole-fp16)
+also uses the German reference. We applied Moses detokenization to all
+three inputs and averaged the sentence scores. Higher is better for both.
+
+| Step | Optimizer | BLEU 2014 | Validation PPL | Validation accuracy (%) | BLEU 2016 | COMETKiwi23-XL 2016 | XCOMET-XXL 2016 |
+| ---: | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10K | AdamW | 25.72 | 15.99 | 68.06 | 32.48 | 0.6210 | 0.8849 |
+| 10K | Muon + Kahan | 26.22 | 15.49 | 68.63 | 32.77 | 0.6323 | 0.8919 |
+| 20K | AdamW | 27.34 | 14.16 | 70.18 | 33.76 | 0.6526 | 0.9028 |
+| 20K | Muon + Kahan | 28.30 | 13.79 | 70.71 | 34.10 | 0.6626 | 0.9060 |
+| 30K | AdamW | 28.10 | 13.42 | 71.02 | 34.12 | 0.6592 | 0.9066 |
+| 30K | Muon + Kahan | 28.60 | 13.18 | 71.49 | 35.05 | 0.6762 | 0.9150 |
+| 40K | AdamW | 28.56 | 13.10 | 71.53 | 34.62 | 0.6706 | 0.9128 |
+| 40K | Muon + Kahan | 29.00 | 12.93 | 71.80 | 34.91 | 0.6784 | 0.9148 |
+| 50K | AdamW | 28.79 | 12.84 | 71.81 | 34.76 | 0.6787 | 0.9175 |
+| 50K | Muon + Kahan | 29.36 | 12.71 | 72.18 | 35.00 | 0.6828 | 0.9187 |
 
 Muon led at each reported step. At 50K the gains were 0.57 validation BLEU
 and 0.24 test BLEU. Validation BLEU kept improving after 30K, while the
@@ -214,6 +221,25 @@ checkpoints. For the 50K row we restored the 45K checkpoint and replayed
 sentence counts and nine corpus indices matched. A separate continuation
 that restarted the dataset at the beginning scored 29.48 and 34.95 BLEU,
 with validation perplexity 12.72 and accuracy 72.26%.
+
+### Newstest2014 with beam search
+
+The original validation log retained BLEU but no translations. We decoded
+the same checkpoints again with beam 5 and 4,096-token batches. The BLEU
+scores below use the same translations as the two neural metrics.
+
+| Step | Optimizer | BLEU 2014 (beam 5) | COMETKiwi23-XL 2014 | XCOMET-XXL 2014 |
+| ---: | :--- | ---: | ---: | ---: |
+| 10K | AdamW | 25.86 | 0.6347 | 0.8891 |
+| 10K | Muon + Kahan | 26.50 | 0.6494 | 0.8965 |
+| 20K | AdamW | 27.33 | 0.6684 | 0.9071 |
+| 20K | Muon + Kahan | 28.09 | 0.6815 | 0.9122 |
+| 30K | AdamW | 28.20 | 0.6782 | 0.9133 |
+| 30K | Muon + Kahan | 28.89 | 0.6950 | 0.9200 |
+| 40K | AdamW | 28.59 | 0.6869 | 0.9172 |
+| 40K | Muon + Kahan | 28.96 | 0.6959 | 0.9226 |
+| 50K | AdamW | 28.78 | 0.6937 | 0.9231 |
+| 50K | Muon + Kahan | 29.38 | 0.7052 | 0.9260 |
 
 The older [WMT17 settings and results](https://github.com/eole-nlp/eole/tree/282528e25acbb2dacdd0ee1a8e319d88f06a0798/recipes/wmt17)
 and WMT22 prompting experiments remain available in Git history.
