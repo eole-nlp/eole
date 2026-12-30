@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.5
 
 ### Upgrading from 0.7.4
 
@@ -18,7 +18,8 @@
   [indexed local text](recipes/wmt17/README.md#resume-an-indexed-run).
   A single training rank can use any fixed number of loader workers with one
   line-based parallel or decoder-only corpus. Older unindexed checkpoints
-  restart data iteration. Use `resume_mode: restart` to force this behavior. For [packed pretraining](recipes/fineweb-edu-and-more/README.md),
+  restart data iteration. Use `resume_mode: restart` to force this behavior.
+  For [packed pretraining](recipes/fineweb-edu-and-more/README.md),
   keep the old `step_N.stream.json` beside its step directory. New checkpoints
   store versioned `recovery.json` inside the directory. Keep it private because
   it can contain buffered training tokens.
@@ -37,14 +38,18 @@
 
 ### Training and recovery
 
-- For supported single-worker runs, use `pipeline.resume(path, mode="exact")`
+- For indexed text, keep the same worker count. Each worker resumes from
+  its saved bucket and skips consumed minibatches. Prefetched batches do
+  not advance the saved position.
+- To require exact recovery on supported runs, use `pipeline.resume(path, mode="exact")`
   or set `training.train_from` to the step directory with `reset_optim: none`
   and `resume_mode: exact` under `training`. Keep inputs, tokenizer, model
   settings and hardware unchanged. Exact recovery requires deterministic
   kernels and excludes unindexed dynamic iterators, separate rollout replicas,
   LoRA and weight averaging.
 - For [decoder SFT, REINFORCE and GRPO](recipes/rl/README.md#exact-recovery-for-decoder-conversations),
-  enable `training.rl_ordered_stream: true` from the start. Use local JSONL,
+  use a single training worker and enable `training.rl_ordered_stream: true`
+  from the start. Use local JSONL,
   sentence batches and only `sft_tokenize`. For GRPO, save at collection
   boundaries by choosing a save interval divisible by `rl_updates_per_group`.
   Keep a boundary checkpoint if the final step falls mid-collection.
@@ -67,6 +72,15 @@
   Supply structured messages ending in a user turn. Hugging Face chat
   templates handle generation blocks and default tool selection. Decoder
   training and evaluation also check token IDs and reward context limits.
+- [Wav2Vec2](recipes/wav2vec2/README.md) supports speech feature extraction,
+  greedy CTC transcription, word timestamps and forced alignment. Set
+  [`alignment.model_path`](recipes/whisper/README.md#choose-a-separate-word-aligner)
+  to time words with a separate model while keeping Whisper's transcript.
+- [Fine-tune Cohere Transcribe 2 and Nano](recipes/cohere_asr_v2/README.md#fine-tune-on-paired-audio-and-text)
+  on paired audio and text. Training excludes prompt tokens from the loss
+  and supports validation by word error rate.
+- [Dictate in Chat and Translate](recipes/ui/README.md#dictation-in-chat-and-translate)
+  with a local speech model. Open the UI on localhost or HTTPS to use the microphone.
 - [Whisper](recipes/whisper/README.md) and [Cohere Transcribe](recipes/cohere_asr_v2/README.md)
   support [Silero voice activity detection](recipes/silero_vad/README.md).
   Set `vad.model_path` to a converted checkpoint directory or Hub ID.
@@ -77,6 +91,12 @@
   distinguishes access, revision, download and cache failures. Check the
   reported ID and revision before retrying. Silero, COMET and MetricX reject
   incompatible architectures before downloading weights.
+
+### Benchmarks
+
+- Compare [Muon and AdamW on WMT17](recipes/wmt17/muon.md) after 50,000 steps.
+- The [COMET-26 results](recipes/scoring/comet26/RESULTS.md) now include a
+  WMT22 reproduction, WMT26 model selection and MetricX benchmarks.
 
 ### Python imports and release checks
 
@@ -89,7 +109,7 @@
   configured GPU jobs. The installed CUDA wheel test covers Marlin, FLA
   and a short SFT run.
 
-[Changes since 0.7.4](https://github.com/eole-nlp/eole/compare/0.7.4...main)
+[Full changelog](https://github.com/eole-nlp/eole/compare/0.7.4...0.7.5)
 
 ## 0.7.4
 
