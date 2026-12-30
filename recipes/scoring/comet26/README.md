@@ -99,3 +99,78 @@ Reproducing the benchmark requires the release input versions and is
 subject to GPU numerical differences. See the [benchmark manifest](benchmark-manifest.json)
 for row counts and input hashes. Use [native Eole scoring](../comet_native/README.md)
 to run the exported checkpoint.
+
+## Reproduce the extended evaluation
+
+Run [evaluate.py](evaluate.py) from this directory with Eole installed.
+Scoring uses local model directories. Reporting uses NumPy, pandas and SciPy
+on CPU and can be repeated without loading any weights.
+
+### Save predictions
+
+Use the prepared data and converted base above. The adapted directory can be
+the training output or a downloaded [COMET26 release](https://huggingface.co/collections/eole-nlp/eole-comet).
+Pair each adapted model with the **exact original checkpoint** used to train it.
+The script loads the adapted model once and evaluates the original estimator
+from the base safetensors file on the same frozen features.
+
+```bash
+python -m pip install pandas scipy
+export RUN=/path/to/new-evaluation
+export WMT22=/path/to/mt-metrics-eval-v2/wmt22
+python evaluate.py score --name xcomet26-xl \
+  --base "$COMET_BASE" --adapted "$COMET_OUT/selected" \
+  --data "$COMET_DATA" --wmt22 "$WMT22" --splits news software paper \
+  --output "$RUN/predictions"
+```
+
+The optional `paper` split reads WMT22 MQM news from the
+[archive](https://data.statmt.org/wmt26/mt-metrics-eval-v2.tgz). Omit
+`--wmt22` and `--splits` for WMT26 only. Repeat the command with the
+corresponding base and adapted directories for each model. The reported
+FP16 runs used these names and batch sizes.
+
+| --name | --batch-size | Modes |
+|---|---:|---|
+| wmt26-cometkiwi | 24 | QE |
+| wmt26-cometkiwi-xl | 16 | QE |
+| wmt26-cometkiwi-xxl | 4 | QE |
+| xcomet26-xl | 16 | QE and reference |
+| xcomet26-xxl | 16 | QE and reference |
+
+For the FP32 baseline use the local [MetricX conversion](https://huggingface.co/eole-nlp/metricx-24-hybrid-large-v2p6-eole/tree/64f0e8e48ff3bc9b00220b353652c226ae363b42).
+Both modes are scored. Raw errors are negated so higher scores always win.
+
+```bash
+python evaluate.py score --metricx /path/to/metricx-24-hybrid-large-v2p6-eole \
+  --data "$COMET_DATA" --batch-size 16 --output "$RUN/predictions"
+```
+
+Predictions use `MODEL.SPLIT.MODE.jsonl`. Repeating a run replaces its
+matching files. Keep this directory outside the repository as it contains
+translation text and human ratings. Use a fresh directory for different
+data versions. The default device is `cuda:0`.
+
+### Generate tables
+
+```bash
+python evaluate.py report "$RUN"/predictions/*.jsonl --output "$RUN/tables"
+```
+
+The command aggregates all supplied runs and writes the applicable
+[extended results](RESULTS.md#extended-evaluation) CSVs. It uses seed 26
+per run and 1,000 paired source bootstrap draws for segment metrics and
+2,000 for winner scores. Use `--draws 0` for point estimates only.
+Constant scores produce undefined correlations. The macro average retains
+undefined values instead of dropping directions.
+
+- `results.csv`, `winners.csv` and `diagnostics.csv` contain COMET metrics,
+  selections and reference-mode XCOMET Pearson diagnostics.
+- `metricx-qe.csv` and `metricx-ref.csv` contain MetricX results.
+- `paper.csv` compares the original XCOMET and span scores with Table 1
+  when the named XCOMET runs include WMT22 references.
+- Add `--wmt22 "$WMT22"` to **report** for `controls.csv` from archived scores.
+  Add `--releases /path/to/models` for `holdouts.csv` when each supplied
+  COMET model has `/path/to/models/MODEL-eole-fp16/evaluation.json`.
+- The WMT19 upstream speed and parity measurements use the separate
+  [scoring benchmark](../../../benchmarks/scoring/README.md).
