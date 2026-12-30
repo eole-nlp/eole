@@ -123,6 +123,14 @@ class RerankingConfig(Config):
     output_jsonl: str | None = Field(default=None, description="Write all candidates with original ranks and scores.")
 
 
+class AlignmentConfig(Config):
+    """Optional reference aligner, independent of the transcription model."""
+
+    model_path: str = Field(
+        min_length=1, description="Local converted Eole checkpoint with reference alignment support."
+    )
+
+
 class VADConfig(VADInferenceConfig):
     """Voice activity detector and speech boundary settings."""
 
@@ -188,6 +196,9 @@ class PredictConfig(
     vad: VADConfig | None = Field(
         default=None, description="VAD model directory, Hugging Face model ID or JSON configuration."
     )
+    alignment: AlignmentConfig | None = Field(
+        default=None, description="Local speech aligner directory or JSON configuration. Omit for native word timing."
+    )
     reranking: RerankingConfig | None = Field(default=None, description="Quality estimation for file predictions.")
     src: str = Field(description="Source file to decode (one line per sequence).")
     tgt: str | None = Field(
@@ -220,6 +231,16 @@ class PredictConfig(
         value = value.strip()
         if value.startswith("{"):
             return VADConfig.model_validate_json(value)
+        return {"model_path": value}
+
+    @field_validator("alignment", mode="before")
+    @classmethod
+    def _parse_alignment(cls, value):
+        if not isinstance(value, str):
+            return value
+        value = value.strip()
+        if value.startswith("{"):
+            return AlignmentConfig.model_validate_json(value)
         return {"model_path": value}
 
     @field_validator("share_vocab", mode="before")
@@ -259,6 +280,15 @@ class PredictConfig(
             raise ValueError(
                 "Voice activity detection requires Whisper or Cohere Transcribe with engine=eole and data_type=audio."
             )
+        if self.alignment is not None:
+            if (
+                self.engine != "eole"
+                or self.data_type != "audio"
+                or (self.model and getattr(self.model.encoder, "data_type", None) != "audio")
+            ):
+                raise ValueError("alignment requires a speech model with engine=eole and data_type=audio.")
+            if self.task == "translate" and self.timestamps in ("word", "both"):
+                raise ValueError("External alignment cannot align translated text to source audio.")
         if self.reranking:
             if self.reranking.return_n_best > self.n_best:
                 raise ValueError("reranking.return_n_best exceeds n_best")
@@ -369,9 +399,9 @@ class PredictConfig(
         for key in ("bos_token", "eos_token"):
             if key in config_dict and key not in self.model_fields_set:
                 update_dict[key] = config_dict[key]
-        # Only the operator may select or enable a speech detector.
+        # Only the operator may select auxiliary speech models.
         for key, value in (config_dict.get("inference") or {}).items():
-            if key not in self.model_fields_set and key not in ("vad", "vad_mode"):
+            if key not in self.model_fields_set and key not in ("vad", "vad_mode", "alignment"):
                 update_dict[key] = value
         self.update(**update_dict)
 

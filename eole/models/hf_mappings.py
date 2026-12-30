@@ -7,6 +7,7 @@ from eole.config.models import (
     TransformerLMModelConfig,
     VisionTransformerLMModelConfig,
     WhisperModelConfig,
+    Wav2Vec2ModelConfig,
     CohereASRV2ModelConfig,
 )
 from eole.config import recursive_update_dict
@@ -968,6 +969,98 @@ MODEL_OVERRIDES["WhisperForConditionalGeneration"] = {
         ".post_attention_layernorm.": ".final_layer_norm.",
     },
     "config_from_hf": _whisper_config_from_hf,
+}
+
+
+def _wav2vec2_config_from_hf(top, text, vis):
+    if (
+        top.get("feat_extract_norm", "group") != "group"
+        or top.get("do_stable_layer_norm")
+        or top.get("add_adapter")
+        or top.get("conv_bias")
+        or top.get("feat_extract_activation", "gelu") != "gelu"
+        or top.get("hidden_act", "gelu") != "gelu"
+    ):
+        raise ValueError("Expected Wav2Vec2 Base with group norm, bias-free features, GELU and no adapters.")
+    return {
+        "ctc_vocab_size": top["vocab_size"],
+        "left_pad": False,
+        "add_qkvbias": True,
+        "add_final_linear_bias": True,
+        "add_ffnbias": True,
+        "embeddings": {"position_encoding_type": None},
+        "encoder": {
+            "hidden_size": top["hidden_size"],
+            "layers": top["num_hidden_layers"],
+            "heads": top["num_attention_heads"],
+            "conv_dim": top["conv_dim"],
+            "conv_kernel": top["conv_kernel"],
+            "conv_stride": top["conv_stride"],
+            "pos_kernel": top["num_conv_pos_embeddings"],
+            "pos_groups": top["num_conv_pos_embedding_groups"],
+        },
+    }
+
+
+def _wav2vec2_processor_from_hf(model_config, processor):
+    if processor.get("feature_size", 1) != 1:
+        raise ValueError("Wav2Vec2 requires mono waveforms.")
+    return {
+        "encoder": {
+            **model_config["encoder"],
+            "sample_rate": processor["sampling_rate"],
+            "normalize": processor.get("do_normalize", True),
+        }
+    }
+
+
+def _wav2vec2_keys(mappings, keys):
+    prefix = "wav2vec2.encoder.pos_conv_embed.conv."
+    resolved = dict(mappings)
+    for i, suffix in enumerate(("weight_g", "weight_v")):
+        name = f"parametrizations.weight.original{i}"
+        source = prefix + suffix if prefix + suffix in keys else prefix + name
+        if source not in keys:
+            raise ValueError(f"Missing Wav2Vec2 positional convolution tensor: {source}")
+        resolved["encoder.position." + name] = source
+    return resolved
+
+
+def _wav2vec2_weights(model_config):
+    for i in range(len(model_config["encoder"]["conv_dim"])):
+        yield f"encoder.convolutions.{i}.weight", f"wav2vec2.feature_extractor.conv_layers.{i}.conv.weight"
+    yield "encoder.position.bias", "wav2vec2.encoder.pos_conv_embed.conv.bias"
+    for target, source in (
+        ("encoder.feature_norm", "wav2vec2.feature_extractor.conv_layers.0.layer_norm"),
+        ("encoder.projection_norm", "wav2vec2.feature_projection.layer_norm"),
+        ("encoder.projection", "wav2vec2.feature_projection.projection"),
+        ("encoder.layer_norm", "wav2vec2.encoder.layer_norm"),
+        ("ctc_head", "lm_head"),
+    ):
+        for param in ("weight", "bias"):
+            yield f"{target}.{param}", f"{source}.{param}"
+
+
+MODEL_OVERRIDES["Wav2Vec2ForCTC"] = {
+    "decoder_layer_prefix": None,
+    "generator.weight": None,
+    "encoder_layer_prefix": "wav2vec2.encoder.layers.",
+    "encoder": {
+        ".self_attn.linear_query.": ".attention.q_proj.",
+        ".self_attn.linear_keys.": ".attention.k_proj.",
+        ".self_attn.linear_values.": ".attention.v_proj.",
+        ".self_attn.final_linear.": ".attention.out_proj.",
+        ".attention_layer_norm.": ".layer_norm.",
+        ".output_layer_norm.": ".final_layer_norm.",
+        ".mlp.gate_up_proj.": ".feed_forward.intermediate_dense.",
+        ".mlp.down_proj.": ".feed_forward.output_dense.",
+    },
+    "unsupported_weight_prefixes": {"wav2vec2.masked_spec_embed": "training-only SpecAugment mask"},
+    "resolve_keys": _wav2vec2_keys,
+    "config_from_hf": _wav2vec2_config_from_hf,
+    "processor_from_hf": _wav2vec2_processor_from_hf,
+    "extra_weights": _wav2vec2_weights,
+    "generation_from_hf": lambda settings: {"beam_size": 1, "data_type": "audio"},
 }
 
 
@@ -1993,6 +2086,7 @@ LN_TABLE = defaultdict(
         "Gemma3ForCausalLM": "gemma-rms",
         "M2M100ForConditionalGeneration": "standard",
         "WhisperForConditionalGeneration": "standard",
+        "Wav2Vec2ForCTC": "standard",
         "Gemma3ForConditionalGeneration": "gemma-rms",
         "Gemma4ForCausalLM": "rms",
         "Gemma4ForConditionalGeneration": "rms",
@@ -2018,6 +2112,7 @@ ACT_TABLE = defaultdict(
         "Gemma4ForConditionalGeneration": "gated-gelu-tanh",
         "M2M100ForConditionalGeneration": "relu",
         "WhisperForConditionalGeneration": "gelu",
+        "Wav2Vec2ForCTC": "gelu",
     },
 )
 
@@ -2033,6 +2128,7 @@ ARCH_TABLE = defaultdict(
         "Gemma4ForConditionalGeneration": VisionTransformerLMModelConfig,
         "M2M100ForConditionalGeneration": TransformerModelConfig,
         "WhisperForConditionalGeneration": WhisperModelConfig,
+        "Wav2Vec2ForCTC": Wav2Vec2ModelConfig,
         "CohereAsrV2ForConditionalGeneration": CohereASRV2ModelConfig,
         "DeepseekOCRForCausalLM": VisionTransformerLMModelConfig,
         "HunYuanVLForConditionalGeneration": VisionTransformerLMModelConfig,
@@ -2042,8 +2138,11 @@ ARCH_TABLE = defaultdict(
     },
 )
 
+# Compute dtype when neither the caller nor the checkpoint specifies one.
+DTYPE_TABLE = defaultdict(lambda: "fp16", {"Wav2Vec2ForCTC": "fp32"})
+
 # Default tokenization transform
-TOK_TABLE = defaultdict(lambda: "huggingface_tokenize")
+TOK_TABLE = defaultdict(lambda: "huggingface_tokenize", {"Wav2Vec2ForCTC": "ctc"})
 
 # These predictors use tokenizer.json directly, independently of the input transforms.
 HF_TOKENIZER_REQUIRED = {"CohereAsrV2ForConditionalGeneration"}

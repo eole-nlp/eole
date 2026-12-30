@@ -17,6 +17,7 @@ def get_model_class(model_config):
         EncoderModel,
         EncoderScoringModel,
         VisionEncoderDecoderModel,
+        Wav2Vec2Model,
     )
 
     if model_config is None:
@@ -31,6 +32,8 @@ def get_model_class(model_config):
         return EncoderScoringModel
     if architecture == "transformer_encoder_decoder_scorer":
         return EncoderDecoderScoringModel
+    if architecture == "wav2vec2":
+        return Wav2Vec2Model
     if model_config.decoder is None:
         return EncoderModel
     if model_config.encoder is None:

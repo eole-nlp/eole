@@ -175,14 +175,34 @@ Conversion includes the alignment heads and a separate alignment tokenizer.
 Reconvert older text-only checkpoints for word timing. `none` and `segment`
 skip alignment computation.
 
+To use another model for timing, set `alignment.model_path` in the prediction
+recipe. For example, keep Cohere's English transcription and time its words
+with [Wav2Vec2](../wav2vec2/README.md):
+
+```yaml
+model_path: ./nano
+src: audio.txt
+data_type: audio
+language: en
+timestamps: both
+alignment:
+  model_path: ./wav2vec2-en
+```
+
+The external aligner uses each original audio chunk, not padded features.
+It replaces native word timing and also handles `engine.align_audio()` when
+configured. Conversely, a converted Cohere checkpoint with its alignment
+heads and tokenizers can [time Whisper output](../whisper/README.md#choose-a-separate-word-aligner)
+without loading Cohere's decoder.
+
 ## Align an existing transcript
 
 Use `align_audio` to time a script or corrected transcript without running
 transcription. Pass one text for the entire recording, even when the audio
 spans several chunks. The text should match the speech in the original
 language: forced alignment finds timings, not whether the text is correct.
-`align_audio` always uses the full recording with energy-based chunking,
-even if VAD is enabled for transcription.
+`align_audio` always uses the full recording, even if VAD is enabled for
+transcription. Cohere's native aligner uses energy-based chunking.
 
 ```python
 from pathlib import Path

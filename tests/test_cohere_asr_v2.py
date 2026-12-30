@@ -489,6 +489,37 @@ def test_cohere_search_overrides_reset_and_invalid_requests_are_atomic(prompted)
     assert (p.max_length, p.top_k, p.temperature) == (511, 0, 1.0)
 
 
+def test_external_alignment_uses_original_cohere_clips_without_native_taps(tmp_path, monkeypatch):
+    p = _make_prompted(tmp_path, alignment="./ctc", vad="./vad", vad_mode="segment", language="en", timestamps="both")
+    p._detect_speech = Mock(return_value=[AudioChunk(100, 1700)])
+    audio = torch.arange(2400.0)
+    p.model.src_emb = None
+    p.model.encode_audio = Mock(return_value=(torch.ones(1, 2, 8), torch.tensor([2]), None))
+    p._run_encoder({"src": torch.zeros(1, 128, 11), "srclen": torch.tensor([10])})
+    assert not p.model.encode_audio.call_args.kwargs and p.aligner is None
+    p.predict_batch = Mock(return_value={"predictions": [[torch.tensor([*p._prefix[1:], 1])]], "scores": [[-0.5]]})
+    p.tokenizer = Mock()
+    p.tokenizer.decode_batch.return_value = ["hello"]
+    provider = Mock()
+    provider.align_audio.return_value = dict(
+        text="hello", words=[dict(text="hello", start=0, end=0.08)], unaligned_words=[], alignment_error=None
+    )
+    load = Mock(return_value=provider)
+    monkeypatch.setattr("eole.predict.alignment.providers.load_aligner", load)
+    with request_settings(p, dict(timestamps="segment")):
+        segments = json.loads(next(p._predict_waveforms([audio], False, None))[2][0])
+    load.assert_not_called()
+    with request_settings(p, dict(refine_word_timestamps=False)):
+        result = json.loads(next(p._predict_waveforms([audio], False, None))[2][0])
+    assert result["segments"] == segments and result["text"] == "hello"
+    assert result["words"] == [dict(text="hello", start=100 / 16000, end=1380 / 16000)]
+    torch.testing.assert_close(provider.align_audio.call_args.args[0], audio[100:1700])
+    assert provider.align_audio.call_args.kwargs == dict(language="en", refine_word_timestamps=False)
+    assert p.refine_word_timestamps
+    with pytest.raises(ValueError, match="engine"):
+        p.update_settings(alignment="./other")
+
+
 @pytest.mark.parametrize("refine", [True, False])
 def test_only_word_modes_capture_states_once_before_beam_search(refine):
     p = object.__new__(PromptedTranscriptionPredictor)

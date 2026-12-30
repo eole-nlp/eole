@@ -13,6 +13,7 @@ from eole.utils.logging import init_logger
 from eole.utils.misc import configure_cuda_backends
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe
 from eole.predict import build_predictor
+from eole.predict.alignment import SpeechAligner
 from eole.predict.inference import request_settings
 
 
@@ -222,7 +223,7 @@ class InferenceEnginePY(InferenceEngine):
         language: str | None = None,
         refine_word_timestamps: bool | None = None,
     ) -> dict:
-        """Time a supplied transcript without running the transcription decoder.
+        """Time a supplied transcript with the configured aligner or the model's own reference capability.
 
         Args:
             audio: File path or mono floating-point waveform at the model's sample rate.
@@ -236,15 +237,16 @@ class InferenceEnginePY(InferenceEngine):
 
         if self.config.world_size > 1 or self.continuous is not None:
             raise ValueError("Reference alignment requires a single-process, non-continuous engine.")
-        if not hasattr(self.predictor, "align_audio"):
+        aligner = getattr(self.predictor, "external_aligner", None) or self.predictor
+        if not isinstance(aligner, SpeechAligner):
             raise ValueError("This model does not support reference transcript alignment.")
         if not isinstance(text, str) or not text.strip():
             raise ValueError("Reference alignment requires a non-empty transcript.")
         if isinstance(audio, (str, os.PathLike)):
-            audio = load_audio(os.fspath(audio), sample_rate=self.predictor.sample_rate)
+            audio = load_audio(os.fspath(audio), sample_rate=aligner.sample_rate)
         if not isinstance(audio, torch.Tensor) or audio.ndim != 1 or not audio.is_floating_point():
             raise ValueError("Expected an audio path or a mono floating-point waveform.")
-        return self.predictor.align_audio(audio, text, language=language, refine_word_timestamps=refine_word_timestamps)
+        return aligner.align_audio(audio, text, language=language, refine_word_timestamps=refine_word_timestamps)
 
     def start_continuous(self, **options):
         if self.config.world_size > 1 or self.continuous is not None:

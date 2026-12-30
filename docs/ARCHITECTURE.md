@@ -205,8 +205,9 @@ streaming, CT2 and generation-time reranking still require one process.
   prefill in windows with the optional prefill cache. Those three are mixins, so
   their methods still read `self` exactly as they did inline.
   `encoders/vision.py` and `encoders/deepseek_sam.py` implement vision encoders.
-  `encoders/audio.py` (Whisper) and `encoders/conformer.py` (FastConformer)
-  implement `AudioEncoderBase`, which reports valid lengths after subsampling.
+  `encoders/audio.py` (Whisper), `encoders/conformer.py` (FastConformer) and
+  `encoders/wav2vec2.py` implement `AudioEncoderBase`, which reports valid lengths
+  after subsampling.
   `str2enc` and `str2dec` in the package `__init__.py` are the type → class
   tables used by the model builders.
 
@@ -275,7 +276,7 @@ streaming, CT2 and generation-time reranking still require one process.
   `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
   search; `prediction.py` holds the batched result type; `generator.py`,
   `translator.py`, `encoder.py` and the two scorer predictors are per-task
-  drivers. Audio drivers reuse `Translator` search: `audio_predictor.py` handles
+  drivers. Two audio drivers reuse `Translator` search: `audio_predictor.py` handles
   Whisper's timestamp seeking; `transcription.py` decodes Cohere's prompted
   chunks and rejoins them per recording. Both can use a speech detector,
   loaded once per predictor on first use. `chunk_skip` skips silent windows
@@ -293,10 +294,9 @@ streaming, CT2 and generation-time reranking still require one process.
   trims word edges in pauses using the original, unmerged speech spans.
   `alignment/cohere.py` maps generated or supplied text to labels and
   uses `alignment/ctc.py` to find CTC paths and optionally
-  refine word boundaries. `InferenceEnginePY.align_audio()` delegates reference
-  alignment to the predictor: it stops the encoder at the last requested
-  alignment layer and aligns one transcript across the full recording's
-  energy-based chunks without decoding or applying transcription VAD.
+  refine word boundaries. `wav2vec2.py` uses greedy CTC decoding.
+  `InferenceEnginePY.align_audio()` times a supplied transcript using the
+  configured aligner or the model's native aligner, without transcription or VAD.
   Aligners convert frames to absolute time; the formatter never shifts timestamps.
   `continuous*.py` are the continuous-batching
   runners; `streamer.py` pushes tokens out while decoding.

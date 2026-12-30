@@ -9,9 +9,10 @@ from unicodedata import category, east_asian_width
 import torch
 
 from eole.inputters.audio_chunking import build_audio_chunker, chunks_with_speech, merge_speech_chunks
-from eole.inputters.audio_utils import NormalizedLogMel, transcription_language, transcription_prompt
+from eole.inputters.audio_utils import NormalizedLogMel, transcription_prompt
 from eole.inputters.audio_vad import build_speech_detector
-from eole.predict.alignment.cohere import CohereWordAligner, is_han_or_kana
+from eole.predict.alignment import build_aligner
+from eole.predict.alignment.cohere import CohereAlignment, CohereWordAligner, is_han_or_kana
 from eole.predict.audio_settings import audio_defaults, audio_request, search_settings
 from eole.predict.audio_timestamps import format_transcription, wants_words
 from eole.predict.translator import Translator
@@ -54,6 +55,8 @@ def _extend_hypotheses(hypotheses, choices, n_best):
 class PromptedTranscriptionPredictor(Translator):
     """Decode independent, variable-length speech chunks with a structured prompt."""
 
+    external_aligner = None
+
     def __init__(self, model, vocabs, config, model_config, **kwargs):
         from tokenizers import Tokenizer
 
@@ -65,6 +68,7 @@ class PromptedTranscriptionPredictor(Translator):
         self.sample_rate = audio.sample_rate
         self.chunker = build_audio_chunker(audio)
         self.chunk_samples = round(audio.chunk_length * self.sample_rate)
+        self.external_aligner = build_aligner(config, self.sample_rate, self._dev)
         self._vad_config = config.vad
         self._detect_speech = build_speech_detector(config.vad, self.sample_rate, token=config.hf_token)
         self.max_length_ratio = 0
@@ -95,7 +99,7 @@ class PromptedTranscriptionPredictor(Translator):
         if not len(prefix) <= request.max_length <= self.model.decoder.kvcache_maxsize:
             raise ValueError("max_length must allow a full transcription prompt and fit within decoder capacity.")
         search = search_settings(request, self._tgt_vocab)
-        if wants_words(request.timestamps):
+        if wants_words(request.timestamps) and not self.external_aligner:
             self._word_aligner()
         super().update_settings(**search)
         self.language = request.language
@@ -118,28 +122,21 @@ class PromptedTranscriptionPredictor(Translator):
         gap = self._vad_config.max_merge_gap_ms * self.sample_rate // 1000
         return merge_speech_chunks(speech, self.chunk_samples, gap)
 
-    def align_audio(self, waveform, text, *, language, refine_word_timestamps):
+    def align_audio(self, waveform, text, *, language=None, refine_word_timestamps=None):
         """Project one chunk at a time, without decoding or changing transcription settings."""
         overrides = {"language": language, "refine_word_timestamps": refine_word_timestamps}
         request = audio_request(self._defaults, {k: v for k, v in overrides.items() if v is not None}, self._vad_config)
-        transcription_language(self.model_config, request.language)
-        aligner = self._word_aligner()
-        waveform = waveform.cpu()
-        # Reference alignment needs the full timeline, regardless of transcription settings.
-        chunks = self._chunks(waveform, "none")
-        refine = request.refine_word_timestamps
-
-        def project(chunk, classes, length):
-            clip = waveform[chunk.start_sample : chunk.end_sample]
-            batch = self.features.batch([clip], self._dev)
-            hidden = self.model.encode_for_alignment(batch["src"], batch["srclen"], refine=refine)
-            return self.model.alignment_head(hidden, 0, batch["src"][0, :, :length], classes, refine=refine)
-
-        words, diagnostics = aligner.align_recording(text, request.language, chunks, project)
-        return {"text": text, "words": words, "alignment_error": None, "unaligned_words": [], **diagnostics}
+        if len(waveform) < self.features.min_samples:
+            raise ValueError("Audio must contain at least two feature hops.")
+        aligner = CohereAlignment(
+            self.model, self.model_config, self._word_aligner(), self.features, self.chunker, self._dev
+        )
+        return aligner.align_audio(
+            waveform, text, language=request.language, refine_word_timestamps=request.refine_word_timestamps
+        )
 
     def _run_encoder(self, batch):
-        if not wants_words(self.timestamps_output):
+        if self.external_aligner or not wants_words(self.timestamps_output):
             return super()._run_encoder(batch)
         # Keep only the requested block outputs, once per input (not per beam).
         memory, lengths, hidden = self.model.encode_audio(
@@ -153,7 +150,7 @@ class PromptedTranscriptionPredictor(Translator):
         batch = {**batch, "tgt": prefix.expand(len(batch["srclen"]), -1)}
         return super().predict_batch(batch, attn_debug, streamer)
 
-    def _decode_segments(self, chunk, result, row):
+    def _decode_segments(self, chunk, result, row, clip):
         def project(classes, length):
             batch = result["batch"]
             mel = batch["src"][row, :, :length]
@@ -174,8 +171,17 @@ class PromptedTranscriptionPredictor(Translator):
             }
             words = []
             if wants_words(self.timestamps_output):
-                words, diagnostics = self.aligner.align(segment["text"], self.language, chunk, project)
-                segment.update(diagnostics)
+                if self.external_aligner:
+                    words = self.external_aligner.align_segments(
+                        clip,
+                        [segment],
+                        offset=chunk.start_sample,
+                        language=self.language,
+                        refine=self.refine_word_timestamps,
+                    )
+                else:
+                    words, diagnostics = self.aligner.align(segment["text"], self.language, chunk, project)
+                    segment.update(diagnostics)
             yield segment, words
 
     def _predict_waveforms(self, waveforms, attn_debug, streamer):
@@ -187,7 +193,7 @@ class PromptedTranscriptionPredictor(Translator):
             clips = [waveforms[i][chunk.start_sample : chunk.end_sample] for i, chunk in active]
             result = self.predict_batch(self.features.batch(clips, self._dev), attn_debug, streamer)
             for row, (index, chunk) in enumerate(active):
-                choices = self._decode_segments(chunk, result, row)
+                choices = self._decode_segments(chunk, result, row, clips[row])
                 captions[index] = _extend_hypotheses(captions[index], choices, self.n_best)
             del result  # Release encoder taps before encoding the next set of chunks.
 

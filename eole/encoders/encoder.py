@@ -53,7 +53,7 @@ class EncoderBase(nn.Module, ABC):
 
 
 class AudioEncoderBase(EncoderBase):
-    """Encode mel features directly, without source token embeddings."""
+    """Encode waveforms or mel features directly, without source token embeddings."""
 
     def output_lengths(self, lengths, enc_out):
         """Fixed audio windows use every output frame. Variable-length encoders override this."""

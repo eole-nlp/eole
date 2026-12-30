@@ -10,6 +10,7 @@ import torch
 from eole.config.run import PredictConfig, VADConfig
 from eole.inputters.audio_chunking import AudioChunk
 from eole.modules.vad.silero import SileroVAD
+from eole.predict.alignment import build_aligner
 from eole.predict.audio_predictor import AudioPredictor
 from eole.predict.inference import request_settings
 from eole.predict.translator import Translator
@@ -34,6 +35,22 @@ def test_prediction_vad_config(tmp_path):
     for invalid in (dict(threshold=0), dict(speech_pad_ms=-1), dict(max_merge_gap_ms=-1)):
         with pytest.raises(ValueError):
             VADConfig(model_path="./vad", **invalid)
+
+
+def test_only_the_operator_can_configure_alignment(tmp_path):
+    checkpoint = dict(model={"architecture": "whisper"}, inference=dict(alignment={"model_path": "other/model"}))
+    (tmp_path / "config.json").write_text(json.dumps(checkpoint))
+    options = dict(model_path=str(tmp_path), src="unused", data_type="audio")
+    assert PredictConfig(**options).alignment is None
+    for value in ("./local", {"model_path": "./local"}, '{"model_path":"./local"}'):
+        options["alignment"] = value
+        assert PredictConfig(**options).alignment.model_path == "./local"
+    with pytest.raises(ValueError, match="translated"):
+        PredictConfig(**options, task="translate", timestamps="both")
+    with pytest.raises(ValueError, match="engine=eole"):
+        PredictConfig(**options, engine="ct2")
+    with pytest.raises(ValueError, match="data_type=audio"):
+        PredictConfig(**{**options, "data_type": "text"})
 
 
 def test_vad_revision_is_independent_of_transcription_revision(tmp_path):
@@ -204,6 +221,49 @@ def test_segment_windows_use_original_samples_and_unpadded_word_times(whisper, t
             (2.002, 2.202),
             (2.202, 2.402),
         ]
+
+
+@pytest.mark.parametrize("mode", ["none", "chunk_skip", "segment"])
+def test_external_aligner_uses_only_committed_samples_without_whisper_heads(whisper, monkeypatch, mode):
+    config = PredictConfig(model_path="org/whisper", src="unused", data_type="audio", alignment="./ctc")
+    whisper.external_aligner = build_aligner(config, whisper.sample_rate, whisper._dev)
+    whisper.word_timestamp_heads = None
+    whisper._collect_cross_attention = Mock(side_effect=AssertionError("unexpected DTW"))
+    whisper._detect_speech = Mock(return_value=[AudioChunk(32, 8032), AudioChunk(12032, 16000)])
+    whisper._decode_with_fallback = Mock(return_value=([6, 5], -1.0))
+    waveform = torch.arange(16000, dtype=torch.float)
+    aligned = []
+
+    def align(samples, text, *, language, refine_word_timestamps):
+        assert language == "en" and refine_word_timestamps is None
+        offset = int(samples[0])
+        assert torch.equal(samples, waveform[offset : offset + len(samples)])
+        aligned.append((offset, len(samples), text))
+        return dict(text=text, words=[dict(text=text, start=0, end=0.02)], alignment_error=None, unaligned_words=[])
+
+    load = Mock(return_value=SimpleNamespace(align_audio=align))
+    monkeypatch.setattr("eole.predict.alignment.providers.load_aligner", load)
+    for timestamps in ("none", "segment"):
+        with request_settings(whisper, dict(timestamps=timestamps)):
+            _predict(whisper, waveform)
+    load.assert_not_called()
+    with pytest.raises(ValueError, match="engine"):
+        whisper.update_settings(alignment={"model_path": "other/model"})
+    with pytest.raises(ValueError, match="translated"):
+        whisper.update_settings(task="translate", timestamps="word")
+    if mode == "segment":
+        whisper._decode_with_fallback = Mock(side_effect=[([6, 5], -1.0), ([7, 5], -0.5)])
+        expected = [(32, 8000, "one"), (12032, 3968, "two")]
+    else:
+        # The uncommitted second word is decoded again in the next window.
+        whisper._decode_with_fallback = Mock(side_effect=[([11, 6, 36, 7], -1.0), ([11, 7, 36, 5], -0.5)])
+        expected = [(0, 8000, "one"), (8000, 8000, "two")]
+    with request_settings(whisper, dict(vad_mode=mode, timestamps="both", condition_on_previous_text=True)):
+        result = json.loads(_predict(whisper, waveform)[2][0][0])
+    load.assert_called_once_with("./ctc", 16000, torch.device("cpu"))
+    assert aligned == expected and result["text"] == "one two"
+    assert [word["start"] for word in result["words"]] == [start / 16000 for start, _, _ in expected]
+    assert whisper.timestamps_output == "none" and whisper.external_aligner.provider is load.return_value
 
 
 def _mock_two_word_alignment(whisper):

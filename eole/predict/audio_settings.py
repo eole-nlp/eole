@@ -40,6 +40,8 @@ def audio_defaults(config):
 
 def audio_request(defaults, overrides, vad=None):
     """Validate against the engine defaults, never the previous request."""
+    if "alignment" in overrides:
+        raise ValueError("Configure alignment on the engine, not the request.")
     if "vad" in overrides:
         raise ValueError("Configure vad on the engine; requests may only change vad_mode.")
     values = {key: overrides.get(key, default) for key, default in defaults.items()}

@@ -13,6 +13,7 @@ import torch
 from eole.inputters.audio_chunking import AudioChunk, merge_speech_chunks
 from eole.inputters.audio_utils import MelSpectrogram, log_mel_spectrogram
 from eole.inputters.audio_vad import build_speech_detector
+from eole.predict.alignment import build_aligner
 from eole.predict.alignment.vad import trim_word_pauses
 from eole.predict.alignment.whisper import align_words, text_tokens
 from eole.predict.audio_settings import audio_defaults, audio_request, search_settings
@@ -33,6 +34,7 @@ class AudioPredictor(Translator):
     """
 
     all_audio_frames_valid = True  # Whisper pads the waveform before feature extraction.
+    external_aligner = None
 
     def __init__(
         self,
@@ -71,6 +73,7 @@ class AudioPredictor(Translator):
         self.n_frames = self.chunk_samples // self.hop_length
         self._defaults = audio_defaults(config)
         self._vad_config = config.vad
+        self.external_aligner = build_aligner(config, self.sample_rate, self._dev)
         self._detect_speech = build_speech_detector(config.vad, self.sample_rate, token=config.hf_token)
 
         # Mel transform lives on CPU; output is moved to device in the seeking loop
@@ -141,8 +144,11 @@ class AudioPredictor(Translator):
 
     def update_settings(self, **kwargs):
         request = audio_request(self._defaults, kwargs, self._vad_config)
-        if wants_words(request.timestamps) and not self.word_timestamp_heads:
-            raise ValueError("Word-level timestamps require word_timestamp_heads in the Whisper model config.")
+        if wants_words(request.timestamps):
+            if self.external_aligner and request.task == "translate":
+                raise ValueError("External alignment cannot align translated text to source audio.")
+            if not self.external_aligner and not self.word_timestamp_heads:
+                raise ValueError("Word-level timestamps require Whisper word_timestamp_heads or alignment.model_path.")
         # Validate the entire prefix before changing the request or its caption metadata.
         prompt = request.initial_prompt
         sot = [self._sot_id]
@@ -172,6 +178,7 @@ class AudioPredictor(Translator):
         self.condition_on_previous_text = request.condition_on_previous_text
         self.vad_mode = request.vad_mode
         self.timestamps_output = request.timestamps
+        self.refine_word_timestamps = request.refine_word_timestamps
         self._max_prompt_length = max_prompt
         self._initial_prompt_tokens = prompt_ids
         self._sot_sequence = sot
@@ -561,7 +568,19 @@ class AudioPredictor(Translator):
             segments, seek, committed = self._window_result(token_ids, score, window, pending)
             all_segments.extend(segments)
 
-            if do_word_timestamps and segments:
+            if do_word_timestamps and segments and self.external_aligner:
+                # The next seek may replay the unfinished tail of this window.
+                start = window.start_sample
+                word_segments.extend(
+                    self.external_aligner.align_segments(
+                        waveform[start:seek],
+                        segments,
+                        offset=start,
+                        language=self.language,
+                        refine=self.refine_word_timestamps,
+                    )
+                )
+            elif do_word_timestamps and segments:
                 if self.vad_mode != "segment":
                     end = round(segments[-1]["end"] * self.sample_rate)
                     window = AudioChunk(window.start_sample, min(window.end_sample, end))
@@ -571,7 +590,7 @@ class AudioPredictor(Translator):
                 # An EOS in the forced prefix lets search terminate before generating new text.
                 history.extend(tid for tid in committed if tid not in self._tgt_eos_idx)
 
-        if self.vad_mode == "segment" and word_segments:
+        if self.vad_mode == "segment" and word_segments and not self.external_aligner:
             trim_word_pauses(word_segments, spans, self.sample_rate)
         return all_segments, word_segments
 

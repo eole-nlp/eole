@@ -628,6 +628,45 @@ class AudioEncoderConfig(TransformerConfig, EncoderConfig):
         return "audio"
 
 
+class Wav2Vec2TransformerConfig(TransformerConfig):
+    """Pin the same architecture for both model-level overrides and encoder settings."""
+
+    position_encoding_type: Literal[None] = Field(default=None, description="Positions use a grouped convolution.")
+    encoder_layer_style: Literal["postnorm"] = Field(default="postnorm", description="Post-norm Transformer blocks.")
+    layer_norm: Literal["standard"] = Field(default="standard", description="Use standard layer normalization.")
+    mlp_activation_fn: Literal["gelu"] = Field(default="gelu", description="Feed-forward activation.")
+    add_qkvbias: Literal[True] = Field(default=True, description="Use biased attention projections.")
+    add_key_bias: Literal[True, None] = Field(default=None, description="Key bias follows the QKV bias setting.")
+    add_final_linear_bias: Literal[True] = Field(default=True, description="Use a biased attention output.")
+    add_ffnbias: Literal[True] = Field(default=True, description="Use biased feed-forward projections.")
+
+
+class Wav2Vec2EncoderConfig(Wav2Vec2TransformerConfig, EncoderConfig):
+    """Raw-waveform Wav2Vec2 with group-normalised features and post-norm blocks."""
+
+    encoder_type: Literal["wav2vec2"] = Field(default="wav2vec2", description="Wav2Vec2 waveform encoder.")
+    sample_rate: int = Field(default=16000, gt=0, description="Waveform sample rate in Hz.")
+    normalize: bool = Field(default=True, description="Normalise each waveform to zero mean and unit variance.")
+    conv_dim: list[int] = Field(default=[512] * 7, min_length=1, description="Feature channels per convolution.")
+    conv_kernel: list[int] = Field(default=[10, 3, 3, 3, 3, 2, 2], description="Feature kernel widths.")
+    conv_stride: list[int] = Field(default=[5, 2, 2, 2, 2, 2, 2], description="Feature strides.")
+    pos_kernel: int = Field(default=128, gt=0, description="Positional convolution width.")
+    pos_groups: int = Field(default=16, gt=0, description="Positional convolution groups.")
+
+    @model_validator(mode="after")
+    def validate_convolutions(self):
+        if (
+            not len(self.conv_dim) == len(self.conv_kernel) == len(self.conv_stride)
+            or min(self.conv_dim + self.conv_kernel + self.conv_stride) < 1
+        ):
+            raise ValueError("Wav2Vec2 requires matching positive convolution dimensions, kernels and strides.")
+        return self
+
+    @property
+    def data_type(self) -> str:
+        return "audio"
+
+
 class ConformerEncoderConfig(TransformerConfig, EncoderConfig):
     encoder_type: Literal["conformer"] = Field(default="conformer", description="FastConformer audio encoder.")
     num_mel_bins: int = Field(default=128, gt=0, description="Number of input mel bins.")
@@ -785,6 +824,7 @@ class BaseModelConfig(Config):
             MeanEncoderConfig,
             VisionEncoderConfig,
             AudioEncoderConfig,
+            Wav2Vec2EncoderConfig,
             ConformerEncoderConfig,
         ]
         | None
@@ -1119,6 +1159,28 @@ class VisionTransformerLMModelConfig(TransformerConfig, BaseModelConfig):
         return self.encoder.patch_size
 
 
+class Wav2Vec2ModelConfig(Wav2Vec2TransformerConfig, BaseModelConfig):
+    architecture: Literal["wav2vec2"] = Field(default="wav2vec2", description="Encoder-only Wav2Vec2 speech model.")
+    decoder: None = Field(default=None, description="Wav2Vec2 has no autoregressive decoder.")
+    ctc_vocab_size: int | None = Field(default=None, gt=1, description="Number of CTC labels including blank.")
+    word_delimiter_token: str = Field(default="|", min_length=1, description="CTC word separator.")
+
+    _architecture_name: ClassVar[str] = "wav2vec2"
+    _encoder_decoder_types: ClassVar[tuple[str | None, str | None]] = ("wav2vec2", None)
+
+    @model_validator(mode="after")
+    def _validate_dimensions(self):
+        # Check the effective dimensions after model-level overrides have been applied.
+        encoder = self.encoder
+        if min(encoder.hidden_size, encoder.heads, encoder.layers, encoder.transformer_ff) < 1:
+            raise ValueError("Wav2Vec2 encoder dimensions must be positive.")
+        if encoder.hidden_size % encoder.pos_groups or encoder.hidden_size % encoder.heads:
+            raise ValueError("Wav2Vec2 hidden size must be divisible by positional groups and attention heads.")
+        if encoder.heads_kv not in (None, encoder.heads) or encoder.dim_per_head * encoder.heads != encoder.hidden_size:
+            raise ValueError("Wav2Vec2 requires full-width multi-head attention.")
+        return self
+
+
 class CohereASRV2ModelConfig(TransformerConfig, BaseModelConfig):
     """Cohere Transcribe 2 and Nano: FastConformer with a prompted text decoder."""
 
@@ -1366,6 +1428,7 @@ ModelConfig = Annotated[
         TransformerLMModelConfig,
         VisionTransformerLMModelConfig,
         WhisperModelConfig,
+        Wav2Vec2ModelConfig,
         CohereASRV2ModelConfig,
         TransformerEncoderModelConfig,
         TransformerEncoderScorerModelConfig,
