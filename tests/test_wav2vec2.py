@@ -117,7 +117,8 @@ def hf(tmp_path, monkeypatch):
 
 
 def _weights(modern):
-    """One tiny HF-style layer. Only the classifier bias determines the greedy transcript."""
+    """Fixed HF-style weights with a bias towards 'A' for greedy decoding."""
+    generator = torch.Generator().manual_seed(7)
     state = {"wav2vec2.masked_spec_embed": torch.zeros(8)}
     prefix = "wav2vec2.encoder.layers.0."
     for name, module in {
@@ -135,6 +136,7 @@ def _weights(modern):
         prefix + "feed_forward.intermediate_dense": nn.Linear(8, 12),
         prefix + "feed_forward.output_dense": nn.Linear(12, 8),
         prefix + "final_layer_norm": nn.LayerNorm(8),
+        "lm_head": nn.Linear(8, len(TOKENS)),
     }.items():
         for key, tensor in module.state_dict().items():
             if not modern:
@@ -142,9 +144,8 @@ def _weights(modern):
                     "parametrizations.weight.original0": "weight_g",
                     "parametrizations.weight.original1": "weight_v",
                 }.get(key, key)
+            tensor.uniform_(-0.5, 0.5, generator=generator)
             state[name + "." + key] = tensor
-    state["lm_head.weight"] = torch.zeros(len(TOKENS), 8)
-    state["lm_head.bias"] = torch.zeros(len(TOKENS))
     state["lm_head.bias"][0] = 10
     return state
 
@@ -164,7 +165,15 @@ def test_hf_conversion_and_engine_roundtrip(hf, modern):
     command.load().run(args)
     assert json.loads((converted / "vocab.json").read_text())["tgt"] == TOKENS
     assert json.loads((hf / "vocab.json").read_text())["<pad>"] == 1
-    audio = torch.randn(83)
+    audio = torch.arange(83, dtype=torch.float32).sin()
+    # First, middle and last logits from Transformers 5.23.0 Wav2Vec2ForCTC.eval() with Wav2Vec2FeatureExtractor.
+    hf_logits = torch.tensor(
+        [
+            [9.829878, -0.548489, -0.164587, 0.648755, -0.482432, 0.022273, -0.024263, -0.181832, 0.036701],
+            [9.829920, -0.547604, -0.174290, 0.642197, -0.483090, 0.016288, -0.021975, -0.179255, 0.039322],
+            [9.830641, -0.548468, -0.165238, 0.648783, -0.481263, 0.022153, -0.025686, -0.182656, 0.036350],
+        ]
+    )
     features = []
     for path in [hf, converted]:
         config = PredictConfig(model_path=str(path), src="unused")
@@ -180,7 +189,9 @@ def test_hf_conversion_and_engine_roundtrip(hf, modern):
             torch.testing.assert_close(query.weight, state["wav2vec2.encoder.layers.0.attention.q_proj.weight"])
             features.append(model(audio[None]).dec_out)
             assert features[-1].shape == (1, 20, 8)
-            assert model.emissions(audio[None]).shape == (1, 20, len(TOKENS))
+            logits = model.emissions(audio[None])
+            assert logits.shape == (1, 20, len(TOKENS))
+            torch.testing.assert_close(logits[0, [0, 10, -1]], hf_logits, atol=1e-5, rtol=1e-5)
             result = engine.infer_list([audio, audio[:43]], {"timestamps": "both", "language": "en"})[2]
             for row, frames in zip(result, [20, 10]):
                 caption = json.loads(row[0])
@@ -253,6 +264,17 @@ def test_ctc_repeats_normalization_and_unalignable_words():
     for scores in ([], [_scores([0, 0])], [_scores([1, 1, 1, 1])]):
         failed = aligner.align("aa", scores)
         assert not failed["words"] and failed["unaligned_words"] == [dict(text="aa", index=0)]
+
+
+def test_ctc_rejects_partial_words_with_unsupported_vowel_signs():
+    tokens = ["क", "ि", *TOKENS]
+    vocabs = dict_to_vocabs(dict(src=tokens, tgt=tokens, specials=SPECIALS))
+    aligner = Wav2Vec2WordAligner(vocabs, "_", 16000, 320)
+    scores = np.eye(len(tokens), dtype=np.float32)
+    result = aligner.align("B52 का", [scores[:1]])
+    assert not result["words"] and result["alignment_error"]
+    assert result["unaligned_words"] == [dict(text="B52", index=0), dict(text="का", index=1)]
+    assert aligner.align("कि", [scores[:2]])["words"] == [dict(text="कि", start=0, end=0.04)]
 
 
 def test_overlapping_context_has_one_sample_grid_and_one_ctc_collapse():

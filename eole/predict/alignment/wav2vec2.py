@@ -51,7 +51,7 @@ class Wav2Vec2WordAligner:
                     break
             else:
                 # Never time a partial word such as 'B' in 'B52'.
-                if char.isalnum():
+                if char.isalnum() or unicodedata.category(char).startswith("M"):
                     return []
         return ids
 
