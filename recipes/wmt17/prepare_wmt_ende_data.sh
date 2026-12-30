@@ -21,8 +21,9 @@ download corpus.tc.de.gz
 download dev.tgz
 
 for lang in en de; do
-    gzip -dc "corpus.tc.$lang.gz" > "train.$lang"
-    tar -xOf dev.tgz "newstest2014.tc.$lang" "newstest2015.tc.$lang" > "valid.$lang"
+    gzip -dc "corpus.tc.$lang.gz" > "train.$lang.part"
+    mv "train.$lang.part" "train.$lang"
+    tar -xOf dev.tgz "newstest2014.tc.$lang" > "valid.$lang"
     tar -xOf dev.tgz "newstest2016.tc.$lang" > "test.$lang"
 done
 

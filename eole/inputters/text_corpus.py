@@ -155,6 +155,7 @@ class ParallelCorpus(object):
         self.tgt = path_tgt
         self.sco = path_sco
         self.align = path_align
+        self.reader = None
 
     def _load_hf_dataset(self, hf_string):
         """
@@ -228,8 +229,16 @@ class ParallelCorpus(object):
             with exfile_open(self.src, mode="rb") as fs, exfile_open(self.tgt, mode="rb") as ft, exfile_open(
                 self.sco, mode="rb"
             ) as fsco, exfile_open(self.align, mode="rb") as fa:
-                for i, (sline, tline, scoline, align) in enumerate(zip(fs, ft, fsco, fa)):
+                reader = self.reader
+                if reader:
+                    reader.open(fs, ft if self.tgt is not None else None)
+                for i, (sline, tline, scoline, align) in enumerate(
+                    zip(fs, ft, fsco, fa), start=reader.line if reader else 0
+                ):
                     if (i // stride) % stride == offset:
+                        if reader:
+                            reader.line = i + 1
+                            reader.local += 1
                         if tline is not None:
                             tline = tline.strip().decode("utf-8")
                         if scoline is not None:
@@ -342,7 +351,8 @@ class ParallelCorpusIterator(object):
 
     def _process(self, stream):
         for i, example in enumerate(stream):
-            example["src"] = example["src"]
+            if self.corpus.reader:
+                i = self.corpus.reader.local - 1
             line_number = i * self.stride + self.offset
             example["cid_line_number"] = line_number
             example["cid"] = self.cid

@@ -157,9 +157,10 @@ still accepts those files but cannot restore fields absent from older versions.
 Repeatability requires unchanged shards and deterministic kernels on the same hardware.
 
 In the Python training API, `pipeline.resume(path)` restores the optimizer
-and restarts data iteration. Use `pipeline.resume(path, mode="exact")` or
+and automatically resumes [indexed local text](../wmt17/README.md#resume-an-indexed-run).
+Other loaders default to restarting data iteration. Use `pipeline.resume(path, mode="exact")` or
 `training.resume_mode: exact` with `reset_optim: none` for a supported
-single-worker cursor. Exact mode refuses legacy checkpoints, ordinary dynamic
+single-worker cursor. Exact mode refuses legacy checkpoints, unindexed dynamic
 iterators, distributed runs, moving averages and partial weights. To initialize
 from weights with a fresh optimizer use `training.train_from` and
 `reset_optim: all` with `train()`. Keep the original schedule horizon for

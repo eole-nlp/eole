@@ -63,10 +63,11 @@ training:
     adam_beta2: 0.998
 
     # Data loading
-    bucket_size: 100000
-    bucket_size_init: 25000
-    bucket_size_increment: 25000
-    num_workers: 2
+    bucket_size: 262144
+    bucket_size_init: 262144
+    bucket_size_increment: 0
+    indexed_dataset: true
+    num_workers: 4
     prefetch_factor: 400
 
     # Hyperparams
@@ -80,6 +81,7 @@ training:
 
 model:
     architecture: "transformer"
+    norm_eps: 1.0e-5
     hidden_size: 1024
     share_decoder_embeddings: true
     share_embeddings: true

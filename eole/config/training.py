@@ -87,8 +87,9 @@ class OptimizerConfig(Config):
         default="none", description="Custom decay method to use."
     )
     warmup_steps: int = Field(default=4000, description="Number of warmup steps for custom decay.")
-    resume_mode: Literal["restart", "exact"] = Field(
-        default="restart", description="Restart data iteration or restore a committed cursor and random state."
+    resume_mode: Literal["auto", "restart", "exact"] = Field(
+        default="auto",
+        description="Restore indexed text automatically, restart data iteration or require exact recovery.",
     )
     reset_optim: Literal["none", "all", "states", "keep_states"] = Field(
         default="none",
@@ -167,6 +168,9 @@ class TrainingConfig(
     comet_data: str | None = Field(
         default=None,
         description="Prepared COMET-26 directory for native frozen-encoder joint score-head training.",
+    )
+    indexed_dataset: bool = Field(
+        default=True, description="Save per-worker bucket positions for supported local text datasets."
     )
     num_workers: int = Field(
         default=2, description="Number of workers for pytorch.DataLoader objects."

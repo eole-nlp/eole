@@ -253,6 +253,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             raise ValueError(f"Invalid argument skip_empty_level={skip_empty_level}")
         self.skip_empty_level = skip_empty_level
         self.random_shuffler = RandomShuffler()
+        self.reader = None
+        self.resume_workers = None
         self.bucket_idx = 0
         # TODO: we might want to enable some hybrid mode (default left_pad True for LM, else False)
         if task != CorpusTask.TRAIN and left_pad:
@@ -383,6 +385,16 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         )
 
     def _init_datasets(self, worker_id):
+        if self.resume_workers is not None:
+            from eole.inputters.indexed import BucketReader
+
+            first, cursors = self.resume_workers
+            worker_id = (worker_id + first) % len(cursors)
+            saved = cursors[worker_id]
+            self.reader = BucketReader(self, worker_id, saved)
+            next(iter(self.corpora.values())).reader = self.reader
+            if saved:
+                self.bucket_size_init = saved["size"]
         if self.num_workers > 0:
             stride = self.stride * self.num_workers
             offset = self.offset * self.num_workers + worker_id
@@ -458,6 +470,8 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         bucket = []
         current_bucket_size = self.bucket_size_init if self.bucket_size_init > 0 else self.bucket_size
 
+        if self.reader:
+            self.reader.start_bucket(self, current_bucket_size)
         for example in self.mixer:
             bucket.append(example)
 
@@ -469,6 +483,9 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
                 # Increment bucket size if needed
                 if current_bucket_size < self.bucket_size:
                     current_bucket_size = min(current_bucket_size + self.bucket_size_increment, self.bucket_size)
+
+                if self.reader:
+                    self.reader.start_bucket(self, current_bucket_size)
 
         # Yield remaining examples
         if bucket:
@@ -594,14 +611,22 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
             if self.task == CorpusTask.TRAIN:
                 batches = self.random_shuffler(batches)
 
-            for batch in batches:
+            if self.reader and self.reader.skip > len(batches):
+                raise ValueError("Indexed cursor exceeds rebuilt bucket")
+            for number, batch in enumerate(batches, 1):
+                if self.reader and number <= self.reader.skip:
+                    continue
                 # Sort within batch for packed RNN (training only)
                 if self.task == CorpusTask.TRAIN:
                     batch.sort(key=lambda x: self.sort_key(x[0]), reverse=True)
 
                 # Convert to tensors
                 tensor_batch = tensorify(self.vocabs, batch, self.device, self.left_pad)
+                if self.reader:
+                    tensor_batch["_bucket_cursor"] = dict(self.reader.start, consumed=number)
                 yield (tensor_batch, bucket_idx)
+            if self.reader:
+                self.reader.skip = 0
 
     def _iter_audio(self):
         """Audio iteration with training and inference paths.
@@ -655,6 +680,7 @@ class OnDeviceDatasetIter:
             for key in tensor_batch.keys():
                 if key not in [
                     "cid",
+                    "_bucket_cursor",
                     "ind_in_bucket",
                     "cid_line_number",
                     "left_pad",
@@ -706,6 +732,10 @@ def build_dynamic_dataset_iter(
         num_workers = getattr(config.training, "num_workers", 0)
     else:
         num_workers = 0
+    from eole.inputters.indexed import IndexedIterator, indexed_paths
+
+    paths = indexed_paths(config, corpora) if task == CorpusTask.TRAIN else None
+
     if num_workers == 0 or task == CorpusTask.INFER:
         # single thread - create batch directly on GPU if device is gpu
         data_iter = DynamicDatasetIter.from_config(
@@ -720,6 +750,8 @@ def build_dynamic_dataset_iter(
             model_type=model_type,
         )
         data_iter.num_workers = num_workers
+        if paths:
+            return IndexedIterator(data_iter, data_iter, paths)
         data_iter._init_datasets(0)  # when workers=0 init_fn not called
         return data_iter
     else:
@@ -738,6 +770,8 @@ def build_dynamic_dataset_iter(
         data_loader = DataLoader(
             data_iter,
             batch_size=None,
+            # Recreating a loader must not advance the restored model RNG.
+            generator=torch.Generator().manual_seed(config.seed) if paths else None,
             pin_memory=True,
             multiprocessing_context="spawn",
             num_workers=data_iter.num_workers,
@@ -745,4 +779,5 @@ def build_dynamic_dataset_iter(
             prefetch_factor=config.training.prefetch_factor,
         )
         # Move tensor_batch from cpu to device
-        return OnDeviceDatasetIter(data_loader, device)
+        loader = OnDeviceDatasetIter(data_loader, device)
+        return IndexedIterator(data_iter, loader, paths) if paths else loader

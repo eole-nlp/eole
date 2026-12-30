@@ -6,7 +6,10 @@ largest gap at 10K (+1.33 BLEU). The gap narrowed to +0.61 at 30K.
 
 ## Training
 
-Follow the [full recipe](README.md) to prepare the corpus and vocabulary.
+For this historical comparison use the preparation script and settings at
+`0fcbb16d`, before global shuffling and the switch to Newstest2014-only
+validation. See the [current 50K comparison](README.md#adamw-and-muon-at-50k-steps)
+for the updated recipe.
 The training set has 5,852,458 sentence pairs. Start two fresh runs of
 [wmt17_ende_bpe.yaml](wmt17_ende_bpe.yaml), setting `training.train_steps`
 to 30000 and `training.optim` to `adamw` or `muon`. The original Muon baseline

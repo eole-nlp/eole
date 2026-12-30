@@ -13,9 +13,12 @@
   `EOLE_TORCH_COMPILE=1` because it enables inference-only operators. Unset it
   or set it to `0` before starting Python. To compile the training model,
   set `training.torch_compile: true` in your configuration.
-- **Choose how to resume.** By default, `pipeline.resume(path)` restores the
-  optimizer and restarts data iteration. Older checkpoints cannot use exact
-  mode. For [packed pretraining](recipes/fineweb-edu-and-more/README.md),
+- **Choose how to resume.** By default, `pipeline.resume(path)` and
+  `training.train_from` restore the optimizer and automatically resume
+  [indexed local text](recipes/wmt17/README.md#resume-an-indexed-run).
+  A single training rank can use any fixed number of loader workers with one
+  line-based parallel or decoder-only corpus. Older unindexed checkpoints
+  restart data iteration. Use `resume_mode: restart` to force this behavior. For [packed pretraining](recipes/fineweb-edu-and-more/README.md),
   keep the old `step_N.stream.json` beside its step directory. New checkpoints
   store versioned `recovery.json` inside the directory. Keep it private because
   it can contain buffered training tokens.
@@ -38,7 +41,7 @@
   or set `training.train_from` to the step directory with `reset_optim: none`
   and `resume_mode: exact` under `training`. Keep inputs, tokenizer, model
   settings and hardware unchanged. Exact recovery requires deterministic
-  kernels and excludes ordinary dynamic iterators, separate rollout replicas,
+  kernels and excludes unindexed dynamic iterators, separate rollout replicas,
   LoRA and weight averaging.
 - For [decoder SFT, REINFORCE and GRPO](recipes/rl/README.md#exact-recovery-for-decoder-conversations),
   enable `training.rl_ordered_stream: true` from the start. Use local JSONL,
