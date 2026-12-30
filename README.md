@@ -138,6 +138,13 @@ for the comparison of six through ten draft tokens. The recipe includes
 DFlash2 output is not guaranteed bit-identical to single-token decoding; these
 speed measurements are not a model-quality evaluation.
 
+## Highlights in 0.7.5
+
+- [Resume indexed text training](recipes/wmt17/README.md#resume-an-indexed-run) with multiple data workers and compare [Muon and AdamW on WMT17](recipes/wmt17/muon.md).
+- [Fine-tune Cohere Transcribe 2 or Nano](recipes/cohere_asr_v2/README.md#fine-tune-on-paired-audio-and-text) and [time words with Wav2Vec2](recipes/wav2vec2/README.md).
+- [Dictate messages and translation input](recipes/ui/README.md#dictation-in-chat-and-translate) with a local speech model.
+- Check the [upgrade notes](CHANGELOG.md#upgrading-from-074) for the PyTorch 2.15 minimum, compilation settings and checkpoint recovery.
+
 ## Highlights in 0.7.4
 
 - [Pretrain a 350M hybrid decoder](recipes/fineweb-edu-and-more/README.md), evaluate held-out data and resume a packed token stream.
@@ -269,7 +276,7 @@ build. On Linux x86-64, download the index first because GitHub serves
 release assets as binary downloads and pip requires HTML for a remote index.
 
 ```bash
-version=0.7.4
+version=0.7.5
 index=$(mktemp --suffix=.html) && \
   curl -fsSL "https://github.com/eole-nlp/eole/releases/download/${version}/wheel-index.html" -o "$index" && \
   python -m pip install "eole[all]==${version}+cu132torch215" --find-links "$index"
