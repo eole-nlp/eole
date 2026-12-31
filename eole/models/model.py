@@ -26,6 +26,7 @@ from eole.encoders import str2enc
 from eole.decoders import str2dec
 from eole.adapters import str2adapter
 from eole.constants import DefaultTokens, LayerNormFP32, TORCH_DTYPES
+from eole.modules.quant.vocabulary_quantization import apply_logit_softcap
 from eole.modules.mlp.embeddings import Embeddings, RobertaEmbeddings
 from eole.models.checkpoint_io import CheckpointLoader, load_safetensors_shards
 from eole.models.model_saver import get_metadata
@@ -315,6 +316,9 @@ class BaseModel(nn.Module):
         # Apply quantization and LoRA
         model.maybe_quantize(running_config)
         model.maybe_lora(running_config)
+        # Quantization and LoRA can replace the generator completely.
+        if model.generator is not None:
+            apply_logit_softcap(model.generator, getattr(model_config.decoder, "final_logit_softcap", None))
 
         return model
 
@@ -504,6 +508,8 @@ class BaseModel(nn.Module):
                 use_ckpting=running_config.use_ckpting,
             )
             mark_only_lora_as_trainable(self, bias="lora_only")
+
+        apply_logit_softcap(self.generator, getattr(model_config.decoder, "final_logit_softcap", None))
 
     def init_weights(self, running_config):
         match running_config.param_init_method:

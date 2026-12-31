@@ -184,6 +184,16 @@ def run_converter(meta, **overrides):
 
 @unittest.skipUnless(HAS_GGUF and HAS_PYONMTTOK, "the converter needs gguf and pyonmttok")
 class TestConversionDriver(unittest.TestCase):
+    def test_gemma_softcaps_from_metadata(self):
+        values = decoder_values("gemma2")
+        defaults = gguf_converter.build_model_config(FakeMetadata(values, [], "gemma2"))
+        self.assertEqual(defaults["decoder"]["attention_softcap"], 50.0)
+        self.assertEqual(defaults["decoder"]["final_logit_softcap"], 30.0)
+        values.update({"gemma2.attn_logit_softcapping": 12.0, "gemma2.final_logit_softcapping": 8.0})
+        config = gguf_converter.build_model_config(FakeMetadata(values, [], "gemma2"))
+        self.assertEqual(config["decoder"]["attention_softcap"], 12.0)
+        self.assertEqual(config["decoder"]["final_logit_softcap"], 8.0)
+
     def read_config(self, output_dir):
         with open(os.path.join(output_dir, "config.json"), encoding="utf-8") as fh:
             return json.load(fh)

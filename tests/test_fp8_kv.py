@@ -10,6 +10,26 @@ import torch
 from eole.modules.attention.fp8_kv import configure_fp8_cache, fp8_kv_attention
 
 
+def test_fp8_rejects_softcap_before_mutating_cache():
+    from types import SimpleNamespace
+
+    attention = SimpleNamespace(softcap=50.0)
+    decoder = SimpleNamespace(
+        dynamic_shapes=False,
+        with_cross_attn=False,
+        _prefill_cache=None,
+        _can_use_flash_cache=lambda dtype, device: True,
+        transformer_layers=[SimpleNamespace(layer_type="full_attention", self_attn=attention)],
+    )
+    parameter = SimpleNamespace(device=torch.device("cuda"), dtype=torch.float16)
+    with patch("torch.cuda.get_device_capability", return_value=(8, 9)), patch.dict(
+        "sys.modules", flashinfer=SimpleNamespace()
+    ):
+        with pytest.raises(ValueError, match="attention soft-capping"):
+            configure_fp8_cache(decoder, parameter, None)
+    assert not hasattr(attention, "_fp8_kv_scales")
+
+
 @pytest.mark.gpu
 @pytest.mark.gpu_optional
 @unittest.skipUnless(

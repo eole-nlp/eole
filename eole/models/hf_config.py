@@ -571,6 +571,22 @@ def build_config_dict(hf):
     if vision_config is not None:
         model_config["encoder"] = _vision_encoder_config(vision_config)
     model_config = _apply_arch_overrides(model_config, arch, other_config, config, vision_config)
+    gemma = arch in (
+        "Gemma2ForCausalLM",
+        "Gemma3ForCausalLM",
+        "Gemma3ForConditionalGeneration",
+        "Gemma4ForCausalLM",
+        "Gemma4ForConditionalGeneration",
+    )
+    if gemma:
+        # HF can omit defaults from serialized configs. Explicit null disables a cap.
+        gemma2 = arch == "Gemma2ForCausalLM"
+        attention_cap = config.get("attn_logit_softcapping", 50.0 if gemma2 else None)
+        final_cap = config.get("final_logit_softcapping", 30.0 if gemma2 else None)
+        if attention_cap is not None:
+            model_config.setdefault("decoder", {})["attention_softcap"] = attention_cap
+        if final_cap is not None:
+            model_config.setdefault("decoder", {})["final_logit_softcap"] = final_cap
     processor_fn = MODEL_OVERRIDES.get(arch, {}).get("processor_from_hf")
     if processor_fn is not None:
         model_config.update(processor_fn(model_config, hf.processor_config))
@@ -581,11 +597,9 @@ def build_config_dict(hf):
     _apply_rope_parameters(model_config, config)
     _validate_required_fields(model_config)
 
-    # Some checkpoints omit the tied output head and its config flag. Both
-    # Gemma 3 and Whisper tie the vocabulary projection to the embeddings:
-    # their safetensors commonly ship no separate output weight at all.
+    # Gemma and Whisper checkpoints can omit the tied head and its config flag.
     tie_default = False
-    if arch in ("Gemma3ForConditionalGeneration", "Gemma3ForCausalLM"):
+    if gemma:
         tie_default = other_config.get("tie_word_embeddings", model_config["share_decoder_embeddings"])
     if arch == "WhisperForConditionalGeneration":
         # proj_out is tied to the decoder embeddings in every Whisper model;

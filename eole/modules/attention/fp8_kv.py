@@ -83,6 +83,8 @@ def configure_fp8_cache(decoder, parameter, scales):
                 raise ValueError("GDN layers do not accept FP8 KV scales")
             continue
         attention = layer.self_attn
+        if getattr(attention, "softcap", None) is not None:
+            raise ValueError("FP8 KV does not support attention soft-capping")
         if attention.window_size != (-1, -1) or attention.dim_per_head not in (64, 128, 256):
             raise ValueError("FP8 KV requires full-window attention with head dimension 64, 128 or 256")
         pair = (1.0, 1.0) if pair is None else pair

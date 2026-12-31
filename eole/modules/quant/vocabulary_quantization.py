@@ -4,10 +4,26 @@ import torch
 from torch import nn
 
 
+def _cap_logits(head, inputs, logits):
+    cap = head.final_logit_softcap
+    return cap * torch.tanh(logits.float() / cap)
+
+
+def apply_logit_softcap(head, cap):
+    """Cap the complete projection, keeping parameter names and backend types intact."""
+    if cap is not None and getattr(head, "final_logit_softcap", None) is None:
+        head.final_logit_softcap = cap
+        head.register_forward_hook(_cap_logits)
+
+
 @torch.no_grad()
 def quantize_vocabulary_head(head, bits, group_size=128):
     """Build a Marlin head without modifying the checkpoint or tied embeddings."""
-    return quantize_linear(head, bits, group_size)
+    if hasattr(head, "cap") and hasattr(head, "vocab_size"):
+        raise ValueError("Runtime vocabulary quantization cannot preserve a padded soft-capped output head")
+    result = quantize_linear(head, bits, group_size)
+    apply_logit_softcap(result, getattr(head, "final_logit_softcap", None))
+    return result
 
 
 @torch.no_grad()

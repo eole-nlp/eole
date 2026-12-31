@@ -79,6 +79,7 @@ class MultiHeadedAttention(torch.nn.Module):
         self.dim_per_head = model_config.dim_per_head
         self.heads = model_config.heads
         self.heads_kv = model_config.heads_kv if model_config.heads_kv is not None else model_config.heads
+        self.softcap = getattr(model_config, "attention_softcap", None)
         self.attn_scaling = model_config.attn_scaling
         self.parallel_gpu = getattr(running_config, "parallel_gpu", 1)
         # Gated query attention (Qwen3.5): linear_query has 2× output size;
@@ -372,12 +373,13 @@ class MultiHeadedAttention(torch.nn.Module):
         b, l, h, d = key.size()
         # GQA via SDPA's native enable_gqa avoids materializing the 8x head
         # expansion of K/V (the indexed-attention compact path relies on this).
-        use_gqa = (
-            self.heads_kv < self.heads
+        use_sdpa = (
+            self.softcap is None
             and query.device.type != "cpu"
             and not return_attn
             and self.position_encoding_type not in [PositionEncodingType.Relative, PositionEncodingType.Alibi]
         )
+        use_gqa = use_sdpa and self.heads_kv < self.heads
         if self.heads_kv < self.heads and not use_gqa:
             qh = query.size(2)
             # expand key on heads dimension when it's less than query heads (multi-query variant)
@@ -387,11 +389,7 @@ class MultiHeadedAttention(torch.nn.Module):
             value = value.view(b, l, -1, 1, d).repeat(1, 1, 1, qh // h, 1).view(b, l, qh, d)
 
         # 2) When standard pos. enc. or rotary, use flash attention or SDPA
-        if (
-            self.position_encoding_type not in [PositionEncodingType.Relative, PositionEncodingType.Alibi]
-            and not return_attn
-            and query.device.type != "cpu"
-        ):
+        if use_sdpa:
 
             # Apply pytorch scaled_dot_product_attention (expects b, h, l, d)
             attn_output = _sdpa(
@@ -413,6 +411,10 @@ class MultiHeadedAttention(torch.nn.Module):
                 query.transpose(1, 2) * scale,
                 key.transpose(1, 2).transpose(2, 3),
             )
+
+            # Apply the cap before masking so blocked positions stay blocked.
+            if self.softcap is not None:
+                scores = self.softcap * torch.tanh(scores / self.softcap)
 
             # key.size(1) is the whole cache buffer once a cache exists, so query
             # positions come from cache_seqlens rather than from that length.
@@ -620,6 +622,7 @@ class SelfMHA(MultiHeadedAttention):
                         cache_seqlens=cache_seqlens,
                         cache_leftpad=self.cache_leftpad,
                         softmax_scale=self.scale,
+                        softcap=self.softcap or 0.0,
                         causal=query.size(1) > 1,
                         rotary_interleaved=self.rotary_interleave,
                         window_size=self.window_size,

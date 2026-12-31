@@ -317,6 +317,11 @@ class TransformerConfig(Config):
         default=None,
         description="Head dimension when this needs to be different vs hidden_size // heads",
     )
+    attention_softcap: float | None = Field(
+        default=None,
+        gt=0,
+        description="Cap attention logits with a scaled tanh before softmax. Leave unset to disable capping.",
+    )
     attn_scaling: float | None = Field(
         default=None,
         description="Attention scaling factor, when None uses 1/sqrt(head_dim) by default",
@@ -512,6 +517,11 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
     LM_type: Literal["causal", "prefix"] = Field(
         default="causal",
         description="TransformerDecoder LM type (causal = classic, or prefix LM https://arxiv.org/pdf/2308.06912)",
+    )
+    final_logit_softcap: float | None = Field(
+        default=None,
+        gt=0,
+        description="Cap vocabulary logits with a scaled tanh before sampling or computing the loss.",
     )
     layer_types: List[str] | None = Field(
         default=None,
