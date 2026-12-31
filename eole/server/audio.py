@@ -2,7 +2,7 @@
 
 import asyncio
 
-from eole.data.audio_utils import load_audio
+from eole.data.audio.utils import load_audio
 from eole.predict.streamer import GenerationCancelled
 
 MAX_BYTES = 8 * 1024 * 1024

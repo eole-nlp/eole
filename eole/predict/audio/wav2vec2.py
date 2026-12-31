@@ -6,8 +6,8 @@ import torch
 from eole.models import CheckpointLoader, Wav2Vec2Model
 from eole.predict.alignment import build_aligner
 from eole.predict.alignment.wav2vec2 import Wav2Vec2WordAligner
-from eole.predict.audio_settings import audio_defaults, audio_request
-from eole.predict.audio_timestamps import format_transcription, wants_words
+from eole.predict.audio.settings import audio_defaults, audio_request
+from eole.predict.audio.timestamps import format_transcription, wants_words
 
 
 class Wav2Vec2CTC:

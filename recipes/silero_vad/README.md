@@ -53,8 +53,8 @@ over Hub IDs. Use `./` to make a relative path explicitly local.
 ## Detect speech
 
 ```python
-from eole.data.audio_utils import load_audio
-from eole.data.audio_vad import speech_chunks
+from eole.data.audio.utils import load_audio
+from eole.data.audio.vad import speech_chunks
 from eole.modules.vad.silero import SileroVAD
 
 vad = SileroVAD.from_file("./silero-vad-v6.2-eole", sample_rate=16000)

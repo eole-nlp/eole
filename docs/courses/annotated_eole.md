@@ -1528,7 +1528,7 @@ Here is the map for the roads not taken:
 | Quantization (AWQ, AutoRound, GGUF, FP8 KV) | `eole/modules/quant/` (`QUANT_BACKENDS`), [`eole/modules/attention/fp8_kv.py`](../../eole/modules/attention/fp8_kv.py), `csrc/quantization/` |
 | LoRA / fine-tuning | [`eole/modules/mlp/lora.py`](../../eole/modules/mlp/lora.py), `BaseModel.maybe_lora` |
 | Vision / OCR models | [`eole/encoders/vision.py`](../../eole/encoders/vision.py), `eole/adapters/`, `VisionEncoderDecoderModel` |
-| Speech (Whisper, Conformer) | [`eole/encoders/audio.py`](../../eole/encoders/audio.py), `conformer.py`, `predict/audio_predictor.py` |
+| Speech (Whisper, Conformer) | [`eole/encoders/audio.py`](../../eole/encoders/audio.py), `conformer.py`, `predict/audio/predictor.py` |
 | Scoring / quality estimation (COMET, MetricX) | `eole/scorers/`, `EncoderDecoderScoringModel`, `predict/*scorer*.py` |
 | Continuous batching & serving | [`eole/predict/continuous_service.py`](../../eole/predict/continuous_service.py), `eole/server/` |
 | Speculative decoding (MTP, draft/verify) | `eole/modules/speculation/`, `predict/generator.py`, `predict/speculation/sampling.py` |

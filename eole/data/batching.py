@@ -337,7 +337,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         audio_features = getattr(config.model, "audio_features", None)
         audio_target = None
         if audio_features is not None and task != CorpusTask.INFER:
-            from eole.data.audio_utils import TranscriptionTarget
+            from eole.data.audio.utils import TranscriptionTarget
 
             audio_target = TranscriptionTarget(config, vocabs, transforms)
             for name, corpus in corpora.items():
@@ -636,7 +636,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         Inference: group ``batch_size`` waveforms per batch for timestamp-seeking.
         """
         if self.task == CorpusTask.INFER:
-            from eole.data.audio_utils import tensorify_audio
+            from eole.data.audio.utils import tensorify_audio
 
             for bucket, bucket_idx in self._bucketing():
                 indexed_bucket = [(ex, idx) for idx, ex in enumerate(bucket)]
@@ -644,7 +644,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
                     tensor_batch = tensorify_audio(minibatch, self.device)
                     yield (tensor_batch, bucket_idx)
         else:
-            from eole.data.audio_utils import tensorify_audio_training
+            from eole.data.audio.utils import tensorify_audio_training
 
             for bucket, bucket_idx in self._bucketing():
                 indexed_bucket = [(ex, idx) for idx, ex in enumerate(bucket)]

@@ -13,8 +13,8 @@ from eole.config.run import PredictConfig
 from eole.encoders import str2enc
 from eole.encoders.conformer import ConformerEncoder
 from eole.predict.engine import InferenceEnginePY
-from eole.data.audio_chunking import AudioChunk, build_audio_chunker
-from eole.data.audio_utils import NormalizedLogMel
+from eole.data.audio.chunking import AudioChunk, build_audio_chunker
+from eole.data.audio.utils import NormalizedLogMel
 from eole.models import AudioEncoderDecoderModel, CheckpointLoader, get_model_class
 from eole.models.hf_checkpoint import HuggingfaceFiles
 from eole.models.hf_config import build_config_dict, check_generation_config
@@ -23,7 +23,7 @@ from eole.models.hf_mappings import KEY_MAPS, global_weights
 from eole.models.hf_tokenizer_assets import prepare_alignment_tokenizer
 from eole.predict import AudioPredictor, get_infer_class
 from eole.predict.inference import request_settings
-from eole.predict.transcription import PromptedTranscriptionPredictor, _join_transcriptions
+from eole.predict.audio.transcription import PromptedTranscriptionPredictor, _join_transcriptions
 from eole.utils.misc import sequence_mask
 
 PROMPT = ["▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>", "<|{transcript_mode}|>", "<|{language}|>"]

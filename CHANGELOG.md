@@ -13,6 +13,9 @@ Update imports using the table below. All paths are relative to the `eole` packa
 | `trainer` | `training.trainer` |
 | `inputters.inputter` | `data.vocab` for `build_vocab`, `data.vocab_io` for serialization |
 | `inputters.dynamic_iterator` | `data.batching` |
+| `inputters.audio_*` or `data.audio_*` | `data.audio.chunking`, `data.audio.corpus`, `data.audio.utils`, `data.audio.vad` |
+| `predict.audio_*` | `predict.audio.predictor`, `predict.audio.settings`, `predict.audio.timestamps` |
+| `predict.transcription`, `predict.wav2vec2` | `predict.audio.transcription`, `predict.audio.wav2vec2` |
 | Other `inputters.*` modules | `data.*` with the same module name |
 | `bin.convert.convert_HF` helper imports | `models.hf_checkpoint` for downloads, `models.hf_config` for config, `models.hf_tokenizer_assets` for tokenizer checks, `data.vocab_io` for SentencePiece vocabulary |
 | `bin.convert.compressed_tensors` | `models.hf_compressed_checkpoint` for readers and repacking, `models.hf_config` for validation and modelopt_fp8_targets |

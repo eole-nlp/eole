@@ -17,7 +17,7 @@ from eole.bin.convert import convert_silero
 from eole.bin.convert.convert_silero import _convert_weights
 from eole.bin.main import build_parser
 from eole.config.run import VADConfig
-from eole.data.audio_vad import build_speech_detector, speech_chunks
+from eole.data.audio.vad import build_speech_detector, speech_chunks
 from eole.models import hf_resolver
 from eole.modules.vad.silero import SileroVAD
 

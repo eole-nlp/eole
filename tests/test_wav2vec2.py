@@ -23,7 +23,7 @@ from eole.predict import get_infer_class
 from eole.predict.alignment import SpeechAligner, build_aligner
 from eole.predict.alignment.providers import resolve_alignment_checkpoint
 from eole.predict.alignment.wav2vec2 import Wav2Vec2WordAligner
-from eole.predict.wav2vec2 import Wav2Vec2CTC, Wav2Vec2Predictor
+from eole.predict.audio.wav2vec2 import Wav2Vec2CTC, Wav2Vec2Predictor
 
 TOKENS = ["A", "<pad>", "_", "É", "B", "'", "<unk>", "<s>", "</s>"]
 SPECIALS = dict(pad_token="<pad>", unk_token="<unk>", bos_token="<s>", eos_token="</s>")

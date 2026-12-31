@@ -3,9 +3,9 @@
 from eole.predict.translator import Translator
 from eole.predict.generator import GeneratorLM
 from eole.predict.encoder import Encoder
-from eole.predict.audio_predictor import AudioPredictor
-from eole.predict.transcription import PromptedTranscriptionPredictor
-from eole.predict.wav2vec2 import Wav2Vec2Predictor
+from eole.predict.audio.predictor import AudioPredictor
+from eole.predict.audio.transcription import PromptedTranscriptionPredictor
+from eole.predict.audio.wav2vec2 import Wav2Vec2Predictor
 from eole.predict.streamer import GenerationStreamer  # noqa: F401
 
 from eole.predict.beam_search import GNMTGlobalScorer

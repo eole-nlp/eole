@@ -20,7 +20,7 @@ def _sample_count(path, sample_rate):
                     if len(wav.readframes(1)) != wav.getnchannels() * wav.getsampwidth():
                         raise ValueError("truncated WAV file")
                 return frames
-    from eole.data.audio_utils import load_audio
+    from eole.data.audio.utils import load_audio
 
     return len(load_audio(path, sample_rate=sample_rate))
 
@@ -148,7 +148,7 @@ class AudioCorpusIterator(object):
 
     def _process(self, stream):
         import torch
-        from eole.data.audio_utils import load_audio
+        from eole.data.audio.utils import load_audio
 
         for i, example in enumerate(stream):
             source = example["audio_path"]
@@ -214,13 +214,13 @@ class AudioTextCorpusIterator(object):
         self.audio_features = audio_features
         self.features = None
         if audio_features is not None:
-            from eole.data.audio_utils import NormalizedLogMel
+            from eole.data.audio.utils import NormalizedLogMel
 
             self.features = NormalizedLogMel(audio_features, num_mel_bins)
 
     def _get_mel_transform(self):
         if self._mel_transform is None:
-            from eole.data.audio_utils import MelSpectrogram
+            from eole.data.audio.utils import MelSpectrogram
 
             self._mel_transform = MelSpectrogram(
                 sample_rate=self.sample_rate,
@@ -236,7 +236,7 @@ class AudioTextCorpusIterator(object):
 
     def _process(self, stream):
         import torch
-        from eole.data.audio_utils import load_audio, log_mel_spectrogram
+        from eole.data.audio.utils import load_audio, log_mel_spectrogram
 
         for i, example in enumerate(stream):
             audio_path = example["audio_path"]

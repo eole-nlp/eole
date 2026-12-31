@@ -6,7 +6,7 @@ from eole.utils.misc import optional_dependency_error
 from eole.constants import CorpusName, CorpusTask
 from eole.transforms import TransformPipe
 from eole.data.text_utils import transform_bucket
-from eole.data.audio_corpus import (
+from eole.data.audio.corpus import (
     AudioCorpus,
     AudioTextCorpus,
     AudioCorpusIterator,

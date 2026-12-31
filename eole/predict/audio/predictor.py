@@ -10,14 +10,14 @@ from time import time
 
 import torch
 
-from eole.data.audio_chunking import AudioChunk, merge_speech_chunks
-from eole.data.audio_utils import MelSpectrogram, log_mel_spectrogram
-from eole.data.audio_vad import build_speech_detector
+from eole.data.audio.chunking import AudioChunk, merge_speech_chunks
+from eole.data.audio.utils import MelSpectrogram, log_mel_spectrogram
+from eole.data.audio.vad import build_speech_detector
 from eole.predict.alignment import build_aligner
 from eole.predict.alignment.vad import trim_word_pauses
 from eole.predict.alignment.whisper import align_words, text_tokens
-from eole.predict.audio_settings import audio_defaults, audio_request, search_settings
-from eole.predict.audio_timestamps import format_transcription, wants_words
+from eole.predict.audio.settings import audio_defaults, audio_request, search_settings
+from eole.predict.audio.timestamps import format_transcription, wants_words
 from eole.predict.translator import Translator
 
 

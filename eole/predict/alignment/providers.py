@@ -37,7 +37,7 @@ class AlignmentProvider(SpeechAligner, Protocol):
 
 
 def _wav2vec2(path, model):
-    from eole.predict.wav2vec2 import Wav2Vec2CTC
+    from eole.predict.audio.wav2vec2 import Wav2Vec2CTC
 
     if model.ctc_vocab_size is None:
         raise ValueError("Wav2Vec2 alignment requires a CTC head.")

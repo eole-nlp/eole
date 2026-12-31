@@ -230,17 +230,15 @@ streaming, CT2 and generation-time reranking still require one process.
 
 `eole/data/`
 : Everything between a file on disk and a batch tensor: corpus readers
-  (`text_corpus.py`, `audio_corpus.py`, `image_utils.py`), tokenization helpers
+  (`text_corpus.py`, `audio/corpus.py`, `image_utils.py`), tokenization helpers
   (`text_utils.py`), vocabulary construction (`vocab.py`), vocabulary I/O
   (`vocab_io.py`), and the dynamic batch iterator (`batching.py`).
   `alignment.py` handles token alignments and `documents.py` preserves document structure.
   `chat_template.py` and the SFT transform share validation in `messages.py`.
-  `audio_chunking.py` splits waveforms into absolute sample spans;
-  `audio_vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
+  `audio/chunking.py` splits waveforms into absolute sample spans;
+  `audio/vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
   into speech spans using the same `AudioChunk` type.
-  `audio_utils.py` extracts mel features and pads them into batches.
-  The package name is inherited from OpenNMT-py
-  and no longer describes it well: nothing here "inputs".
+  `audio/utils.py` extracts mel features and pads them into batches.
 
 `eole/transforms/`
 : Corpus-level text pre/post-processing. Each transform registers itself with
@@ -283,15 +281,15 @@ streaming, CT2 and generation-time reranking still require one process.
   `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
   search; `prediction.py` holds the batched result type; `generator.py`,
   `translator.py`, `encoder.py` and the two scorer predictors are per-task
-  drivers. Two audio drivers reuse `Translator` search: `audio_predictor.py` handles
-  Whisper's timestamp seeking; `transcription.py` decodes Cohere's prompted
+  drivers. Two audio drivers reuse `Translator` search: `audio/predictor.py` handles
+  Whisper's timestamp seeking; `audio/transcription.py` decodes Cohere's prompted
   chunks and rejoins them per recording. Both can use a speech detector,
   loaded once per predictor on first use. `chunk_skip` skips silent windows
   on Whisper's seek grid or filters Cohere's energy-based chunks. `segment`
-  groups speech spans with `audio_chunking.py` up to each model's chunk limit,
+  groups speech spans with `data/audio/chunking.py` up to each model's chunk limit,
   preserving internal gaps and absolute sample offsets.
-  `audio_settings.py` resolves each request from the configured defaults and
-  passes only supported search options to the generic predictor. `audio_timestamps.py`
+  `audio/settings.py` resolves each request from the configured defaults and
+  passes only supported search options to the generic predictor. `audio/timestamps.py`
   validates timestamp requests and serializes captions in absolute recording
   seconds. Segment selection and word alignment are separate: Whisper uses
   timestamp tokens or speech spans for segments. `alignment/whisper.py` uses
@@ -301,7 +299,7 @@ streaming, CT2 and generation-time reranking still require one process.
   trims word edges in pauses using the original, unmerged speech spans.
   `alignment/cohere.py` maps generated or supplied text to labels and
   uses `alignment/ctc.py` to find CTC paths and optionally
-  refine word boundaries. `wav2vec2.py` uses greedy CTC decoding.
+  refine word boundaries. `audio/wav2vec2.py` uses greedy CTC decoding.
   `InferenceEnginePY.align_audio()` times a supplied transcript using the
   configured aligner or the model's native aligner, without transcription or VAD.
   Aligners convert frames to absolute time; the formatter never shifts timestamps.
@@ -381,7 +379,7 @@ pattern for anything new.
 |---|---|---|
 | Encoder type | `eole/encoders/__init__.py` | `str2enc` |
 | Audio predictor | `eole/predict/__init__.py` | `AUDIO_PREDICTORS` (by architecture) |
-| Audio chunking strategy | `eole/data/audio_chunking.py` | `AUDIO_CHUNKERS` + `AudioChunkingConfig.strategy` |
+| Audio chunking strategy | `eole/data/audio/chunking.py` | `AUDIO_CHUNKERS` + `AudioChunkingConfig.strategy` |
 | Hugging Face architecture | `eole/models/hf_mappings.py` | `ARCH_TABLE` + `MODEL_OVERRIDES` (tensors and config callbacks) |
 | Decoder type | `eole/decoders/__init__.py` | `str2dec` |
 | Vision→text projector | `eole/adapters/__init__.py` | `str2adapter` |

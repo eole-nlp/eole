@@ -115,7 +115,7 @@ class EoleTranscriber:
 
     def transcribe(self, rows):
         import torch
-        from eole.data.audio_utils import log_mel_spectrogram
+        from eole.data.audio.utils import log_mel_spectrogram
 
         p = self.predictor
         param = next(p.model.parameters())

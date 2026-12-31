@@ -13,7 +13,7 @@ from benchmarks.audio.prepare import write_wav
 from eole.config.cli import read_config_file
 from eole.config.run import PredictConfig, TrainConfig
 from eole.constants import CorpusTask
-from eole.data.audio_utils import NormalizedLogMel, load_audio
+from eole.data.audio.utils import NormalizedLogMel, load_audio
 from eole.data.batching import build_dynamic_dataset_iter
 from eole.data.vocab_io import dict_to_vocabs, save_vocab
 from eole.models import AudioEncoderDecoderModel

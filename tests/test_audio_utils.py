@@ -4,7 +4,7 @@ from tempfile import NamedTemporaryFile
 
 import torch
 
-from eole.data.audio_utils import MelSpectrogram, load_audio, log_mel_spectrogram
+from eole.data.audio.utils import MelSpectrogram, load_audio, log_mel_spectrogram
 
 
 class TestAudioUtils(unittest.TestCase):

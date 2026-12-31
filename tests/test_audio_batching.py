@@ -2,8 +2,8 @@ from unittest.mock import Mock, patch
 
 import torch
 
-from eole.data.audio_utils import tensorify_audio
-from eole.predict.audio_predictor import AudioPredictor
+from eole.data.audio.utils import tensorify_audio
+from eole.predict.audio.predictor import AudioPredictor
 
 
 def predictor():
@@ -42,7 +42,7 @@ def test_whisper_training_and_reload(tmp_path, monkeypatch):
     paths.write_text("short\nlong\n")
     targets.write_text("".join("".join(prefix) + text + eos + "\n" for text in ("hello world", "hello")))
     clips = {"short": torch.zeros(3200), "long": torch.zeros(24000)}
-    monkeypatch.setattr("eole.data.audio_utils.load_audio", lambda path, sample_rate: clips[path])
+    monkeypatch.setattr("eole.data.audio.utils.load_audio", lambda path, sample_rate: clips[path])
     config = TrainConfig(
         src_vocab=str(base / "vocab.txt"),
         share_vocab=True,
@@ -126,7 +126,7 @@ def test_independent_seeks_and_row_removal():
         return [([int(x[0]), 102 if x[0] == 10 else 103, 0], 1.0) for x in batch["src"]]
 
     p._decode_with_fallback_batch = decode
-    with patch("eole.predict.audio_predictor.log_mel_spectrogram", side_effect=lambda x, *a, **k: x):
+    with patch("eole.predict.audio.predictor.log_mel_spectrogram", side_effect=lambda x, *a, **k: x):
         rows = p._predict_with_timestamps_batched(batch["src"], "cpu")
     assert [[s["text"] for s in row] for row in rows] == [["10", "12"], ["20"], ["30", "34"]]
     assert [row[-1]["end"] for row in rows] == [1.5, 0.5, 2]
