@@ -16,7 +16,7 @@ import eole
 from eole.bin.run.base import RunBin
 from eole.config.config import Config
 from eole.config.run import TrainConfig
-from eole.utils.report_manager import (
+from eole.training.reporting import (
     CompositeReportMgr,
     ReportMgrBase,
     StdoutReportMgr,
@@ -131,7 +131,7 @@ class TestTrackioReportMgr(unittest.TestCase):
 
         assert mgr._disabled is True
 
-    @patch("eole.utils.report_manager.trackio", create=True)
+    @patch("eole.training.reporting.trackio", create=True)
     def test_close_calls_finish(self, mock_trackio):
         mgr = TrackioReportMgr(report_every=5)
 
@@ -140,7 +140,7 @@ class TestTrackioReportMgr(unittest.TestCase):
 
         mock_trackio.finish.assert_called_once()
 
-    @patch("eole.utils.report_manager.trackio", create=True)
+    @patch("eole.training.reporting.trackio", create=True)
     def test_close_skipped_when_disabled(self, mock_trackio):
         mgr = TrackioReportMgr(report_every=5)
         mgr._disabled = True
@@ -152,7 +152,7 @@ class TestTrackioReportMgr(unittest.TestCase):
 
 class TestBuildReportManagerTrackio(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("eole.utils.report_manager._git_short_commit", return_value="abc1234"))
+        self.enterContext(patch("eole.training.reporting._git_short_commit", return_value="abc1234"))
 
     def _make_config(self, config_file=None, **overrides):
         kwargs = dict(

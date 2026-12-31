@@ -12,7 +12,7 @@ from torch.nn import functional as F
 from eole.training.comet import CometObjective, combined, sample_mode, save_model, training_batches
 from eole.config.training import TrainingConfig
 from eole.training.trainer import Trainer
-from eole.utils import Statistics
+from eole.training.statistics import Statistics
 from eole.training.optimizers import Optimizer
 
 

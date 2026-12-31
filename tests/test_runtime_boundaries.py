@@ -53,7 +53,8 @@ def test_utility_import_does_not_load_runtimes():
     # A fresh interpreter avoids depending on which tests ran first.
     code = """
 import sys
-import eole.utils
+import eole.utils.logging
+assert "torch" not in sys.modules
 assert not {"eole.predict", "eole.training", "eole.scorers"} & sys.modules.keys()
 """
     subprocess.run([sys.executable, "-c", code], cwd=ROOT.parent, check=True)

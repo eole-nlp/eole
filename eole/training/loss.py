@@ -4,13 +4,13 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from eole.utils.alignment import make_batch_align_matrix
-from eole.utils.statistics import Statistics
+from eole.training.statistics import Statistics
 from eole.modules.legacy.sparse_losses import SparsemaxLoss
 from eole.modules.legacy.sparse_activations import LogSparsemax
 from eole.constants import DefaultTokens
 from eole.utils.logging import logger
 from eole.utils.misc import get_device, optional_dependency_error, use_gpu
-from eole.utils.attention_entropy import UnsupportedAggregationError, compute_batch_attention_entropy
+from eole.training.attention_entropy import UnsupportedAggregationError, compute_batch_attention_entropy
 
 try:
     import ctranslate2
@@ -460,7 +460,7 @@ class LossCompute(nn.Module):
 
         Returns:
             A tuple (loss, stats, estimloss) with the total loss,
-            a :obj:`eole.utils.Statistics` instance, and the estimator loss.
+            a :obj:`eole.training.statistics.Statistics` instance, and the estimator loss.
         """
         # take into account here the tgt_shift_index (0 / 1 = LM/NMT)
         flat_tgt = batch["tgt"][:, self.tgt_shift_index :].contiguous().view(-1)
@@ -533,7 +533,7 @@ class LossCompute(nn.Module):
                 normalize ``mtp_loss`` into a per-token metric
 
         Returns:
-            :obj:`eole.utils.Statistics` : statistics for this batch.
+            :obj:`eole.training.statistics.Statistics` : statistics for this batch.
         """
         non_padding = target.ne(self.padding_idx)
         num_non_padding = non_padding.sum().item()

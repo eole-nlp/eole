@@ -44,7 +44,7 @@ Trainer
 .. autoclass:: eole.training.trainer.Trainer
     :members:
 
-.. autoclass:: eole.utils.Statistics
+.. autoclass:: eole.training.statistics.Statistics
     :members:
 
 Loss

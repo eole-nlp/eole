@@ -83,12 +83,12 @@ Attention entropy is automatically logged to TensorBoard under:
 
 ### Files Modified/Added
 
-1. **`eole/utils/attention_entropy.py`** (NEW)
+1. **`eole/training/attention_entropy.py`** (NEW)
    - Core entropy computation functions
    - Handles different attention tensor formats
    - Supports batch processing and aggregation
 
-2. **`eole/utils/statistics.py`** (MODIFIED)
+2. **`eole/training/statistics.py`** (MODIFIED)
    - Added `attention_entropy` and `n_attention_samples` fields
    - Updated `update()`, `output()`, and `log_tensorboard()` methods
    - Added `avg_attention_entropy()` method
@@ -101,9 +101,6 @@ Attention entropy is automatically logged to TensorBoard under:
 4. **`eole/config/training.py`** (MODIFIED)
    - Added configuration options for attention entropy
    - Includes validation and documentation
-
-5. **`eole/utils/__init__.py`** (MODIFIED)
-   - Added imports for attention entropy functions
 
 ### Key Functions
 

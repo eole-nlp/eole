@@ -10,7 +10,7 @@ from torch.nn import functional as F
 
 from eole.data.decoder_text import check_context, decoder_context, encode_prompt, encode_text
 from eole.training.completion import score_completions
-from eole.utils.statistics import Statistics
+from eole.training.statistics import Statistics
 from eole.utils.logging import logger
 
 

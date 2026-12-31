@@ -27,8 +27,8 @@ from trackio import Api
 from trackio.sqlite_storage import SQLiteStorage
 
 from eole.config.run import TrainConfig
-from eole.utils.report_manager import build_report_manager
-from eole.utils.statistics import Statistics
+from eole.training.reporting import build_report_manager
+from eole.training.statistics import Statistics
 
 project = "eole-trackio-it-" + uuid.uuid4().hex[:8]
 run_name = "run"

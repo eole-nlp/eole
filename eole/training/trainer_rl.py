@@ -8,7 +8,7 @@ from typing import Any, Dict
 
 import torch
 
-import eole.utils
+from eole.training.statistics import Statistics
 from eole.training.trainer import Trainer
 from eole.training.completion import score_completions
 from eole.training.rollout import generate, split_examples
@@ -127,7 +127,7 @@ class RLTrainer(Trainer):
                     )
                     self.optim.backward(loss * (len(reward) / len(rewards)))
                     metrics["reward"] = metrics.pop("reward_mean")
-                    stats = eole.utils.Statistics(
+                    stats = Statistics(
                         loss=loss.item() * len(reward),
                         n_batchs=1,
                         n_sents=len(reward),

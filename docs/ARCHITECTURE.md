@@ -66,9 +66,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
 
 [`test_runtime_boundaries.py`](../tests/test_runtime_boundaries.py) checks imports
 inside functions and type guards as well as at module scope. Import each
-implementation from its owning package. The old utility modules remain available
-to external callers. The tests check that their public names resolve to the
-same objects and reject new internal imports through those paths.
+implementation from its owning package. The changelog lists the replacement import paths.
 
 ## Where does a new feature go?
 
@@ -257,8 +255,7 @@ streaming, CT2 and generation-time reranking still require one process.
 `eole/utils/`
 : Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
   `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
-  the caches (`request_cache.py`, `verifier_cache.py`), plus training-side pieces
-  (`statistics.py`, `report_manager.py`, `rl_loss.py`). Both the SFT transform
+  the caches (`request_cache.py`, `verifier_cache.py`), and shared data helpers. Both the SFT transform
   and chat renderer use `messages.py` to validate conversation roles and text.
 
 `eole/predict/`
@@ -348,6 +345,8 @@ streaming, CT2 and generation-time reranking still require one process.
 : `launcher.py` selects CPU, one GPU or distributed execution.
   `parallel.py` starts ranks and coordinates collective decisions.
   `worker.py` prepares each process, its model, optimizer and iterators.
+  `reporting.py` and `statistics.py` track training progress.
+  `rl_loss.py` and `attention_entropy.py` support training objectives.
   `trainer.py` owns the loop and gradient synchronization.
   `earlystopping.py` tracks patience and looks up metric direction in the scorer registry.
   `loss.py` computes supervised losses and batch statistics.

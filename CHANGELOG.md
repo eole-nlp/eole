@@ -26,10 +26,15 @@ Update imports from the former forwarding modules. Paths below are relative to `
 | `utils.optimizers` | `training.optimizers` |
 | `utils.scorer` | `scorers.common` |
 | `utils.scoring_utils` | `training.validation` |
+| `utils.statistics` | `training.statistics` |
+| `utils.report_manager` | `training.reporting` |
+| `utils.attention_entropy` | `training.attention_entropy` |
+| `utils.rl_loss` | `training.rl_loss` |
 
 Import `Optimizer` and `MultipleOptimizer` from `eole.training.optimizers` and
 `EarlyStopping` and `scorers_from_config` from `eole.training.earlystopping` directly.
-These names are no longer exported by `eole.utils`.
+The `eole.utils` package no longer re-exports helpers. Import `Statistics` from
+`eole.training.statistics` and `build_report_manager` from `eole.training.reporting`.
 
 ## 0.7.5
 

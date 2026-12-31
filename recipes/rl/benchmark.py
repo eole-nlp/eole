@@ -13,7 +13,7 @@ from tokenizers import Tokenizer
 
 from eole.config.run import TrainConfig
 from eole.training.worker import configure_process, prepare_trainer
-from eole.utils.statistics import Statistics
+from eole.training.statistics import Statistics
 
 
 def run(args, output):

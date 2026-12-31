@@ -5,8 +5,8 @@ from unittest.mock import Mock, patch
 
 import pytest
 
-from eole.utils.report_manager import StdoutReportMgr
-from eole.utils.statistics import Statistics
+from eole.training.reporting import StdoutReportMgr
+from eole.training.statistics import Statistics
 
 
 def pairs(n, accuracy):
@@ -25,7 +25,7 @@ def test_pair_reporting_and_reset(partition):
     manager = StdoutReportMgr(report_every=len(partition), start_time=0)
     interval = Statistics()
     total = Statistics()
-    with patch("eole.utils.statistics.logger.info") as log:
+    with patch("eole.training.statistics.logger.info") as log:
         for step, size in enumerate(partition, 1):
             batch = pairs(size, float(step != len(partition)))
             interval.update(batch)
@@ -68,7 +68,7 @@ def test_policy_reports_pool_rewards_and_preserve_throughput(monkeypatch):
         assert values["train/reward"] == 0.75 and values["train/tgtper"] > 0
         assert values["train/lr"] == 0.01
         assert not {"train/ppl", "train/xent", "train/accuracy"} & values.keys()
-    with patch("eole.utils.report_manager.logger.info") as log:
+    with patch("eole.training.reporting.logger.info") as log:
         StdoutReportMgr(1)._report_step(0.01, None, 4, train_stats=stats)
         assert "perplexity" not in str(log.call_args_list)
 

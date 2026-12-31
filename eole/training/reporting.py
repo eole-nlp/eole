@@ -12,6 +12,7 @@ from pathlib import Path
 import yaml
 
 import eole
+from eole.training.statistics import Statistics
 from eole.utils.misc import optional_dependency_error
 
 from eole.utils.logging import logger
@@ -192,9 +193,9 @@ class ReportMgrBase(object):
 
         if step % self.report_every == 0:
             if multigpu:
-                report_stats = eole.utils.Statistics.all_gather_stats(report_stats)
+                report_stats = Statistics.all_gather_stats(report_stats)
             self._report_training(step, num_steps, learning_rate, patience, report_stats)
-            return eole.utils.Statistics()
+            return Statistics()
         else:
             return report_stats
 
