@@ -59,6 +59,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
 |---|---|---|
 | `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Checked by `tests/test_runtime_boundaries.py` |
 | `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Checked by `tests/test_runtime_boundaries.py` |
+| `data/`, `transforms/`, `decoders/` and `modules/` stay independent of execution and interfaces | Data processing and model construction can run without prediction or training | Checked by `tests/test_runtime_boundaries.py` |
 | Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Checked by `tests/test_runtime_boundaries.py` |
 | `models/` never imports `bin/` | A library must not depend on its CLI | Checked by `tests/test_runtime_boundaries.py` |
 | `scorers/` stays independent of training and interfaces | Metrics serve prediction and training callers | Checked by `tests/test_runtime_boundaries.py` |

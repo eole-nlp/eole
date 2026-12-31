@@ -8,13 +8,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1] / "eole"
 INTERFACES = {"api", "bin", "server"}
+EXECUTION = {"predict", "training"}
 FORBIDDEN = {
     "predict": INTERFACES,
     "training": INTERFACES,
     "scorers": INTERFACES | {"training"},
     "models": {"bin"},
-    "decoders": {"predict"},
-    "modules": {"predict"},
+    "data": INTERFACES | EXECUTION,
+    "transforms": INTERFACES | EXECUTION,
+    "decoders": INTERFACES | EXECUTION,
+    "modules": INTERFACES | EXECUTION,
     "config": {"predict", "server", "bin"},
 }
 
