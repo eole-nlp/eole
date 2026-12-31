@@ -8349,7 +8349,7 @@ __metadata:
     "@types/react": "npm:^19.3.4"
     clsx: "npm:^2.0.0"
     docusaurus-lunr-search: "npm:^3.4.2"
-    katex: "npm:^0.19.1"
+    katex: "npm:^0.19.4"
     prism-react-renderer: "npm:^2.3.0"
     react: "npm:^19.3.1"
     react-dom: "npm:^19.3.1"
@@ -10524,14 +10524,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"katex@npm:^0.19.1":
-  version: 0.19.1
-  resolution: "katex@npm:0.19.1"
+"katex@npm:^0.19.4":
+  version: 0.19.4
+  resolution: "katex@npm:0.19.4"
   dependencies:
     commander: "npm:^15.0.0"
   bin:
     katex: cli.js
-  checksum: 10c0/20ceeefe75b852acfb1739aa1fe64322acee332cdd7ccefb6e952285c27201ccfb92c65afb38d555d53a41756fba77b7cd60462f8cfce7323a3902ef2e57ad91
+  checksum: 10c0/f6c63874ad7063725347999b2a67cb6a982c3cbb6b6d4a9c929aaea133c299a935ffeb534927fce030cc5eb01ccfaf15f3a6e6818897b0014e42f927d29856ee
   languageName: node
   linkType: hard
 
