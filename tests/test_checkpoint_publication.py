@@ -1,5 +1,6 @@
 """A failed write must leave the previous checkpoint and live parameters intact."""
 
+import errno
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -67,7 +68,9 @@ def test_legacy_links_survive_failed_pointer_swap(saver, tmp_path, monkeypatch):
 
 
 def test_copy_fallback(saver, tmp_path):
-    with patch.object(Path, "symlink_to", side_effect=PermissionError):
+    with patch.object(Path, "symlink_to", side_effect=PermissionError), patch.object(
+        os, "link", side_effect=PermissionError(errno.EPERM, "Operation not permitted")
+    ):
         saver.save(1)
         saver.save(2)
     assert (tmp_path / "optimizer.pt").is_file()
@@ -87,6 +90,7 @@ def test_nested_tokenizer_follows_latest_and_rollback(saver, tmp_path, monkeypat
     monkeypatch.setattr(saver, "_save_transforms_artifacts", write_tokenizer)
     if copy:
         monkeypatch.setattr(Path, "symlink_to", Mock(side_effect=PermissionError))
+        monkeypatch.setattr(os, "link", Mock(side_effect=PermissionError(errno.EPERM, "Operation not permitted")))
     saver.save(1)
     alias = tmp_path / relative
     assert alias.read_text() == "step_1"

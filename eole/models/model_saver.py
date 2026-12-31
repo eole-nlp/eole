@@ -1,3 +1,4 @@
+import errno
 import os
 import torch
 import json
@@ -268,7 +269,13 @@ class TrainingModelSaver(ModelSaverBase):
                 if alias.is_symlink():
                     saved.symlink_to(alias.readlink())
                 elif alias.exists():
-                    os.link(alias, saved)
+                    try:
+                        os.link(alias, saved)
+                    except OSError as exc:
+                        if exc.errno not in (errno.EPERM, errno.EACCES, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV):
+                            raise
+                        # Filesystems such as exFAT do not support hard links.
+                        shutil.copy2(alias, saved)
                 os.replace(source, alias)
                 changed.append((alias, saved))
         except BaseException:
