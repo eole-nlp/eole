@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import dataclass
 
@@ -736,16 +737,24 @@ class GeneratorLM(Inference):
         elif getattr(self.model.mtp_heads[0], "emb_norm", None) is not None:
             self.model.init_mtp_cache(all_hidden, decoder_input, self.max_length)
 
+    _trace_speculation = False
+
+    def _speculation_range(self, phase):
+        if self._trace_speculation:
+            return torch.cuda.nvtx.range(f"eole.speculation.{phase}")
+        return nullcontext()
+
     def _speculative_round(self, state):
         """Draft, verify and commit one chunk, then queue the next draft context."""
         if state.pending_spec is not None:
             hidden, hidden_position = state.pending_spec
         else:
             hidden, hidden_position = state.hidden, state.hidden_position
-        state.step, next_hidden, next_position = self._speculative_draft_verify(
-            state.decode_strategy, hidden, hidden_position, state.step, state.streamer
-        )
-        state.pending_spec = (next_hidden, next_position)
+        with self._speculation_range("round"):
+            state.step, next_hidden, next_position = self._speculative_draft_verify(
+                state.decode_strategy, hidden, hidden_position, state.step, state.streamer
+            )
+            state.pending_spec = (next_hidden, next_position)
 
     def _log_draft_acceptance(self, plan):
         """Log how many drafted tokens the verifier accepted."""
@@ -842,7 +851,8 @@ class GeneratorLM(Inference):
 
         dspark = getattr(self, "dspark", None)
         block_drafter = dspark or getattr(self, "dflash2", None)
-        drafts = self._draft_chunk(block_drafter, hidden, seed, hidden_position, remaining)
+        with self._speculation_range("draft"):
+            drafts = self._draft_chunk(block_drafter, hidden, seed, hidden_position, remaining)
         num_draft = min(len(drafts), remaining - 1)
         if num_draft == 0:
             return step, hidden, hidden_position
@@ -850,18 +860,20 @@ class GeneratorLM(Inference):
         draft_tensor = torch.cat(drafts, dim=1)
         verify_input = torch.cat([seed, draft_tensor], dim=1)
 
-        verify_log_probs, verify_hidden, linear_layers = self._verify_chunk(
-            verify_input, decode_strategy, hidden_position, dspark, block_drafter
-        )
+        with self._speculation_range("verify"):
+            verify_log_probs, verify_hidden, linear_layers = self._verify_chunk(
+                verify_input, decode_strategy, hidden_position, dspark, block_drafter
+            )
         predicted = self._select_target_tokens(verify_log_probs, draft_tensor, decode_strategy)
         fast_chunk_advance = decode_strategy.target_prefix is None
         accepted, advance_count, finished = self._accepted_prefix(
             predicted, drafts, draft_tensor, num_draft, fast_chunk_advance, decode_strategy
         )
         self._count_drafts(num_draft, accepted)
-        self._commit_verification(
-            dspark, block_drafter, linear_layers, accepted, advance_count, fast_chunk_advance, verify_input
-        )
+        with self._speculation_range("commit"):
+            self._commit_verification(
+                dspark, block_drafter, linear_layers, accepted, advance_count, fast_chunk_advance, verify_input
+            )
         step, last_advanced = self._advance_verification(
             decode_strategy,
             predicted,
