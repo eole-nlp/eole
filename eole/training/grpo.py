@@ -5,8 +5,8 @@ import torch
 from eole.training.rollout import cached_group, split_examples
 from eole.training.completion import score_completions
 from eole.training.trainer_rl import RLTrainer
-from eole.utils.misc import get_autocast
-from eole.utils.statistics import Statistics
+from eole.utils.device import get_autocast
+from eole.training.statistics import Statistics
 
 
 def advantages(rewards, size):

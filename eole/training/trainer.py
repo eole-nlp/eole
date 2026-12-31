@@ -6,7 +6,8 @@ import time
 import torch
 from typing import List, Optional, Tuple, Dict, Any
 
-import eole.utils
+from eole.training.statistics import Statistics
+from eole.training.reporting import build_report_manager
 from eole.config.training import TrainingConfig
 from eole.training.earlystopping import EarlyStopping, scorers_from_config
 from eole.training.events import TrainingProgress
@@ -14,7 +15,7 @@ from eole.training.parallel import broadcast_stop, mean_batch_count
 from eole.utils.distributed import all_reduce_and_rescale_tensors
 from eole.training.loss import LossCompute
 from eole.utils.logging import logger
-from eole.utils.misc import clear_gpu_cache, get_autocast
+from eole.utils.device import clear_gpu_cache, get_autocast
 from eole.training.validation import ScoringPreparator
 from eole.scorers import get_scorers_cls, build_scorers, load_scorer_modules
 from eole.models.model_saver import TP_COL_PARALLEL_LAYERS, TP_ROW_PARALLEL_LAYERS
@@ -71,8 +72,8 @@ class BatchProcessor:
         batch: Dict[str, Any],
         normalization: int,
         accum_count: int,
-        total_stats: eole.utils.Statistics,
-        report_stats: eole.utils.Statistics,
+        total_stats: Statistics,
+        report_stats: Statistics,
     ) -> bool:
         """Process a single batch. Returns False if batch should be skipped."""
         try:
@@ -117,7 +118,7 @@ class BatchProcessor:
 
     def _compute_loss(
         self, src, tgt, src_len, batch: Dict[str, Any], normalization: int, accum_count: int, kwargs: Dict[str, Any]
-    ) -> Tuple[Optional[torch.Tensor], eole.utils.Statistics]:
+    ) -> Tuple[Optional[torch.Tensor], Statistics]:
         """Compute loss for a batch."""
         with get_autocast(enabled=self.optim.amp, dtype=self.optim.compute_dtype):
             model_output = self.model(src, tgt, src_len, with_align=self.with_align, **kwargs)
@@ -280,8 +281,8 @@ class Trainer:
         if self.scoring_preparator is not None:
             logger.info(f"Scoring with: {self.scoring_preparator.transforms}")
 
-        total_stats = eole.utils.Statistics()
-        report_stats = eole.utils.Statistics()
+        total_stats = Statistics()
+        report_stats = Statistics()
         self._start_report_manager(start_time=total_stats.start_time)
         clear_gpu_cache()
 
@@ -390,8 +391,8 @@ class Trainer:
         self,
         batches: List[Dict[str, Any]],
         normalization: int,
-        total_stats: eole.utils.Statistics,
-        report_stats: eole.utils.Statistics,
+        total_stats: Statistics,
+        report_stats: Statistics,
         step: int = 0,
     ):
         """Execute one training step on accumulated batches.
@@ -432,8 +433,8 @@ class Trainer:
         self,
         batches: List[Dict[str, Any]],
         normalization: int,
-        total_stats: eole.utils.Statistics,
-        report_stats: eole.utils.Statistics,
+        total_stats: Statistics,
+        report_stats: Statistics,
     ):
         """Process accumulated batches and update gradients."""
         self.optim.zero_grad(set_to_none=True)
@@ -467,7 +468,7 @@ class Trainer:
         self.gradient_synchronizer.synchronize()
         self.optim.step()
 
-    def _should_stop_early(self, valid_stats: Optional[eole.utils.Statistics], step: int) -> bool:
+    def _should_stop_early(self, valid_stats: Optional[Statistics], step: int) -> bool:
         """Check if training should stop early."""
         if self.earlystopper is None:
             return False
@@ -551,7 +552,7 @@ class Trainer:
         valid_model.eval()
 
         with torch.no_grad():
-            stats = eole.utils.Statistics()
+            stats = Statistics()
             start = time.time()
             if self.batch_objective is not None:
                 stats = self.batch_objective.validate(valid_model, valid_iter, self.optim.training_step - 1)
@@ -597,7 +598,7 @@ class Trainer:
                     computed_metrics[metric] = self.valid_scorers[metric]["value"]
                     logger.info("validation {}: {}".format(metric, self.valid_scorers[metric]["value"]))
                     # Compute stats
-                    metric_stats = eole.utils.Statistics(0, 0, 0, 0, 0, 0, computed_metrics)
+                    metric_stats = Statistics(0, 0, 0, 0, 0, 0, computed_metrics)
 
                 # Update statistics.
                 stats.update(metric_stats)
@@ -711,7 +712,7 @@ def build_trainer(config, device_id, model, vocabs, optim, model_saver=None, bat
         else None
     )
 
-    report_manager = eole.utils.build_report_manager(config, gpu_rank)
+    report_manager = build_report_manager(config, gpu_rank)
     with_align = bool(getattr(getattr(config.model, "decoder", None), "lambda_align", 0.0) > 0)
 
     if running_config.rl_algorithm is not None:
@@ -774,7 +775,7 @@ def _build_rl_trainer(
     the RL path, and to avoid a circular import at module load time.
     """
     from eole.training.trainer_rl import RLTrainer
-    from eole.utils.rl_loss import build_rl_loss_compute
+    from eole.training.rl_loss import build_rl_loss_compute
     from eole.predict.generate_utils import GenerationConfig
     from eole.models.model import get_metadata
     from eole.models.registry import get_model_class
@@ -795,7 +796,7 @@ def _build_rl_trainer(
             running_config.rl_gen_temperature != 1 or running_config.rl_gen_top_k or running_config.rl_gen_top_p
         ):
             raise ValueError("Decoder REINFORCE requires unfiltered unit-temperature sampling")
-        from eole.inputters.decoder_text import prepare_tokenizer
+        from eole.data.decoder_text import prepare_tokenizer
 
         tokenizer = Tokenizer.from_file(spec.path)
         special_ids = prepare_tokenizer(tokenizer, vocabs["specials"], vocabs)
@@ -805,7 +806,7 @@ def _build_rl_trainer(
     if dpo or running_config.rl_kl_coef != 0.0:
         _ref_meta = get_metadata(running_config.rl_reference_model)
         _ref_model_class = get_model_class(_ref_meta["config"].model)
-        from eole.inputters.inputter import dict_to_vocabs
+        from eole.data.vocab_io import dict_to_vocabs
 
         ref_vocab = dict_to_vocabs(_ref_meta["vocab"])
         if any(ref_vocab[k].tokens_to_ids != vocabs[k].tokens_to_ids for k in ("src", "tgt")):

@@ -17,7 +17,7 @@ from eole.predict.engine import InferenceEnginePY
 from eole.config.run import PredictConfig
 from eole.utils.logging import logger
 from eole.server.utils import estimate_tokens
-from eole.utils.chat_template import render_chat_template
+from eole.data.chat_template import render_chat_template
 from eole.server.ui_speculation import capabilities
 from eole.server.traffic import Traffic
 

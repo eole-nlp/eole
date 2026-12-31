@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from eole.config.run import RerankingConfig
-from eole.inference_engine import InferenceEngine
+from eole.predict.engine import InferenceEngine
 from eole.predict.rerank import build_qe, rerank_file
 
 

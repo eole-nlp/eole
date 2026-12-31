@@ -8,7 +8,7 @@ import torch
 from tokenizers import Tokenizer, models, pre_tokenizers
 
 from eole.constants import CorpusTask, ModelType
-from eole.inputters.text_utils import Numericalizer, clean_example, tensorify
+from eole.data.text_utils import Numericalizer, clean_example, tensorify
 from eole.training.trainer import Trainer
 from eole.transforms.sft import SFTConfig, SFTTokenizer
 

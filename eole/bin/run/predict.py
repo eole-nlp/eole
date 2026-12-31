@@ -4,7 +4,8 @@ from eole.predict.engine import InferenceEnginePY
 from eole.predict.ct2_engine import InferenceEngineCT2
 from eole.constants import ModelType
 from argparse import ArgumentParser
-from eole.utils.misc import use_gpu, set_random_seed
+from eole.utils.device import use_gpu
+from eole.utils.misc import set_random_seed
 from torch.profiler import profile, record_function, ProfilerActivity
 from eole.config.run import PredictConfig
 from eole.bin.run.base import RunBin

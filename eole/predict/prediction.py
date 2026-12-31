@@ -2,7 +2,7 @@
 
 import os
 from eole.constants import DefaultTokens
-from eole.utils.alignment import build_align_pharaoh
+from eole.data.alignment import build_align_pharaoh
 
 
 class PredictionBuilder(object):

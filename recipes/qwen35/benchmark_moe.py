@@ -7,7 +7,7 @@ import statistics
 import time
 
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 import torch
 
 

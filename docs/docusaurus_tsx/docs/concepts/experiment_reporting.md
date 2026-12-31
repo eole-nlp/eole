@@ -124,7 +124,7 @@ trackio_group: experiments-v1
 
 ## Extending with a Custom Report Backend
 
-For advanced integrations, implement your own manager by subclassing `ReportMgrBase` from `eole.utils.report_manager` and then compose it with `CompositeReportMgr`.
+For advanced integrations, implement your own manager by subclassing `ReportMgrBase` from `eole.training.reporting` and then compose it with `CompositeReportMgr`.
 
 At minimum, implement:
 
@@ -137,7 +137,7 @@ If you instantiate a manager directly, call `start()` before the first `report_t
 Example sketch:
 
 ```python
-from eole.utils.report_manager import CompositeReportMgr, ReportMgrBase, StdoutReportMgr
+from eole.training.reporting import CompositeReportMgr, ReportMgrBase, StdoutReportMgr
 
 
 class MyBackendReportMgr(ReportMgrBase):

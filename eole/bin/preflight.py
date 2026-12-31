@@ -12,7 +12,7 @@ from eole.config.vad import resolve_silero_checkpoint
 from eole.constants import InferenceConstants
 from eole.models.hf_resolver import is_hf_model_directory, is_hf_model_id
 from eole.ops import _CPP_OPS_AVAILABLE, _DYNAMIC_QUANT_OPS_AVAILABLE
-from eole.utils.misc import get_device_type
+from eole.utils.device import get_device_type
 
 _ENV_REFERENCE = re.compile(r"\$\{([A-Za-z_][A-Za-z_0-9]*)\}|\$([A-Za-z_][A-Za-z_0-9]*)")
 

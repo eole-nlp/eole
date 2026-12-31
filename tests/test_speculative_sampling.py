@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 
 import torch
 
-from eole.predict.speculative_sampling import apply_token_penalties, sample_target_chunk
+from eole.predict.speculation.sampling import apply_token_penalties, sample_target_chunk
 from eole.predict.generator import GeneratorLM
 
 
@@ -166,7 +166,7 @@ class TestSpeculativeSampling(unittest.TestCase):
                 )
                 streamer = Mock()
                 with patch(
-                    "eole.predict.speculative_sampling.sample_target_chunk", return_value=torch.tensor([selected])
+                    "eole.predict.speculation.sampling.sample_target_chunk", return_value=torch.tensor([selected])
                 ), patch("eole.predict.generator.GatedDeltaNet.commit_speculation_group") as commit:
                     step, _, position = GeneratorLM._speculative_draft_verify(
                         predictor, strategy, torch.zeros(1, 1, 4), 7, 1, streamer

@@ -6,8 +6,8 @@ import pytest
 
 from eole.config.training import TrainingConfig
 from eole.constants import CorpusTask, ModelType
-from eole.inputters.dynamic_iterator import DynamicDatasetIter, SequentialMixer
-from eole.inputters.text_corpus import ParallelCorpus
+from eole.data.batching import DynamicDatasetIter, SequentialMixer
+from eole.data.text_corpus import ParallelCorpus
 from eole.transforms.misc import FilterTooLongConfig, FilterTooLongTransform
 
 

@@ -10,8 +10,8 @@ import torch
 import torch.nn.functional as F
 
 from eole.config.models import TransformerDecoderConfig
-from eole.modules.gdn import gated_delta_net as gdn
-from eole.modules.gdn import kernels as gdn_kernels
+from eole.modules.gdn import kernels as gdn
+from eole.modules.gdn.layer import GatedDeltaNet
 
 FAST_KERNELS = (
     "causal_conv1d_fn",
@@ -30,9 +30,9 @@ def test_fla_fast_paths_loaded():
 
     # The standalone causal-conv1d package can take precedence in eager dispatch.
     assert fla_ops._fla_causal_conv1d_update is causal_conv1d_update
-    assert gdn_kernels._fla_rmsnorm_gated
-    assert gdn_kernels.chunk_gated_delta_rule is not None
-    assert gdn_kernels.fused_recurrent_gated_delta_rule is not None
+    assert gdn._fla_rmsnorm_gated
+    assert gdn.chunk_gated_delta_rule is not None
+    assert gdn.fused_recurrent_gated_delta_rule is not None
 
 
 def new_layer():
@@ -48,7 +48,7 @@ def new_layer():
         linear_num_key_heads=2,
         linear_num_value_heads=2,
     )
-    layer = gdn.GatedDeltaNet(config, layer_idx=0)
+    layer = GatedDeltaNet(config, layer_idx=0)
     for module in (
         layer.in_proj_qkv,
         layer.in_proj_z,
@@ -79,7 +79,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
         bias = torch.randn(16, device="cuda")
         for activation in (None, "silu", "swish"):
             with self.subTest(activation=activation):
-                with patch.object(gdn_kernels, "causal_conv1d_fn", side_effect=standalone_conv) as kernel:
+                with patch.object(gdn, "causal_conv1d_fn", side_effect=standalone_conv) as kernel:
                     actual = gdn._causal_conv1d_dispatch(x, weight, bias, activation)
                 normalized = "silu" if activation == "swish" else activation
                 kernel.assert_called_once_with(x, weight, bias, activation=normalized)
@@ -103,7 +103,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
                     weight = torch.randn(16, 3, device=device)
                     bias = torch.randn(16, device=device)
                     # Force the fallback on GPU too, independently of installed packages.
-                    with patch.object(gdn_kernels, "causal_conv1d_fn", None):
+                    with patch.object(gdn, "causal_conv1d_fn", None):
                         actual = gdn._causal_conv1d_dispatch(x, weight, bias, activation)
                     expected = F.conv1d(x, weight[:, None], bias, padding=2, groups=16)[..., :7]
                     if activation is not None:
@@ -112,7 +112,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
                     initial = torch.randn(1, 16, 3, device=device)
                     unchanged_state = initial.clone()
                     expected_state, actual_state = initial.clone(), initial.clone()
-                    with patch.object(gdn_kernels, "causal_conv1d_update", None):
+                    with patch.object(gdn, "causal_conv1d_update", None):
                         updated = gdn._causal_conv1d_update_dispatch(x[..., :1], actual_state, weight, bias, activation)
                     reference = gdn._torch_causal_conv1d_update(
                         x[..., :1],
@@ -126,8 +126,8 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
                     # Unsupported activations must fail before launching either backend
                     # or mutating the decode cache.
                     with (
-                        patch.object(gdn_kernels, "causal_conv1d_fn") as prefill,
-                        patch.object(gdn_kernels, "causal_conv1d_update") as decode,
+                        patch.object(gdn, "causal_conv1d_fn") as prefill,
+                        patch.object(gdn, "causal_conv1d_update") as decode,
                     ):
                         with self.assertRaisesRegex(ValueError, "Unsupported causal convolution activation"):
                             gdn._causal_conv1d_dispatch(x, weight, bias, "gelu")
@@ -143,7 +143,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
                 kernels = [
                     stack.enter_context(
                         patch.object(
-                            gdn_kernels,
+                            gdn,
                             name,
                             side_effect=AssertionError("GPU kernel on CPU/MPS"),
                         )
@@ -180,7 +180,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
             for name in FAST_KERNELS:
                 stack.enter_context(
                     patch.object(
-                        gdn_kernels,
+                        gdn,
                         name,
                         side_effect=AssertionError("GPU kernel on CPU"),
                     )
@@ -204,7 +204,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
         x = torch.randn(2, 3, 16, requires_grad=True)
         gate = torch.randn_like(x, requires_grad=True)
         with patch.object(
-            gdn_kernels,
+            gdn,
             "_compiled_fla_rms_norm_gated",
             side_effect=AssertionError("GPU adapter"),
         ) as kernel:
@@ -263,7 +263,7 @@ class TestGatedDeltaNetDispatch(unittest.TestCase):
             # Wrap reference implementations so the test verifies GPU selection independently
             # of which optional packages are installed, including cache mutation.
             kernels = [
-                stack.enter_context(patch.object(gdn_kernels, name, wraps=reference))
+                stack.enter_context(patch.object(gdn, name, wraps=reference))
                 for name, reference in zip(
                     FAST_KERNELS,
                     (

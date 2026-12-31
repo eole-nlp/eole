@@ -13,8 +13,8 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from eole.utils.decoder_graph import CaptureCoordinator, DecoderGraph
-from eole.utils.tensor_parallel import broadcast_from_rank_zero
+from eole.decoders.decoder_graph import CaptureCoordinator, DecoderGraph
+from eole.utils.distributed import broadcast_from_rank_zero
 
 
 def _check_tensor_parallel_graph(rank, port, scenario, directory):

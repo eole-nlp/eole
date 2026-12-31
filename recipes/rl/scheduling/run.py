@@ -14,7 +14,7 @@ from safetensors.torch import save_file, load_file
 
 from eole.models.model_saver import get_metadata
 from eole.models.registry import get_model_class
-from eole.inputters.inputter import dict_to_vocabs
+from eole.data.vocab_io import dict_to_vocabs
 from eole.training.grpo import advantages, clipped_loss
 
 SLOTS = "ABCDEFGHIJKLMNOP"

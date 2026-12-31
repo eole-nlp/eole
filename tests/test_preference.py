@@ -51,7 +51,7 @@ def test_dpo_config():
 @pytest.mark.parametrize("criterion", [None, "dpo_loss", "reward_margin", ["preference_accuracy"]])
 def test_dpo_stopping_directions(criterion):
     from eole.training.earlystopping import scorers_from_config
-    from eole.utils.statistics import Statistics
+    from eole.training.statistics import Statistics
 
     cfg = TrainingConfig(
         rl_algorithm="dpo", rl_reference_model="base", early_stopping=2, early_stopping_criteria=criterion

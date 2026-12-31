@@ -10,7 +10,7 @@ import yaml
 from transformers import AutoTokenizer, M2M100ForConditionalGeneration
 
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 
 
 def check_batch(batch, sources, tokenizer, target_id, limit):

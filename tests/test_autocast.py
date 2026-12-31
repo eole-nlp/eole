@@ -3,7 +3,7 @@ from contextlib import nullcontext
 
 import torch
 
-from eole.utils.misc import get_autocast
+from eole.utils.device import get_autocast
 
 
 class TestGetAutocast(unittest.TestCase):

@@ -17,8 +17,8 @@ from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf
 from eole.predict import GeneratorLM, Translator, get_infer_class
 from eole.predict.rerank import build_qe
 from eole.predict.translation_utils import TranslationRequest, check_placeholders, translation_prompt
-from eole.utils.chat_template import render_chat_template
-from eole.utils.documents import Document
+from eole.data.chat_template import render_chat_template
+from eole.data.documents import Document
 
 
 @dataclass(frozen=True)

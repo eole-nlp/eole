@@ -11,9 +11,9 @@ from pathlib import Path
 
 import torch
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.predict.continuous import ContinuousGreedy
-from eole.utils.request_cache import RequestCache
+from eole.predict.request_cache import RequestCache
 
 
 def describe(logits, hidden):

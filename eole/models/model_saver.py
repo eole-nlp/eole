@@ -6,7 +6,7 @@ from collections import deque
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from eole.utils.logging import logger
-from eole.inputters.vocab_io import save_vocab, vocabs_to_dict
+from eole.data.vocab_io import save_vocab, vocabs_to_dict
 from eole.modules.mlp.lora import lora_state_dict
 from eole.config import recursive_model_fields_set
 from eole.config.run import TrainConfig

@@ -66,7 +66,7 @@ def postprocess_and_print(pred, test_input):
 
 
 def main():
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     parser = argparse.ArgumentParser(description="Generate a text about George Orwell.")
     parser.add_argument(

@@ -10,8 +10,10 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
-from eole.bin.convert.compressed_tensors import ModelOptCheckpoint, validate_modelopt_config
-from eole.bin.convert.convert_HF import HuggingfaceFiles, build_config_dict, build_shards, check_conversion_equality
+from eole.models.hf_compressed_checkpoint import ModelOptCheckpoint
+from eole.bin.convert.convert_HF import build_shards, check_conversion_equality
+from eole.models.hf_checkpoint import HuggingfaceFiles
+from eole.models.hf_config import build_config_dict, validate_modelopt_config
 from eole.modules.quant.compressed_float_linear import CompressedFloatLinear
 
 

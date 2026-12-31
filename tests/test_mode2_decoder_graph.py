@@ -39,7 +39,7 @@ class TestMode2DecoderGraph(unittest.TestCase):
         runner = Mock()
         with patch("eole.decoders.transformer.EOLE_COMPILE_MODE", "2"), patch(
             "torch.compile", side_effect=AssertionError("mode 2 must not compile the whole decoder")
-        ), patch("eole.utils.decoder_graph.DecoderGraph", return_value=runner) as factory:
+        ), patch("eole.decoders.decoder_graph.DecoderGraph", return_value=runner) as factory:
             TransformerDecoder._replay_verifier(decoder, "emb", {"tgt_pad_mask": "mask"})
         factory.assert_called_once_with(decoder._forward_eager, decoder._forward_eager)
         runner.assert_called_once_with("emb", tgt_pad_mask="mask")
@@ -50,7 +50,7 @@ class TestMode2DecoderGraph(unittest.TestCase):
         runner = Mock()
         with patch("eole.decoders.transformer.EOLE_COMPILE_MODE", "2"), patch(
             "torch.compile", side_effect=AssertionError("mode 2 must not compile the whole decoder")
-        ), patch("eole.utils.decoder_graph.DecoderGraph", return_value=runner) as factory:
+        ), patch("eole.decoders.decoder_graph.DecoderGraph", return_value=runner) as factory:
             TransformerDecoder._replay_decoder(decoder, "emb", {"tgt_pad_mask": "mask"})
         factory.assert_called_once_with(decoder._forward_mode2_graph, decoder._forward_mode2_graph)
         runner.assert_called_once_with("emb", tgt_pad_mask="mask")

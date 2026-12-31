@@ -20,7 +20,7 @@ from eole.config.inference import InferenceConfig
 from eole.config.models import TransformerDecoderConfig, TransformerLMModelConfig
 from eole.config.training import TrainingConfig
 from eole.models.model import DecoderModel
-from eole.utils.statistics import Statistics
+from eole.training.statistics import Statistics
 
 
 def _small_decoder_config():

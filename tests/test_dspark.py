@@ -43,9 +43,8 @@ class TestDraftHead(unittest.TestCase):
 class TestDraftGraph(unittest.TestCase):
     @torch.inference_mode()
     def test_ring_updates_partial_appends_and_replay_match_eager(self):
-        import copy
         from eole.modules.speculation.dspark import DSparkDrafter
-        from eole.modules.speculation.dspark_graph import DSparkGraph
+        from eole.predict.speculation.dspark_graph import DSparkGraphDrafter
 
         torch.manual_seed(41)
         cfg = SimpleNamespace(
@@ -63,7 +62,7 @@ class TestDraftGraph(unittest.TestCase):
             local_layers=[0, 2],
             sliding_window=8,
         )
-        draft = DSparkDrafter(cfg, 24).cuda().to(torch.bfloat16)
+        draft = DSparkGraphDrafter(cfg, 24).cuda().to(torch.bfloat16)
         for p in draft.parameters():
             p.normal_(0, 0.2)
         draft.register_buffer("mix_weights", draft.fuse_weight.float().softmax(-1))
@@ -71,38 +70,40 @@ class TestDraftGraph(unittest.TestCase):
         target.tgt_emb = nn.Embedding(24, 16).cuda().to(torch.bfloat16)
         target.generator = nn.Linear(16, 24, bias=False).cuda().to(torch.bfloat16)
         target.generator.vocab_size = 24
-        target.decoder = SimpleNamespace(layer_schedule=SimpleNamespace(normalize_embedding=lambda x: x))
+        target.decoder = SimpleNamespace(
+            _loop_cache_capacity=32, layer_schedule=SimpleNamespace(normalize_embedding=lambda x: x)
+        )
         draft.markov_head.prepare(target.generator)
-        reference = copy.deepcopy(draft)
+        reference = DSparkDrafter(cfg, 24).cuda().to(torch.bfloat16)
+        reference.register_buffer("mix_weights", draft.mix_weights.clone())
+        reference.load_state_dict(draft.state_dict())
+        reference.markov_head.prepare(target.generator)
         features = torch.randn(1, 5, 32, device="cuda", dtype=torch.bfloat16)
         draft.set_context(features, 0)
         reference.set_context(features, 0)
-        state = DSparkGraph(draft, target, 32)
-        state.initialize(5)
         start = 5
         for count in (1, 3, 7, 2, 4):
             anchor = torch.tensor([[3]], device="cuda")
-            expected = reference._draft_eager(target, anchor, start, 7)
-            actual = state.draft(anchor, start)
+            expected = reference.draft(target, anchor, start, 7)
+            actual = draft.draft(target, anchor, start, 7)
             torch.testing.assert_close(torch.cat(actual, 1), torch.cat(expected, 1), rtol=0, atol=0)
             features = torch.randn(1, count, 32, device="cuda", dtype=torch.bfloat16)
             reference.set_context(features, start)
-            state.pending = (features, start)
+            draft.set_context(features, start)
             start += count
+        state = draft._graph_state
         self.assertIsNotNone(state.graph.graph)
         # A new request must not retain any previous valid positions.
-        state.reset()
+        draft.reset()
         self.assertFalse(state.has_prefix)
         self.assertTrue(all((positions == -1).all() for k, v, positions in state.caches))
         graph = state.graph.graph
-        draft.reset()
         reference.reset()
         prefix = torch.randn(1, 4, 32, device="cuda", dtype=torch.bfloat16)
         draft.set_context(prefix, 0)
         reference.set_context(prefix, 0)
-        state.initialize(4)
-        expected = reference._draft_eager(target, anchor, 4, 7)
-        actual = state.draft(anchor, 4)
+        expected = reference.draft(target, anchor, 4, 7)
+        actual = draft.draft(target, anchor, 4, 7)
         torch.testing.assert_close(torch.cat(actual, 1), torch.cat(expected, 1), rtol=0, atol=0)
         self.assertIs(state.graph.graph, graph)
 
@@ -141,3 +142,31 @@ class TestDraftGraph(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("mode", ["0", "2"])
+def test_graph_dispatch_does_not_inspect_quantized_head(monkeypatch, mode):
+    from unittest.mock import patch
+
+    from eole.modules.quant.compressed_float_linear import CompressedFloatLinear
+    from eole.modules.speculation.dspark import DSparkDrafter
+    from eole.predict.inference import Inference
+    from eole.predict.speculation.dspark_graph import DSparkGraphDrafter
+
+    monkeypatch.setattr("eole.EOLE_TORCH_COMPILE", True)
+    monkeypatch.setattr("eole.EOLE_COMPILE_MODE", mode)
+    decoder = SimpleNamespace(layer_schedule=SimpleNamespace(layer_ids=[0]))
+    model = SimpleNamespace(generator=CompressedFloatLinear(16, 24), decoder=decoder)
+    runner = SimpleNamespace(model=model, dflash2=None)
+    loop = SimpleNamespace(dspark=SimpleNamespace(target_visits=[0, 1]))
+    config = SimpleNamespace(dspark=True, top_k=1, model_path=["model"], hf_token=None)
+    # Isolate dispatch from checkpoint loading, which still needs dense vocabulary weights.
+    with patch.object(DSparkGraphDrafter, "load") as load:
+        Inference._init_dspark(runner, config, SimpleNamespace(decoder=SimpleNamespace(layer_loop=loop)))
+        load.assert_called_once_with("model", model, loop.dspark, None)
+
+    drafter = DSparkGraphDrafter.__new__(DSparkGraphDrafter)
+    anchor = torch.tensor([[1]], device="cpu")
+    with patch.object(DSparkDrafter, "draft", autospec=True) as eager:
+        assert drafter.draft(model, anchor, 3, 2) is eager.return_value
+        eager.assert_called_once_with(drafter, model, anchor, 3, 2)

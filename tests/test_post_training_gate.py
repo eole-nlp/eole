@@ -9,7 +9,7 @@ import torch
 from eole import TrainingPipeline
 from eole.models.model_saver import TrainingModelSaver
 from eole.constants import CorpusTask
-from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+from eole.data.batching import build_dynamic_dataset_iter
 from eole.training.completion import score_completions
 from eole.training.rollout import cached_group, generate, split_examples
 from eole.training.worker import prepare_trainer

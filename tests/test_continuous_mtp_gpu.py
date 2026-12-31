@@ -5,7 +5,7 @@ import unittest
 import pytest
 import torch
 
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet
+from eole.modules.gdn.layer import GatedDeltaNet
 from tests import test_continuous_gpu as gpu_helpers
 
 

@@ -7,7 +7,8 @@ import os
 import time
 from eole.utils.logging import init_logger
 from eole.predict.engine import InferenceEnginePY
-from eole.utils.misc import use_gpu, set_random_seed
+from eole.utils.device import use_gpu
+from eole.utils.misc import set_random_seed
 
 from eole.bin import BaseBin
 from eole.config.cli import add_config_args, config_from_args, read_config_file

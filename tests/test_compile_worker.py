@@ -8,7 +8,7 @@ from unittest.mock import patch
 import torch
 
 from eole.predict.engine import InferenceEnginePY
-from eole.utils.decoder_graph import initialize_cuda_graph_thread
+from eole.decoders.decoder_graph import initialize_cuda_graph_thread
 
 
 class TestCompileWorker(unittest.TestCase):
@@ -65,7 +65,7 @@ class TestCompileWorker(unittest.TestCase):
             with patch("eole.predict.engine.EOLE_TORCH_COMPILE", enabled), patch(
                 "eole.predict.engine.EOLE_COMPILE_MODE", mode
             ), patch("torch.cuda.is_available", return_value=cuda), patch(
-                "eole.utils.decoder_graph.initialize_cuda_graph_thread"
+                "eole.decoders.decoder_graph.initialize_cuda_graph_thread"
             ) as initialize:
                 with InferenceEnginePY._make_thread_pool(SimpleNamespace()) as worker:
                     worker.submit(lambda: None).result()

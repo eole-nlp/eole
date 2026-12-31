@@ -84,7 +84,7 @@ A text example passed to `apply` can include the following fields:
 }
 ```
 
-See [the corpus reader](../../../../eole/inputters/text_corpus.py) for how examples are
+See [the corpus reader](../../../../eole/data/text_corpus.py) for how examples are
 built and the [architecture map](../../../ARCHITECTURE.md#registries-how-to-extend-without-editing-dispatch)
 for how transform registration fits into the pipeline.
 

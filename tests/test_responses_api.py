@@ -469,7 +469,7 @@ class TestResponsesAPI(unittest.TestCase):
         from concurrent.futures import ThreadPoolExecutor
         from unittest.mock import Mock, patch
         import torch
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
 
         engine = InferenceEnginePY.__new__(InferenceEnginePY)
         engine.config = SimpleNamespace(world_size=1)

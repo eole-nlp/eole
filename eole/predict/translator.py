@@ -5,7 +5,7 @@ import torch
 from torch.nn.utils.rnn import pad_sequence
 from eole.predict.decode_strategy import build_decode_strategy
 from eole.utils.misc import tile
-from eole.utils.alignment import extract_alignment
+from eole.data.alignment import extract_alignment
 from eole.predict.inference import Inference
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from time import time

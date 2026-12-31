@@ -3,7 +3,7 @@
 import json
 import re
 
-from eole.utils.chat_template import _normalize_developer_role  # noqa: F401
+from eole.data.chat_template import _normalize_developer_role  # noqa: F401
 from eole.constants import DefaultTokens
 from eole.utils.logging import logger
 from eole.server.tool_parsing import _TOOL_CALL_SPLIT_RE, _TOOL_USE_SPLIT_RE

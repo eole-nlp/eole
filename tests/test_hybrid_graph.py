@@ -213,7 +213,7 @@ class TestSharedHybridPool(unittest.TestCase):
             _self_attention=lambda x, **kwargs: (None, x * 2, None),
             post_attention_layernorm=lambda x: x,
         )
-        from eole.decoders.transformer import TransformerDecoderLayer
+        from eole.decoders.transformer_layer import TransformerDecoderLayer
 
         layer.supports_hybrid_graph = True
         for name in (

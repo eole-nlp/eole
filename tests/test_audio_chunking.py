@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from eole.inputters.audio_chunking import AudioChunk, chunks_with_speech, energy_chunks, merge_speech_chunks
+from eole.data.audio.chunking import AudioChunk, chunks_with_speech, energy_chunks, merge_speech_chunks
 
 
 def test_speech_merging_limits_span_and_gap_without_compacting_silence():

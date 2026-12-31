@@ -2,7 +2,7 @@
 import json
 import torch
 import pyonmttok
-from eole.inputters.inputter import vocabs_to_dict
+from eole.data.vocab_io import vocabs_to_dict
 from sentencepiece import SentencePieceProcessor
 import os
 from safetensors.torch import save_file
@@ -61,7 +61,7 @@ class T5Converter(BaseBin):
 
     @classmethod
     def run(cls, args):
-        import eole.utils.sentencepiece_model_pb2 as spmodel
+        import eole.data.sentencepiece_model_pb2 as spmodel
 
         # load this from pytorch_model.bin directly instead
         # model = T5ForConditionalGeneration.from_pretrained(

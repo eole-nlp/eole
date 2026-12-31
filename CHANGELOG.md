@@ -1,5 +1,66 @@
 # Changelog
 
+## Unreleased
+
+### Breaking Python import changes
+
+Update imports using the table below. All paths are relative to the `eole` package.
+
+| Former module | Replacement |
+| --- | --- |
+| `inference_engine` | `predict.engine` for InferenceEngine and InferenceEnginePY, `predict.ct2_engine` for InferenceEngineCT2 |
+| `server.continuous` | `predict.continuous_service` |
+| `trainer` | `training.trainer` |
+| `inputters.inputter` | `data.vocab` for `build_vocab`, `data.vocab_io` for serialization |
+| `inputters.dynamic_iterator` | `data.batching` |
+| `inputters.audio_*` or `data.audio_*` | `data.audio.chunking`, `data.audio.corpus`, `data.audio.utils`, `data.audio.vad` |
+| `predict.audio_*` | `predict.audio.predictor`, `predict.audio.settings`, `predict.audio.timestamps` |
+| `predict.transcription`, `predict.wav2vec2` | `predict.audio.transcription`, `predict.audio.wav2vec2` |
+| Other `inputters.*` modules | `data.*` with the same module name |
+| `bin.convert.convert_HF` helper imports | `models.hf_checkpoint` for downloads, `models.hf_config` for config, `models.hf_tokenizer_assets` for tokenizer checks, `data.vocab_io` for SentencePiece vocabulary |
+| `bin.convert.compressed_tensors` | `models.hf_compressed_checkpoint` for readers and repacking, `models.hf_config` for validation and modelopt_fp8_targets |
+| `modules.gdn.gated_delta_net` | `modules.gdn.layer` for GatedDeltaNet, `modules.gdn.kernels` for kernels, `modules.gdn.gdn_ab` for projections |
+| `utils.cnn_factory` | `modules.legacy.cnn_factory` |
+| `utils.comet_scorer` | `scorers.comet_inputs` |
+| `utils.earlystopping` | `training.earlystopping` |
+| `utils.generate_utils` | `predict.generate_utils` |
+| `utils.inference_backends` | `predict.backends` |
+| `utils.loss` | `training.loss` |
+| `utils.optimizers` | `training.optimizers` |
+| `utils.scorer` or `scorers.common` | `scorers.model_scorer` |
+| `predict.encoder.Encoder` or `predict.Encoder` | `predict.encoder_predictor.EncoderPredictor` or `predict.EncoderPredictor` |
+| `utils.scoring_utils` | `training.validation` |
+| `utils.statistics` | `training.statistics` |
+| `utils.report_manager` | `training.reporting` |
+| `utils.attention_entropy` | `training.attention_entropy` |
+| `utils.rl_loss` | `training.rl_loss` |
+| `utils.alignment` | `data.alignment` |
+| `utils.chat_template` | `data.chat_template` |
+| `utils.messages` | `data.messages` |
+| `utils.documents` | `data.documents` |
+| `utils.sentencepiece_model_pb2` | `data.sentencepiece_model_pb2` |
+| `utils.metricx_scorer` | `scorers.metricx_inputs` |
+| `utils.decoder_graph` | `decoders.decoder_graph` |
+| `utils.request_cache` | `predict.request_cache` |
+| `utils.verifier_cache` | `predict.speculation.verifier_cache` |
+| `predict.speculative_sampling` | `predict.speculation.sampling` |
+| `predict.continuous_mtp` | `predict.speculation.continuous_mtp` |
+| `predict.continuous_dflash2` | `predict.speculation.continuous_dflash2` |
+| `modules.speculation.dflash2_graph` | `predict.speculation.dflash2_graph` |
+| `modules.speculation.dspark_graph` | `predict.speculation.dspark_graph` |
+| `utils.tensor_parallel` | `utils.distributed` |
+| `utils.misc` device and autocast helpers | `utils.device` |
+| `utils.misc.RandomShuffler` | `data.shuffling.RandomShuffler` |
+| `utils.misc.report_matrix` | `predict.inference.report_matrix` |
+
+The unused helpers `utils.misc.fn_args` and `utils.misc.check_model_config` were removed.
+Use `utils.misc` for `set_random_seed` and `utils.device` for `use_gpu`.
+
+Import `Optimizer` and `MultipleOptimizer` from `eole.training.optimizers` and
+`EarlyStopping` and `scorers_from_config` from `eole.training.earlystopping` directly.
+The `eole.utils` package no longer re-exports helpers. Import `Statistics` from
+`eole.training.statistics` and `build_report_manager` from `eole.training.reporting`.
+
 ## 0.7.5
 
 ### Upgrading from 0.7.4

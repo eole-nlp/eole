@@ -4,24 +4,24 @@ Data Loaders
 Data Iterator
 -------------
 
-.. autoclass:: eole.inputters.dynamic_iterator.DynamicDatasetIter
+.. autoclass:: eole.data.batching.DynamicDatasetIter
     :members:
 
-.. autoclass:: eole.inputters.dynamic_iterator.MixingStrategy
+.. autoclass:: eole.data.batching.MixingStrategy
     :members:
 
-.. autoclass:: eole.inputters.dynamic_iterator.SequentialMixer
+.. autoclass:: eole.data.batching.SequentialMixer
     :members:
     
-.. autoclass:: eole.inputters.dynamic_iterator.WeightedMixer
+.. autoclass:: eole.data.batching.WeightedMixer
     :members:
 
 Dataset
 --------
 
-.. autoclass:: eole.inputters.text_corpus.ParallelCorpus
+.. autoclass:: eole.data.text_corpus.ParallelCorpus
     :members:
 
-.. autoclass:: eole.inputters.text_corpus.ParallelCorpusIterator
+.. autoclass:: eole.data.text_corpus.ParallelCorpusIterator
     :members:
 

@@ -8,10 +8,10 @@ import pytest
 import torch
 
 from eole.config.run import PredictConfig, VADConfig
-from eole.inputters.audio_chunking import AudioChunk
+from eole.data.audio.chunking import AudioChunk
 from eole.modules.vad.silero import SileroVAD
 from eole.predict.alignment import build_aligner
-from eole.predict.audio_predictor import AudioPredictor
+from eole.predict.audio.predictor import AudioPredictor
 from eole.predict.inference import request_settings
 from eole.predict.translator import Translator
 
@@ -117,7 +117,7 @@ def whisper(tmp_path, monkeypatch):
         prepare_projections=False,
         report_score=False,
     )
-    monkeypatch.setattr("eole.predict.audio_predictor.log_mel_spectrogram", lambda audio, *a, **kw: audio)
+    monkeypatch.setattr("eole.predict.audio.predictor.log_mel_spectrogram", lambda audio, *a, **kw: audio)
     return predictor
 
 

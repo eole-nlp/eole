@@ -5,10 +5,10 @@ from typing import Literal
 
 from pydantic import Field, field_validator
 
-from eole.inputters.decoder_text import check_context, decoder_context, encode_prompt, encode_text, prepare_tokenizer
+from eole.data.decoder_text import check_context, decoder_context, encode_prompt, encode_text, prepare_tokenizer
 from eole.transforms import register_transform
 from eole.transforms.tokenize_id import HuggingfaceTokenizer, HuggingfaceTokenizerConfig
-from eole.utils.messages import validate_sft_messages
+from eole.data.messages import validate_sft_messages
 
 
 class SFTConfig(HuggingfaceTokenizerConfig):

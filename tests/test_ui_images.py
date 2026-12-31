@@ -145,14 +145,14 @@ class TestVisionTextInputs(unittest.TestCase):
         subprocess.run(["node", "tests/web/test_chat_images.cjs"], cwd=Path(__file__).parents[1], check=True)
 
     def test_plain_strings_keep_literal_braces_in_image_corpus(self):
-        from eole.inputters.text_corpus import ImageTextCorpus
+        from eole.data.text_corpus import ImageTextCorpus
 
         item = next(iter(ImageTextCorpus("infer", ['JSON {"a": 1}']).load()))
         self.assertEqual(item["text"].format(), 'JSON {"a": 1}')
         self.assertEqual(item["images"], {})
 
     def test_empty_images_keep_text_only_fast_paths(self):
-        from eole.inputters.text_utils import tensorify
+        from eole.data.text_utils import tensorify
 
         vocabs = {"specials": {"pad_token": "pad"}, "src": {"pad": 0}}
         example = dict(src={"src_ids": [1, 2]}, images={}, cid="infer", cid_line_number=0)

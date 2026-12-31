@@ -5,12 +5,9 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
-from eole.bin.convert.convert_HF import (
-    HuggingfaceFiles,
-    build_config_dict,
-    build_shards,
-    check_conversion_equality,
-)
+from eole.bin.convert.convert_HF import build_shards, check_conversion_equality
+from eole.models.hf_checkpoint import HuggingfaceFiles
+from eole.models.hf_config import build_config_dict
 from eole.config.models import TransformerLMModelConfig
 
 

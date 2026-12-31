@@ -208,7 +208,7 @@ transcription. Cohere's native aligner uses energy-based chunking.
 from pathlib import Path
 
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 
 config = PredictConfig(model_path="./nano", src="audio.txt", compute_dtype="fp32")
 engine = InferenceEnginePY(config)

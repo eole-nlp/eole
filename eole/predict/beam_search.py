@@ -1,7 +1,7 @@
 import torch
 from eole.predict.penalties import PenaltyBuilder
 from eole.predict.decode_strategy import DecodeStrategy
-from eole.utils.tensor_parallel import broadcast_from_rank_zero
+from eole.utils.distributed import broadcast_from_rank_zero
 import warnings
 
 

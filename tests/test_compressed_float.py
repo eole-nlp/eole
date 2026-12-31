@@ -9,7 +9,7 @@ from safetensors.torch import save_file, load_file
 import pytest
 import torch
 
-from eole.bin.convert.compressed_tensors import FloatCheckpoint
+from eole.models.hf_compressed_checkpoint import FloatCheckpoint
 from eole.modules.quant.compressed_float_linear import CompressedFloatLinear
 
 
@@ -69,7 +69,7 @@ class TestCompressedFloat(unittest.TestCase):
                 FloatCheckpoint(incomplete, incomplete.get)
 
     def test_direct_gptq_key_keeps_indexed_checkpoint(self):
-        from eole.bin.convert.convert_HF import HuggingfaceFiles, get_weight
+        from eole.models.hf_checkpoint import HuggingfaceFiles, get_weight
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -90,13 +90,9 @@ class TestCompressedFloat(unittest.TestCase):
             torch.testing.assert_close(get_weight(checkpoint, "layer.qweight"), tensor)
 
     def test_mixed_conversion_with_separate_metadata_shard(self):
-        from eole.bin.convert.convert_HF import (
-            HuggingfaceFiles,
-            build_config_dict,
-            build_shards,
-            check_conversion_equality,
-        )
-        from eole.bin.convert.compressed_tensors import validate_float_config
+        from eole.bin.convert.convert_HF import build_shards, check_conversion_equality
+        from eole.models.hf_checkpoint import HuggingfaceFiles
+        from eole.models.hf_config import build_config_dict, validate_float_config
 
         quant = {
             "quant_method": "compressed-tensors",

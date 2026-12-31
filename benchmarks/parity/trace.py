@@ -76,7 +76,7 @@ def main():
     import eole
     from benchmarks.parity.identity import checkpoint
     from eole.config.run import PredictConfig
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     if eole.EOLE_TORCH_COMPILE:
         parser.error("Set EOLE_TORCH_COMPILE=0 for eager diagnostics")

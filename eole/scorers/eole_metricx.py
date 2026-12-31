@@ -7,13 +7,13 @@ from eole.constants import TORCH_DTYPES
 from eole.models.hf_resolver import resolve_preconverted_eole_hf_repo
 from eole.models.model import EncoderDecoderScoringModel
 from eole.scorers import register_scorer
-from eole.scorers.common import (
+from eole.scorers.model_scorer import (
     build_scorer_sentencepiece_transform,
     build_template_inputs,
     encode_scorer_inputs,
     predict_scores_with_oom_retry,
 )
-from eole.utils.misc import clear_gpu_cache, get_device
+from eole.utils.device import clear_gpu_cache, get_device
 
 
 def _slug(name):

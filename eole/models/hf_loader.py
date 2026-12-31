@@ -21,7 +21,7 @@ import torch
 
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
-from eole.inputters.vocab_io import vocabs_to_dict, dict_to_vocabs
+from eole.data.vocab_io import vocabs_to_dict, dict_to_vocabs
 from eole.models.checkpoint_io import CheckpointLoader
 from eole.models.hf_checkpoint import (
     HuggingfaceFiles,

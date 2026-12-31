@@ -44,7 +44,7 @@ Trainer
 .. autoclass:: eole.training.trainer.Trainer
     :members:
 
-.. autoclass:: eole.utils.Statistics
+.. autoclass:: eole.training.statistics.Statistics
     :members:
 
 Loss
@@ -63,11 +63,11 @@ Optimizer
 Inference Engine
 ----------------
 
-.. autoclass:: eole.inference_engine.InferenceEngine
+.. autoclass:: eole.predict.engine.InferenceEngine
     :members:
 
-.. autoclass:: eole.inference_engine.InferenceEnginePY
+.. autoclass:: eole.predict.engine.InferenceEnginePY
     :members:
 
-.. autoclass:: eole.inference_engine.InferenceEngineCT2
+.. autoclass:: eole.predict.ct2_engine.InferenceEngineCT2
     :members:

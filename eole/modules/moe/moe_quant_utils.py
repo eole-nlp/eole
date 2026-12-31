@@ -335,22 +335,6 @@ def stack_awq_moe_weights(experts, device: torch.device):
     )
 
 
-def stack_fp16_moe_weights(experts, device: torch.device):
-    """Stack plain fp16/bf16 expert weights for vectorized MoE forward."""
-    w1, w2 = [], []
-
-    for e in experts:
-        w1.append(e.gate_up_proj.weight.data.unsqueeze(0))
-        w2.append(e.down_proj.weight.data.unsqueeze(0))
-
-    free_expert_weights(experts)
-
-    return (
-        torch.cat(w1, dim=0).to(device),
-        torch.cat(w2, dim=0).to(device),
-    )
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Marlin MoE weight stacking
 # ─────────────────────────────────────────────────────────────────────────────

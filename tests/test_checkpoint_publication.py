@@ -169,8 +169,8 @@ def test_dpo_stops_after_tie_and_regression(saver, tmp_path):
     from eole.training.trainer import Trainer
     from eole.training.worker import _run_training
     from eole.training.earlystopping import EarlyStopping, scorers_from_config
-    from eole.utils.report_manager import CompositeReportMgr
-    from eole.utils.statistics import Statistics
+    from eole.training.reporting import CompositeReportMgr
+    from eole.training.statistics import Statistics
 
     cfg = TrainingConfig(
         rl_algorithm="dpo", rl_reference_model="base", early_stopping=2, model_path=str(tmp_path), train_steps=6

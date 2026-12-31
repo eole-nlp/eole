@@ -3,8 +3,8 @@
 from types import SimpleNamespace
 import unittest
 
-from eole.predict.continuous_mtp import ContinuousMTP, verified_prefix
-from eole.server.continuous import ContinuousService
+from eole.predict.speculation.continuous_mtp import ContinuousMTP, verified_prefix
+from eole.predict.continuous_service import ContinuousService
 
 
 class ContinuousMTPTests(unittest.TestCase):

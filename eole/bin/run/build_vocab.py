@@ -10,8 +10,8 @@ from eole.utils.logging import init_logger, logger
 from eole.utils.misc import set_random_seed, check_path
 from argparse import ArgumentParser
 
-from eole.inputters.text_corpus import build_corpora_iters, get_corpora
-from eole.inputters.text_utils import transform_bucket
+from eole.data.text_corpus import build_corpora_iters, get_corpora
+from eole.data.text_utils import transform_bucket
 from eole.transforms import make_transforms, get_transforms_cls
 from eole.constants import CorpusName, CorpusTask
 from collections import Counter

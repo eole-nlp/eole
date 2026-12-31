@@ -3,7 +3,7 @@ import unittest
 import torch
 
 from eole.config.training import TrainingConfig
-from eole.utils.rl_loss import REINFORCELossCompute, build_rl_loss_compute
+from eole.training.rl_loss import REINFORCELossCompute, build_rl_loss_compute
 
 
 class DummyVocab(dict):

@@ -215,7 +215,7 @@ class TestLoopedDecoder(unittest.TestCase):
     def test_vision_preprocessing_pads_rectangular_images(self):
         from PIL import Image
 
-        from eole.inputters.image_utils import process_image
+        from eole.data.image_utils import process_image
 
         image = Image.new("RGB", (41, 21), (255, 0, 0))
         result = process_image(image, adapter="inkling2", image_patch_size=40)
@@ -228,7 +228,7 @@ class TestLoopedDecoder(unittest.TestCase):
     def test_vision_preprocessing_rejects_oversized_images(self):
         from PIL import Image
 
-        from eole.inputters.image_utils import INKLING2_MAX_PATCHES, process_image
+        from eole.data.image_utils import INKLING2_MAX_PATCHES, process_image
 
         side = int(INKLING2_MAX_PATCHES**0.5)
         image = Image.new("RGB", (side * 4, side * 4), (0, 0, 0))

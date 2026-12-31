@@ -6,7 +6,7 @@ from eole.config.config import Config
 from eole.config.data import NestedAllTransformsConfig
 from eole.transforms import get_transforms_cls, make_transforms
 from eole.transforms.tokenize import BaseTokenizerConfig
-from eole.scorers.common import build_segment_rows
+from eole.scorers.model_scorer import build_segment_rows
 
 
 class CometScorerTransformConfig(Config):

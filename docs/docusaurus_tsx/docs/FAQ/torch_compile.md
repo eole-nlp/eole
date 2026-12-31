@@ -78,7 +78,7 @@ of the Triton cache you want either way.
 
 ```python
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 
 config = PredictConfig(
     model_path="/path/to/converted/model",

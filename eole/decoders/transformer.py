@@ -18,7 +18,7 @@ from eole.modules.attention.prefill_cache import PrefillCache
 from eole.constants import LayerNorm, PositionEncodingType
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.ops import _FLASH_ATTN_AVAILABLE
-from eole.utils.decoder_graph import decoder_compile_guards
+from eole.decoders.decoder_graph import decoder_compile_guards
 
 
 class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, DecoderBase):
@@ -449,7 +449,7 @@ class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, Decod
         return self._forward_eager(emb, tgt_pad_mask=tgt_pad_mask)
 
     def _make_decoder_graph(self, function, fallback):
-        from eole.utils.decoder_graph import CaptureCoordinator, DecoderGraph
+        from eole.decoders.decoder_graph import CaptureCoordinator, DecoderGraph
 
         if getattr(self, "_graph_parallel_gpu", 1) > 1:
             if self._graph_capture_coordinator is None:
@@ -473,11 +473,7 @@ class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, Decod
         if self._verify_graph is None:
             if EOLE_COMPILE_MODE == "2":
                 function = self._forward_eager
-            elif self._full_chunk_verifier and self._verifier_cache_directory:
-                from eole.utils.verifier_cache import CachedVerifier
-
-                if self._cached_verifier is None:
-                    self._cached_verifier = CachedVerifier(self, self._verifier_cache_directory)
+            elif self._full_chunk_verifier and self._cached_verifier is not None:
                 function = self._cached_verifier
             else:
                 function = torch.compile(

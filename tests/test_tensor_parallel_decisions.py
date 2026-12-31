@@ -10,7 +10,7 @@ from torch import nn
 from eole.models.model import MTPDraftingMixin
 from eole.predict.beam_search import BeamSearchBase, GNMTGlobalScorer
 from eole.predict.greedy_search import GreedySearchLM
-from eole.utils.tensor_parallel import broadcast_from_rank_zero
+from eole.utils.distributed import broadcast_from_rank_zero
 
 
 class TestTensorParallelDecisions(unittest.TestCase):

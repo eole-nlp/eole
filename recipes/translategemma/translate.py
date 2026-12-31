@@ -57,7 +57,7 @@ class EoleTranslator:
         self, path, tokenizer, limit, device="cuda:0", *, flash=False, context_length=4096, cpu_backend="native"
     ):
         from eole.config.run import PredictConfig
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
 
         self.device = device
         self.pad = tokenizer.pad_token_id

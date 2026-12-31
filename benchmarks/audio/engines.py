@@ -64,7 +64,7 @@ class EoleTranscriber:
         prefix=None,
     ):
         from eole.config.run import PredictConfig
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
 
         self.device = device
         self.language = language
@@ -115,7 +115,7 @@ class EoleTranscriber:
 
     def transcribe(self, rows):
         import torch
-        from eole.inputters.audio_utils import log_mel_spectrogram
+        from eole.data.audio.utils import log_mel_spectrogram
 
         p = self.predictor
         param = next(p.model.parameters())

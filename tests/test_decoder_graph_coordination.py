@@ -9,7 +9,7 @@ from unittest.mock import Mock, patch
 import torch
 
 from eole.decoders.transformer import TransformerDecoder
-from eole.utils.decoder_graph import CaptureCoordinator, DecoderGraph
+from eole.decoders.decoder_graph import CaptureCoordinator, DecoderGraph
 
 
 class TestCaptureCoordination(unittest.TestCase):
@@ -52,7 +52,7 @@ class TestCaptureCoordination(unittest.TestCase):
                     stack.enter_context(patch("torch.cuda.stream", return_value=contextlib.nullcontext()))
                     stack.enter_context(patch("torch.cuda.CUDAGraph", return_value=graph))
                     capture = stack.enter_context(patch("torch.cuda.graph", return_value=contextlib.nullcontext()))
-                    stack.enter_context(patch("eole.utils.decoder_graph.logger.warning"))
+                    stack.enter_context(patch("eole.decoders.decoder_graph.logger.warning"))
                     if stage == "capture":
                         with self.assertRaisesRegex(RuntimeError, "collective ordering"):
                             runner(emb, tgt_pad_mask=mask)
@@ -77,7 +77,7 @@ class TestCaptureCoordination(unittest.TestCase):
     def test_decoder_and_verifier_share_one_control_group(self):
         decoder = SimpleNamespace(_graph_parallel_gpu=2, _graph_capture_timeout=17, _graph_capture_coordinator=None)
         function = Mock()
-        with patch("eole.utils.decoder_graph.CaptureCoordinator") as create:
+        with patch("eole.decoders.decoder_graph.CaptureCoordinator") as create:
             decode = TransformerDecoder._make_decoder_graph(decoder, function, function)
             verify = TransformerDecoder._make_decoder_graph(decoder, function, function)
         create.assert_called_once_with(timeout=17)

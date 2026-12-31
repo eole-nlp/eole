@@ -8,7 +8,8 @@ from eole.constants import DefaultTokens, InferenceConstants, ModelType
 from eole.predict.engine import InferenceEngine
 from eole.transforms import TransformPipe, get_transforms_cls, make_transforms
 from eole.utils.logging import init_logger
-from eole.utils.misc import get_device_type, optional_dependency_error
+from eole.utils.device import get_device_type
+from eole.utils.misc import optional_dependency_error
 
 
 class InferenceEngineCT2(InferenceEngine):

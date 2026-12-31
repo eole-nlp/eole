@@ -72,7 +72,7 @@ def chat_prompt(model, messages, thinking):
     native = text.replace("{", "{{").replace("}", "}}")
     expanded = text
     if images:
-        from eole.inputters.image_utils import process_image
+        from eole.data.image_utils import process_image
 
         config = model.engine.config.model
         encoder = config.encoder

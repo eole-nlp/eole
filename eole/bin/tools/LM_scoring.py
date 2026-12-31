@@ -24,7 +24,8 @@ from eole.bin.run.base import RunBin
 from eole.config.run import PredictConfig
 from eole.predict.engine import InferenceEnginePY
 from eole.utils.logging import init_logger, logger
-from eole.utils.misc import set_random_seed, use_gpu
+from eole.utils.misc import set_random_seed
+from eole.utils.device import use_gpu
 
 
 class LMScoring(RunBin):

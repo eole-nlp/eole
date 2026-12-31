@@ -11,7 +11,7 @@ from eole.decoders.transformer import TransformerDecoder
 from eole.predict.generator import GeneratorLM
 from eole.predict.inference import Inference
 from eole.predict.greedy_search import GreedySearchLM
-from eole.utils.decoder_graph import DecoderGraph
+from eole.decoders.decoder_graph import DecoderGraph
 
 
 def make_generator(**attributes):
@@ -50,7 +50,7 @@ class TestCaptureFailurePolicy(unittest.TestCase):
             stack.enter_context(patch("torch.cuda.CUDAGraph", return_value=self.graph))
             capture = stack.enter_context(patch("torch.cuda.graph"))
             capture.return_value.__enter__.side_effect = error
-            warning = stack.enter_context(patch("eole.utils.decoder_graph.logger.warning"))
+            warning = stack.enter_context(patch("eole.decoders.decoder_graph.logger.warning"))
             for _ in range(2):
                 self.runner(self.emb, tgt_pad_mask=self.mask)
             output = self.runner(self.emb, tgt_pad_mask=self.mask)

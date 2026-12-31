@@ -22,11 +22,11 @@ The runtime decides how to execute that task on the available devices.
 | 1 | Schema | `eole/config/`, `eole/constants.py` | Pydantic config classes and enums. The single source of defaults. |
 | 2 | Blocks | `eole/modules/`, `eole/decoders/`, `eole/encoders/`, `eole/adapters/` | `nn.Module`s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors. |
 | 3 | Model | `eole/models/` | Assembles blocks into a model, loads checkpoints, exposes `for_training` / `for_inference`. |
-| 4 | Data and metrics | `eole/inputters/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
+| 4 | Data and metrics | `eole/data/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
 | 5 | Execution | `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
 | 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
-| — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture and caches. |
+| — | Cross-cutting | `eole/utils/` | Logging, device management and distributed operations. |
 
 Layers 1 → 6 are a stack: an import points downward. Kernels are called by layer
 2 and depend on nothing above it. Shared utilities have callers at every layer.
@@ -39,7 +39,7 @@ Keep their dependencies narrow so importing a helper cannot start a cycle.
    Inference: api/, bin/, server/  →  predict/engine.py → task predictors
    Training:  api/, bin/run/train.py → training/launcher.py → training/worker.py → training/trainer.py
 
-   Both paths use inputters/, transforms/ and scorers/    layer 4 - data
+   Both paths use data/, transforms/ and scorers/    layer 4 - data
                         eole/models/                    layer 3 - assembly
                           /        \
                          v          v
@@ -59,16 +59,15 @@ Rules worth preserving, because each one has a concrete cost when broken:
 |---|---|---|
 | `config/` imports nothing from `predict`, `server` or `bin` | Config must be usable by tests, docs and tools without pulling in torch model code | Checked by `tests/test_runtime_boundaries.py` |
 | `predict/` never imports `server/` | Decoding must be reusable outside HTTP | Checked by `tests/test_runtime_boundaries.py` |
+| `data/`, `transforms/`, `decoders/` and `modules/` stay independent of execution and interfaces | Data processing and model construction can run without prediction or training | Checked by `tests/test_runtime_boundaries.py` |
 | Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Checked by `tests/test_runtime_boundaries.py` |
 | `models/` never imports `bin/` | A library must not depend on its CLI | Checked by `tests/test_runtime_boundaries.py` |
 | `scorers/` stays independent of training and interfaces | Metrics serve prediction and training callers | Checked by `tests/test_runtime_boundaries.py` |
-| Within Eole, `utils/` depends on `utils`, `config` and `constants` | Everything imports `utils/`; upward imports there create cycles | Only named compatibility modules may re-export higher layers |
+| Within Eole, `utils/` depends on `utils`, `config` and `constants` | Everything imports `utils/`; upward imports there create cycles | Import higher layers directly from their owning packages |
 
 [`test_runtime_boundaries.py`](../tests/test_runtime_boundaries.py) checks imports
 inside functions and type guards as well as at module scope. Import each
-implementation from its owning package. The old utility modules remain available
-to external callers. The tests check that their public names resolve to the
-same objects and reject new internal imports through those paths.
+implementation from its owning package. The changelog lists the replacement import paths.
 
 ## Where does a new feature go?
 
@@ -78,7 +77,7 @@ same objects and reject new internal imports through those paths.
 | Training launch, process supervision, objectives and optimization | `eole/training/` |
 | Inference execution, batching, streaming, worker startup, result collection and shutdown | `eole/predict/engine.py`, `parallel.py` and `continuous_service.py` |
 | Search, token limits, prompt construction and placeholder checks | `eole/predict/` |
-| Parsing and reconstructing documents independently of the model | `eole/utils/documents.py` |
+| Parsing and reconstructing documents independently of the model | `eole/data/documents.py` |
 | HTTP admission, deadlines, request queues, SSE and workspace state | `eole/server/` |
 | Flags, configuration files and shell output | `eole/bin/` |
 
@@ -113,7 +112,7 @@ extraction and export require one process.
 `eole/predict/parallel.py`, which owns the coordinator, inference workers
 and tensor-parallel bias preparation. Both runtimes share
 process-group setup and cleanup in `eole/utils/distributed.py`.
-`eole/utils/tensor_parallel.py` provides the rank-zero broadcast used by
+The same module provides the rank-zero broadcast used by
 decoding and model code.
 
 Each inference worker receives its operation, input and settings together.
@@ -229,17 +228,17 @@ streaming, CT2 and generation-time reranking still require one process.
   registration needed by `torch.compile`; `eole/triton/` holds the Triton kernels.
   Layer 2 code imports from `eole.ops`, never from `csrc/` directly.
 
-`eole/inputters/`
+`eole/data/`
 : Everything between a file on disk and a batch tensor: corpus readers
-  (`text_corpus.py`, `audio_corpus.py`, `image_utils.py`), tokenization helpers
-  (`text_utils.py`), vocabulary construction (`inputter.py`), vocabulary I/O
-  (`vocab_io.py`), and the dynamic batch iterator (`dynamic_iterator.py`).
-  `audio_chunking.py` splits waveforms into absolute sample spans;
-  `audio_vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
+  (`text_corpus.py`, `audio/corpus.py`, `image_utils.py`), tokenization helpers
+  (`text_utils.py`), vocabulary construction (`vocab.py`), vocabulary I/O
+  (`vocab_io.py`), and the dynamic batch iterator (`batching.py`).
+  `alignment.py` handles token alignments and `documents.py` preserves document structure.
+  `chat_template.py` and the SFT transform share validation in `messages.py`.
+  `audio/chunking.py` splits waveforms into absolute sample spans;
+  `audio/vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
   into speech spans using the same `AudioChunk` type.
-  `audio_utils.py` extracts mel features and pads them into batches.
-  The package name is inherited from OpenNMT-py
-  and no longer describes it well: nothing here "inputs".
+  `audio/utils.py` extracts mel features and pads them into batches.
 
 `eole/transforms/`
 : Corpus-level text pre/post-processing. Each transform registers itself with
@@ -250,17 +249,23 @@ streaming, CT2 and generation-time reranking still require one process.
 `eole/scorers/`
 : Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
   `@register_scorer` into `AVAILABLE_SCORERS`, so a metric can be used both for
-  validation and for scoring models. `common.py` handles input templates, segment
-  rows and batch retries. `comet_inputs.py` prepares COMET inputs for both
+  validation and for scoring models. `model_scorer.py` handles input templates, segment
+  rows and batch retries. Built-ins load on first registry access so importing
+  `metricx_inputs.py` stays lightweight. `comet_inputs.py` prepares COMET inputs for both
   prediction and training.
 
 `eole/utils/`
-: Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
-  `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
-  the caches (`request_cache.py`, `verifier_cache.py`), plus training-side pieces
-  (`statistics.py`, `report_manager.py`, `rl_loss.py`). Both the SFT transform
-  and chat renderer use `messages.py` to validate conversation roles and text.
-  The package loads its legacy optimizer and early stopping exports on demand.
+: `logging.py` configures logging, `device.py` selects devices and autocast settings,
+  and `distributed.py` handles process groups and collectives. `misc.py` contains
+  tensor helpers, random seeding, path checks and optional dependency errors.
+
+`eole/decoders/decoder_graph.py`
+: Capture and replay decoder calls. The decoder accepts a verifier configured by prediction.
+
+`eole/predict/speculation/`
+: Speculative sampling, continuous MTP and DFlash2, graph adapters and the
+  compiled verifier cache. Draft weights live in `modules/speculation/`.
+  The scheduler keeps per-request decoder state in `predict/request_cache.py`.
 
 `eole/predict/`
 : `engine.py` defines the common file, list and scoring operations and the
@@ -275,16 +280,16 @@ streaming, CT2 and generation-time reranking still require one process.
 
   `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
   search; `prediction.py` holds the batched result type; `generator.py`,
-  `translator.py`, `encoder.py` and the two scorer predictors are per-task
-  drivers. Two audio drivers reuse `Translator` search: `audio_predictor.py` handles
-  Whisper's timestamp seeking; `transcription.py` decodes Cohere's prompted
+  `translator.py`, `encoder_predictor.py` and the two scorer predictors are per-task
+  drivers. Two audio drivers reuse `Translator` search: `audio/predictor.py` handles
+  Whisper's timestamp seeking; `audio/transcription.py` decodes Cohere's prompted
   chunks and rejoins them per recording. Both can use a speech detector,
   loaded once per predictor on first use. `chunk_skip` skips silent windows
   on Whisper's seek grid or filters Cohere's energy-based chunks. `segment`
-  groups speech spans with `audio_chunking.py` up to each model's chunk limit,
+  groups speech spans with `data/audio/chunking.py` up to each model's chunk limit,
   preserving internal gaps and absolute sample offsets.
-  `audio_settings.py` resolves each request from the configured defaults and
-  passes only supported search options to the generic predictor. `audio_timestamps.py`
+  `audio/settings.py` resolves each request from the configured defaults and
+  passes only supported search options to the generic predictor. `audio/timestamps.py`
   validates timestamp requests and serializes captions in absolute recording
   seconds. Segment selection and word alignment are separate: Whisper uses
   timestamp tokens or speech spans for segments. `alignment/whisper.py` uses
@@ -294,7 +299,7 @@ streaming, CT2 and generation-time reranking still require one process.
   trims word edges in pauses using the original, unmerged speech spans.
   `alignment/cohere.py` maps generated or supplied text to labels and
   uses `alignment/ctc.py` to find CTC paths and optionally
-  refine word boundaries. `wav2vec2.py` uses greedy CTC decoding.
+  refine word boundaries. `audio/wav2vec2.py` uses greedy CTC decoding.
   `InferenceEnginePY.align_audio()` times a supplied transcript using the
   configured aligner or the model's native aligner, without transcription or VAD.
   Aligners convert frames to absolute time; the formatter never shifts timestamps.
@@ -309,11 +314,6 @@ streaming, CT2 and generation-time reranking still require one process.
   to the parent process. The top-level `eole` package lazily exposes both
   pipelines, their results and `TrainingProgress`. See the
   [training recipe](../recipes/wmt17/python.md).
-
-`eole/inference_engine.py`, `eole/server/continuous.py` and `eole/trainer.py`
-: Compatibility imports for existing callers. New runtime code belongs in
-  `eole/predict/` or `eole/training/`. Import the implementation directly
-  inside Eole.
 
 `eole/server/`
 : FastAPI application. `app.py::create_app` builds the app and calls the
@@ -354,6 +354,8 @@ streaming, CT2 and generation-time reranking still require one process.
 : `launcher.py` selects CPU, one GPU or distributed execution.
   `parallel.py` starts ranks and coordinates collective decisions.
   `worker.py` prepares each process, its model, optimizer and iterators.
+  `reporting.py` and `statistics.py` track training progress.
+  `rl_loss.py` and `attention_entropy.py` support training objectives.
   `trainer.py` owns the loop and gradient synchronization.
   `earlystopping.py` tracks patience and looks up metric direction in the scorer registry.
   `loss.py` computes supervised losses and batch statistics.
@@ -362,7 +364,7 @@ streaming, CT2 and generation-time reranking still require one process.
   `optimizers.py` builds optimizers and manages learning-rate schedules and AMP scaling.
   `muon.py` supplies compensated Muon updates for pure FP16 and BF16 training.
   `trainer_rl.py` extends the loop for REINFORCE and `comet.py` fits a
-  COMET scoring head. The original `eole.trainer` import remains available.
+  COMET scoring head.
 
 Root modules
 : `eole/__init__.py` reads the `EOLE_*` environment switches and sets the Triton
@@ -377,7 +379,7 @@ pattern for anything new.
 |---|---|---|
 | Encoder type | `eole/encoders/__init__.py` | `str2enc` |
 | Audio predictor | `eole/predict/__init__.py` | `AUDIO_PREDICTORS` (by architecture) |
-| Audio chunking strategy | `eole/inputters/audio_chunking.py` | `AUDIO_CHUNKERS` + `AudioChunkingConfig.strategy` |
+| Audio chunking strategy | `eole/data/audio/chunking.py` | `AUDIO_CHUNKERS` + `AudioChunkingConfig.strategy` |
 | Hugging Face architecture | `eole/models/hf_mappings.py` | `ARCH_TABLE` + `MODEL_OVERRIDES` (tensors and config callbacks) |
 | Decoder type | `eole/decoders/__init__.py` | `str2dec` |
 | Vision→text projector | `eole/adapters/__init__.py` | `str2adapter` |
@@ -424,7 +426,7 @@ mappings live in `bin/convert/convert_gguf.py`.
 3. The server calls `predict/engine.py::InferenceEnginePY`. With continuous
    batching enabled, the engine starts `predict/continuous_service.py` and
    the server submits requests to that worker.
-4. The worker prepares prompts through `eole/inputters/` and schedules
+4. The worker prepares prompts through `eole/data/` and schedules
    prefill and decode steps on the continuous runner.
 5. Tokens stream back through `predict/streamer.py` into the protocol adapter,
    which re-serialises them in OpenAI (or Anthropic, or Responses) shape.

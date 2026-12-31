@@ -126,7 +126,7 @@ class TestStreamingSettingsRestoration(unittest.IsolatedAsyncioTestCase):
     async def test_bridge_restores_engine_overrides_after_completion_and_disconnect(self):
         from concurrent.futures import ThreadPoolExecutor
         from unittest.mock import Mock
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
         from eole.predict.streamer import GenerationCancelled
 
         for disconnect in (False, True):

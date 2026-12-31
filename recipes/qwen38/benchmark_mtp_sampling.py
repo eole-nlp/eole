@@ -28,7 +28,7 @@ def main():
     import torch
     from eole import EOLE_COMPILE_MODE, EOLE_TORCH_COMPILE
     from eole.config.run import PredictConfig
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     fixture_path = Path(__file__).with_name("mtp-sampling-fixtures.json")
     bundle = json.loads(fixture_path.read_text())

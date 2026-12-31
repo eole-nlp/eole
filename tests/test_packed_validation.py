@@ -8,7 +8,7 @@ import pytest
 from tokenizers import Tokenizer, models
 
 from eole.training.trainer import Trainer
-from eole.utils.statistics import Statistics
+from eole.training.statistics import Statistics
 
 RECIPE = Path(__file__).resolve().parents[1] / "recipes" / "fineweb-edu-and-more"
 

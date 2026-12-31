@@ -4,8 +4,8 @@ import pytest
 import torch
 
 from eole.config.run import VADConfig
-from eole.inputters.audio_chunking import AudioChunk
-from eole.inputters.audio_vad import VAD_LOADERS, build_speech_detector, speech_chunks
+from eole.data.audio.chunking import AudioChunk
+from eole.data.audio.vad import VAD_LOADERS, build_speech_detector, speech_chunks
 from eole.modules.vad.vad import VADBase
 
 

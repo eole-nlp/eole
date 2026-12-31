@@ -10,7 +10,7 @@ import torch
 
 from eole.decoders.transformer import TransformerDecoder
 from eole.predict.generator import GeneratorLM
-from eole.utils.verifier_cache import CachedVerifier, cache_identity
+from eole.predict.speculation.verifier_cache import CachedVerifier, cache_identity
 
 
 class StatefulVerifier(torch.nn.Module):
@@ -30,11 +30,11 @@ class TestVerifierCache(unittest.TestCase):
         self.temp = self.enterContext(tempfile.TemporaryDirectory())
         self.enterContext(
             patch(
-                "eole.utils.verifier_cache.runtime_fingerprint",
+                "eole.predict.speculation.verifier_cache.runtime_fingerprint",
                 return_value={"torch": "test"},
             )
         )
-        self.enterContext(patch("eole.utils.verifier_cache.source_fingerprint", return_value="source-1"))
+        self.enterContext(patch("eole.predict.speculation.verifier_cache.source_fingerprint", return_value="source-1"))
         self.emb = torch.ones(1, 4, 4)
         self.mask = torch.zeros(1, 4, 1, dtype=torch.bool)
 
@@ -55,10 +55,10 @@ class TestVerifierCache(unittest.TestCase):
                 if component == "weights":
                     other.weight = torch.nn.Parameter(torch.zeros(8), requires_grad=False)
                 with patch(
-                    "eole.utils.verifier_cache.source_fingerprint",
+                    "eole.predict.speculation.verifier_cache.source_fingerprint",
                     return_value="source-2" if component == "code" else "source-1",
                 ), patch(
-                    "eole.utils.verifier_cache.runtime_fingerprint",
+                    "eole.predict.speculation.verifier_cache.runtime_fingerprint",
                     return_value={"torch": "other" if component == "runtime" else "test"},
                 ):
                     self.assertNotEqual(original, cache_identity(other, emb, mask))
@@ -118,7 +118,7 @@ class TestVerifierCache(unittest.TestCase):
     def test_unwritable_cache_falls_back_once_per_shape(self):
         fallback = Mock(return_value="ordinary")
         with patch("torch.compile", return_value=fallback), patch(
-            "eole.utils.verifier_cache.cache_lock",
+            "eole.predict.speculation.verifier_cache.cache_lock",
             side_effect=PermissionError("read-only"),
         ):
             runner = CachedVerifier(StatefulVerifier(), self.temp)
@@ -192,3 +192,15 @@ class TestFullChunkPolicy(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_prediction_binds_cached_verifier_once(tmp_path):
+    decoder = SimpleNamespace(_full_chunk_verifier=True, _verifier_cache_directory=str(tmp_path), _cached_verifier=None)
+    runner = SimpleNamespace(model=SimpleNamespace(decoder=decoder), dflash2=None, dspark=None)
+    config = SimpleNamespace(self_speculative_decoding=True)
+    GeneratorLM._init_speculation(runner, config)
+    verifier = decoder._cached_verifier
+    assert isinstance(verifier, CachedVerifier)
+    assert verifier.model is decoder
+    GeneratorLM._init_speculation(runner, config)
+    assert decoder._cached_verifier is verifier

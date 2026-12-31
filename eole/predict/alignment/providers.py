@@ -9,7 +9,7 @@ import torch
 
 from eole.config.inference import InferenceConfig
 from eole.config.models import build_model_config
-from eole.inputters.vocab_io import dict_to_vocabs, validate_ctc_tokens
+from eole.data.vocab_io import dict_to_vocabs, validate_ctc_tokens
 
 
 @runtime_checkable
@@ -37,7 +37,7 @@ class AlignmentProvider(SpeechAligner, Protocol):
 
 
 def _wav2vec2(path, model):
-    from eole.predict.wav2vec2 import Wav2Vec2CTC
+    from eole.predict.audio.wav2vec2 import Wav2Vec2CTC
 
     if model.ctc_vocab_size is None:
         raise ValueError("Wav2Vec2 alignment requires a CTC head.")

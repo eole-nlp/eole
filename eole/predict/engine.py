@@ -7,10 +7,10 @@ import torch
 
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.constants import CorpusTask, InferenceConstants
-from eole.inputters.audio_utils import load_audio
-from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+from eole.data.audio.utils import load_audio
+from eole.data.batching import build_dynamic_dataset_iter
 from eole.utils.logging import init_logger
-from eole.utils.misc import configure_cuda_backends
+from eole.utils.device import configure_cuda_backends
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe
 from eole.predict import build_predictor
 from eole.predict.alignment import SpeechAligner
@@ -289,7 +289,7 @@ class InferenceEnginePY(InferenceEngine):
         """
         import concurrent.futures
 
-        from eole.utils.decoder_graph import initialize_cuda_graph_thread
+        from eole.decoders.decoder_graph import initialize_cuda_graph_thread
 
         initializer = (
             initialize_cuda_graph_thread
@@ -496,7 +496,7 @@ class InferenceEnginePY(InferenceEngine):
                 # Modules can store bound forward methods that form cycles.
                 # Drop the predictor before collecting, so another model can load.
                 import gc
-                from eole.utils.misc import clear_gpu_cache
+                from eole.utils.device import clear_gpu_cache
 
                 self.predictor = None
                 del runtime

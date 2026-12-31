@@ -11,13 +11,10 @@ import torch
 from torch import nn
 from safetensors.torch import save_file, load_file
 
-from eole.bin.convert.compressed_tensors import repack_int4, validate_config
-from eole.bin.convert.convert_HF import (
-    HuggingfaceFiles,
-    build_config_dict,
-    build_shards,
-    check_conversion_equality,
-)
+from eole.models.hf_compressed_checkpoint import repack_int4
+from eole.bin.convert.convert_HF import build_shards, check_conversion_equality
+from eole.models.hf_checkpoint import HuggingfaceFiles
+from eole.models.hf_config import build_config_dict, validate_config
 from eole.modules.quant.autoround_linear import replace_autoround_linear
 from eole.models.hf_loader import HFLoader, _InMemoryTensorStore
 from eole.models.model import BaseModel

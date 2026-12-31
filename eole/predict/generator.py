@@ -9,8 +9,8 @@ from eole.predict.decode_strategy import build_decode_strategy
 from eole.predict.greedy_search import GreedySearchLM
 from eole.utils.misc import tile
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet
-from eole.utils.tensor_parallel import broadcast_from_rank_zero
+from eole.modules.gdn.layer import GatedDeltaNet
+from eole.utils.distributed import broadcast_from_rank_zero
 from time import time, perf_counter
 
 
@@ -987,7 +987,7 @@ class GeneratorLM(Inference):
             # Like max(dim=-1) in ordinary decoding, argmax chooses the first tied token.
             predicted = verify_log_probs.argmax(dim=-1)
         else:
-            from eole.predict.speculative_sampling import sample_target_chunk
+            from eole.predict.speculation.sampling import sample_target_chunk
 
             predicted = sample_target_chunk(
                 verify_log_probs,

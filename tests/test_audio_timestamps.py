@@ -8,9 +8,9 @@ import pytest
 import torch
 
 from eole.config.inference import DecodingConfig
-from eole.predict.audio_predictor import AudioPredictor
-from eole.predict.audio_settings import audio_defaults
-from eole.predict.audio_timestamps import format_transcription, timestamp_mode
+from eole.predict.audio.predictor import AudioPredictor
+from eole.predict.audio.settings import audio_defaults
+from eole.predict.audio.timestamps import format_transcription, timestamp_mode
 
 
 def test_timestamp_contract_preserves_caption_fields_and_gaps():

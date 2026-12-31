@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 import torch
 
-from eole.inputters.audio_chunking import AudioChunk
+from eole.data.audio.chunking import AudioChunk
 from eole.modules.alignment.heads import AudioAlignmentHead
 from eole.predict.alignment import ctc
 from eole.predict.alignment.cohere import CohereWordAligner

@@ -6,7 +6,7 @@ from eole.constants import DefaultTokens
 from collections import Counter
 from types import SimpleNamespace
 import eole
-import eole.inputters
+import eole.data
 
 from eole.models.model import build_src_emb, build_tgt_emb, build_encoder, build_decoder
 from eole.config.run import TrainConfig

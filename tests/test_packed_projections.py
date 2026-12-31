@@ -12,7 +12,7 @@ from torch import nn
 
 from eole.config.models import TransformerDecoderConfig
 from eole.models.model import BaseModel
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet
+from eole.modules.gdn.layer import GatedDeltaNet
 from eole.modules.quant.marlin_linear import MarlinQuantLinear
 from eole.modules.mlp.transformer_mlp import MLP
 from eole.predict.inference import Inference

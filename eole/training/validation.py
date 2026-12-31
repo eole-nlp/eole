@@ -4,7 +4,7 @@ import os
 from eole.predict import GNMTGlobalScorer, Translator, get_infer_class
 from eole.config.run import PredictConfig
 from eole.constants import CorpusTask
-from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+from eole.data.batching import build_dynamic_dataset_iter
 from eole.transforms import get_transforms_cls, make_transforms
 
 

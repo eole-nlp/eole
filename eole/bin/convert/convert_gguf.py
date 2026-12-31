@@ -39,7 +39,7 @@ from eole.config import recursive_model_fields_set
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
 from eole.constants import DefaultTokens, TORCH_DTYPES, PositionEncodingType
-from eole.inputters.inputter import vocabs_to_dict
+from eole.data.vocab_io import vocabs_to_dict
 
 try:
     import pyonmttok
@@ -108,8 +108,6 @@ _MUST_DEQUANTIZE_NAMES_WITH_GENERATOR: frozenset[str] = frozenset(
         "generator.weight",
     }
 )
-# Keep backwards-compatible module-level name (used in tests).
-_MUST_DEQUANTIZE_NAMES = _MUST_DEQUANTIZE_NAMES_WITH_GENERATOR
 
 # Per-block suffix → EOLE decoder-layer suffix.
 # A value of None means "known tensor but not yet modelled in EOLE – skip silently".
@@ -418,7 +416,7 @@ def _fill_linear_attn_config_from_shapes(cfg: dict, shapes: dict, block_idx: int
 
 
 def _infer_linear_attn_config(meta, linear_blocks: frozenset) -> dict:
-    """Infer :class:`~eole.modules.gdn.gated_delta_net.GatedDeltaNet` hyper-parameters.
+    """Infer :class:`~eole.modules.gdn.layer.GatedDeltaNet` hyper-parameters.
 
     Parameters are read from GGUF metadata when available (preferred), and
     fall back to inference from tensor shapes.  The returned dict contains

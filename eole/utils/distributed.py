@@ -174,3 +174,10 @@ def all_gather_list(data: Any, max_size: int = DEFAULT_MAX_GATHER_SIZE) -> List[
         results.append(result)
 
     return results
+
+
+def broadcast_from_rank_zero(tensor, parallel_gpu):
+    """Share selected tokens/scores, avoiding a full-vocabulary transfer."""
+    if parallel_gpu > 1:
+        torch.distributed.broadcast(tensor, src=0)
+    return tensor

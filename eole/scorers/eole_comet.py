@@ -10,11 +10,11 @@ from eole.scorers.comet_inputs import (
     encode_comet_texts_to_ids,
     encode_comet_texts_to_ids_and_offsets,
 )
-from eole.scorers.common import (
+from eole.scorers.model_scorer import (
     build_segment_rows,
     predict_scores_with_oom_retry,
 )
-from eole.utils.misc import clear_gpu_cache, get_device
+from eole.utils.device import clear_gpu_cache, get_device
 
 import torch
 

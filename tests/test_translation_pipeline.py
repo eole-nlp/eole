@@ -148,7 +148,7 @@ def test_public_api_exports():
 def test_close_releases_cyclic_weights_before_reloading():
     import weakref
     from types import SimpleNamespace
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     class Layer:
         pass

@@ -6,7 +6,7 @@ import torch
 
 from eole.config.models import TransformerDecoderConfig
 from eole.modules.gdn import kernels
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet
+from eole.modules.gdn.layer import GatedDeltaNet
 
 
 class TestGatedDeltaNetSpeculation(unittest.TestCase):

@@ -20,7 +20,7 @@ from eole.decoders.transformer import TransformerDecoder
 from eole.models.model import MTPDraftingMixin
 from eole.modules.mlp.embeddings import Embeddings
 from eole.predict.continuous import ContinuousGreedy
-from eole.utils.request_cache import RequestCache
+from eole.predict.request_cache import RequestCache
 
 
 class MTPFixtureModel(MTPDraftingMixin, nn.Module):
@@ -108,7 +108,7 @@ class ContinuousDecoderGpuTests(unittest.TestCase):
         )
         factory = ContinuousGreedy
         if mtp:
-            from eole.predict.continuous_mtp import ContinuousMTP
+            from eole.predict.speculation.continuous_mtp import ContinuousMTP
 
             factory = ContinuousMTP
         runner = factory(

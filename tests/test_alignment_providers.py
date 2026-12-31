@@ -12,7 +12,7 @@ from tokenizers import Tokenizer, decoders, models, normalizers
 from eole.config.inference import InferenceConfig
 from eole.config.models import build_model_config
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.models import build_encoder
 from eole.modules.alignment.heads import AudioAlignmentHead
 from eole.predict.alignment import SpeechAligner, build_aligner, load_aligner

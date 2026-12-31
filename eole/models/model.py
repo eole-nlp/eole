@@ -16,8 +16,9 @@ from eole.modules.mlp.lora import (
 )
 from torch.nn.utils import skip_init
 from torch.nn.init import xavier_uniform_, zeros_, uniform_, normal_
-from eole.utils.misc import get_device, sequence_mask
-from eole.inputters.inputter import dict_to_vocabs
+from eole.utils.device import get_device
+from eole.utils.misc import sequence_mask
+from eole.data.vocab_io import dict_to_vocabs
 from eole.config.inference import InferenceConfig
 
 # copied from model_builder to facilitate tests, but should not live there in the end
@@ -1034,7 +1035,7 @@ class MTPDraftingMixin:
     @staticmethod
     def _mtp_select_token(logits, parallel_gpu):
         """Take the argmax draft token and keep every rank on the same one."""
-        from eole.utils.tensor_parallel import broadcast_from_rank_zero
+        from eole.utils.distributed import broadcast_from_rank_zero
 
         return broadcast_from_rank_zero(logits.argmax(dim=-1, keepdim=True), parallel_gpu)
 
