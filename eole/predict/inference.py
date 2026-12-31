@@ -326,7 +326,7 @@ class Inference(object):
         ):
             raise ValueError("DSpark target visits do not match the decoder schedule")
         drafter = DSparkDrafter
-        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ("0", "2") and self.model.generator.weight.is_cuda:
+        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ("0", "2"):
             from eole.predict.speculation.dspark_graph import DSparkGraphDrafter
 
             drafter = DSparkGraphDrafter

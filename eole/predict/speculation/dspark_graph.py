@@ -5,7 +5,6 @@ import weakref
 import torch
 
 from eole.modules.speculation.dspark import DSparkDrafter, _norm
-from eole.triton.dflash2 import put_kv, put_positions
 from eole.decoders.decoder_graph import DecoderGraph
 
 
@@ -66,6 +65,8 @@ class DSparkGraph:
         return self.graph(self.features, tgt_pad_mask=self.metadata)
 
     def run(self, features, *, tgt_pad_mask):
+        from eole.triton.dflash2 import put_kv, put_positions
+
         cfg = self.drafter.config
         meta = tgt_pad_mask
         targets = features.unflatten(-1, (len(cfg.target_visits), -1)).float()
@@ -131,6 +132,8 @@ class DSparkGraphDrafter(DSparkDrafter):
         super().set_context(features, start)
 
     def draft(self, target, anchor, start, count):
+        if not anchor.is_cuda:
+            return super().draft(target, anchor, start, count)
         capacity = target.decoder._loop_cache_capacity
         state = getattr(self, "_graph_state", None)
         if state is None or state.capacity != capacity:

@@ -142,3 +142,31 @@ class TestDraftGraph(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@pytest.mark.parametrize("mode", ["0", "2"])
+def test_graph_dispatch_does_not_inspect_quantized_head(monkeypatch, mode):
+    from unittest.mock import patch
+
+    from eole.modules.quant.compressed_float_linear import CompressedFloatLinear
+    from eole.modules.speculation.dspark import DSparkDrafter
+    from eole.predict.inference import Inference
+    from eole.predict.speculation.dspark_graph import DSparkGraphDrafter
+
+    monkeypatch.setattr("eole.EOLE_TORCH_COMPILE", True)
+    monkeypatch.setattr("eole.EOLE_COMPILE_MODE", mode)
+    decoder = SimpleNamespace(layer_schedule=SimpleNamespace(layer_ids=[0]))
+    model = SimpleNamespace(generator=CompressedFloatLinear(16, 24), decoder=decoder)
+    runner = SimpleNamespace(model=model, dflash2=None)
+    loop = SimpleNamespace(dspark=SimpleNamespace(target_visits=[0, 1]))
+    config = SimpleNamespace(dspark=True, top_k=1, model_path=["model"], hf_token=None)
+    # Isolate dispatch from checkpoint loading, which still needs dense vocabulary weights.
+    with patch.object(DSparkGraphDrafter, "load") as load:
+        Inference._init_dspark(runner, config, SimpleNamespace(decoder=SimpleNamespace(layer_loop=loop)))
+        load.assert_called_once_with("model", model, loop.dspark, None)
+
+    drafter = DSparkGraphDrafter.__new__(DSparkGraphDrafter)
+    anchor = torch.tensor([[1]], device="cpu")
+    with patch.object(DSparkDrafter, "draft", autospec=True) as eager:
+        assert drafter.draft(model, anchor, 3, 2) is eager.return_value
+        eager.assert_called_once_with(drafter, model, anchor, 3, 2)
