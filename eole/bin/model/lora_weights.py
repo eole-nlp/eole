@@ -1,26 +1,101 @@
-import torch
-from eole.utils.logging import init_logger, logger
-from eole.models.model_saver import get_metadata
-from eole.data.vocab_io import dict_to_vocabs, vocabs_to_dict
-from eole.config import recursive_model_fields_set
+"""Export an Eole base model with merged or trainable LoRA weights."""
+
+import json
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+
 from safetensors import safe_open
 from safetensors.torch import load_file, save_file
-import glob
-import json
-import os
+import torch
 
 from eole.bin import BaseBin
+from eole.config import recursive_model_fields_set
+from eole.models.model_saver import get_metadata
+from eole.utils.logging import init_logger, logger
 
-"""
-    This script merges or concat LoRa weights into the main model
-    * merge
-        the weights of LoRa are merged and we save the merged model without
-        the optimizer hence in the same format as the original base model.
-    * concat
-        the weights of LoRa are added to the base model in the way the model
-        can be further trained as it was stopped. The Optimizer is also
-        restored from the LoRa checkpoint
-"""
+
+def _copy_tokenizers(config, output):
+    """Relocate local tokenizer files expanded by get_metadata."""
+    copied = {}
+    for settings in config.get("transforms_configs", {}).values():
+        for field in ("path", "src_subword_model", "tgt_subword_model", "src_subword_vocab", "tgt_subword_vocab"):
+            if not settings.get(field):
+                continue
+            source = Path(settings[field]).resolve(strict=True)
+            if source not in copied:
+                target = (
+                    output / "tokenizer.json"
+                    if source.name == "tokenizer.json"
+                    else output / "tokenizers" / source.name
+                )
+                if target.exists():
+                    target = output / "tokenizers" / str(len(copied)) / source.name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, target)
+                copied[source] = "${MODEL_PATH}/" + target.relative_to(output).as_posix()
+            settings[field] = copied[source]
+
+
+def _export_weights(base, adapter, training, merge, output):
+    shards = sorted(base.glob("model.*.safetensors"))
+    if not shards:
+        raise ValueError(f"No base model shards in {base}")
+    keys = set(adapter.keys())
+    modules = {key.rsplit(".", 1)[0] for key in keys if key.endswith((".lora_A", ".lora_B"))}
+    if not modules or training.lora_rank <= 0:
+        raise ValueError("Expected LoRA factors and a positive lora_rank")
+    factors = {module + suffix for module in modules for suffix in (".lora_A", ".lora_B")}
+    if factors - keys:
+        raise ValueError(f"Missing LoRA factors: {sorted(factors - keys)}")
+    replacements = keys - factors
+    unexpected = {key for key in replacements if "estimator" not in key and not key.endswith(".bias")}
+    if unexpected:
+        raise ValueError(f"Unexpected adapter parameters: {sorted(unexpected)}")
+    pending = {module + ".weight" for module in modules}
+    scale = training.lora_alpha / training.lora_rank
+
+    for index, shard in enumerate(shards):
+        weights = load_file(shard, device="cpu")
+        # Replace trained biases in their original shard, even when the
+        # corresponding projection was saved in a different shard.
+        for key in replacements.intersection(weights):
+            value = adapter.get_tensor(key)
+            if value.shape != weights[key].shape:
+                raise ValueError(f"Adapter shape mismatch for {key}")
+            weights[key] = value
+            replacements.remove(key)
+
+        for key in pending.intersection(weights):
+            module = key.removesuffix(".weight")
+            a = adapter.get_tensor(module + ".lora_A")
+            b = adapter.get_tensor(module + ".lora_B")
+            weight = weights[key]
+            if a.ndim != 2 or b.ndim != 2 or a.size(0) != training.lora_rank or b.size(1) != training.lora_rank:
+                raise ValueError(f"Invalid LoRA rank for {module}")
+            embedding = module.endswith(("embeddings", ".pe", ".relative_attention_bias"))
+            shape = (a.size(1), b.size(0)) if embedding else (b.size(0), a.size(1))
+            if weight.shape != shape:
+                raise ValueError(f"LoRA shape mismatch for {key}")
+            if merge:
+                delta = b @ a
+                weight.add_((delta.T if embedding else delta) * scale)
+                del delta
+            else:
+                weights[module + ".lora_A"] = a
+                weights[module + ".lora_B"] = b
+            pending.remove(key)
+
+        if index == len(shards) - 1:
+            # A fine-tuned estimator can be absent from the base checkpoint.
+            unmatched = pending | {key for key in replacements if "estimator" not in key}
+            if unmatched:
+                raise ValueError(f"Unmatched adapter parameters: {sorted(unmatched)}")
+            for key in replacements:
+                weights[key] = adapter.get_tensor(key)
+        logger.info("Exporting %s", shard.name)
+        save_file(weights, output / f"model.{index:02d}.safetensors")
+        del weights
 
 
 class LoraWeights(BaseBin):
@@ -32,101 +107,49 @@ class LoraWeights(BaseBin):
             required=False,
             default="merge",
             choices=["merge", "concat"],
-            help="""Path to the model directory""",
+            help="Fold LoRA into base weights or retain separate factors for training",
         )
-        parser.add_argument("--base_model", type=str, required=True, help="""Path to the base model""")
+        parser.add_argument("--base_model", type=str, required=True, help="Path to the base model")
         parser.add_argument(
             "--lora_weights",
             type=str,
             required=True,
-            help="""Path to the lora checkpoint""",
+            help="Path to the LoRA checkpoint",
         )
-        parser.add_argument("--output", type=str, required=True, help="""Path to the output model""")
+        parser.add_argument("--output", type=str, required=True, help="New or empty output directory")
 
     @classmethod
     def run(cls, args):
         init_logger()
-        config_path = os.path.join(args.base_model, "config.json")
-        with open(config_path) as f:
-            config = json.load(f)
-            inference_config = config.get("inference", None)
-        # base_checkpoint = get_metadata(args.base_model)
-        lora_checkpoint = get_metadata(args.lora_weights)
-        vocabs = dict_to_vocabs(lora_checkpoint["vocab"])
-        config = lora_checkpoint["config"]
-        running_config = config.training
-        running_config.quant_layers = []  # we need to remove any quantization to merge weights
-        # running_config.lora_layers = []
-        running_config.parallel_mode = "data_parallel"
+        base = Path(args.base_model)
+        destination = Path(args.output)
+        if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
+            raise ValueError(f"Expected a new or empty output directory: {destination}")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        checkpoint = get_metadata(str(args.lora_weights))
+        config = checkpoint["config"]
+        config.training.quant_layers = []
+        config.training.parallel_mode = "data_parallel"
+        merge = args.action == "merge"
+        if merge:
+            config.training.lora_layers = []
+            config.training.lora_embedding = False
+            config.training.train_from = None
+            config.training.quant_type = ""
+        metadata = recursive_model_fields_set(config)
+        inference = json.loads((base / "config.json").read_text(encoding="utf-8")).get("inference")
+        if inference is not None:
+            metadata["inference"] = inference
 
-        logger.info("Load state_dict from lora weights")
-        lora_dict = safe_open(args.lora_weights + "/model.00.safetensors", framework="pt", device="cpu")
-        lora_keys = []
-        non_lora_keys = []
-        for key in lora_dict.keys():
-            if "lora" in key:
-                lora_keys.append(".".join(key.split(".")[:-1]))
-            else:  # for example estimator keys added with lora training
-                non_lora_keys.append(key)
-        lora_keys = list(set(lora_keys))
-        non_lora_keys = non_lora_keys
-
-        scaling = config.training.lora_alpha / config.training.lora_rank
-
-        shards = sorted(glob.glob(os.path.join(args.base_model, "model.*.safetensors")))
-
-        os.makedirs(args.output, exist_ok=True)
-        for i, shard in enumerate(shards):
-            shard_dict = load_file(shard, device="cpu")
-            extra_dict = {}
-            for key in shard_dict.keys():
-                module_name = ".".join(key.split(".")[:-1])
-                if module_name in lora_keys:
-                    if args.action == "merge":
-                        lora_A = lora_dict.get_tensor(module_name + ".lora_A").transpose(0, 1)
-                        lora_B = lora_dict.get_tensor(module_name + ".lora_B").transpose(0, 1)
-                        if "embeddings" in key:
-                            shard_dict[key] += (lora_A @ lora_B) * scaling
-                        else:
-                            shard_dict[key] += (lora_A @ lora_B).transpose(0, 1) * scaling
-                    elif args.action == "concat":
-                        extra_dict[module_name + ".lora_A"] = lora_dict.get_tensor(module_name + ".lora_A")
-                        extra_dict[module_name + ".lora_B"] = lora_dict.get_tensor(module_name + ".lora_B")
-                    else:
-                        raise ValueError("action not supported, please choose merge or concat")
-                elif key in non_lora_keys:
-                    logger.warning("same key: %s found in base and lora_weight but not a Lora parameter" % key)
-            shard_dict |= extra_dict
-            if i == 0:
-                for key in non_lora_keys:
-                    shard_dict[key] = lora_dict.get_tensor(key)
-            logger.info("saving shard" + args.output + "/model.{:02d}.safetensors".format(i))
-            save_file(
-                shard_dict,
-                os.path.join(args.output, "model.{:02d}.safetensors".format(i)),
-            )
-
-        if args.action == "merge":
-            optim = None
-            new_config = config  # base_checkpoint["config"]
-            # use compute_dtype from lora finetuning
-            new_config.training.compute_dtype = config.training.compute_dtype
-        elif args.action == "concat":
-            optim = lora_checkpoint["optim"]
-            new_config = config
-        else:
-            raise ValueError("action not supported, please choose merge or concat")
-
-        # save optimizer
-        optim_path = os.path.join(args.output, "optimizer.pt")
-        torch.save(optim, optim_path)
-        # save vocab
-        vocab_dict = vocabs_to_dict(vocabs)
-        with open(os.path.join(args.output, "vocab.json"), "w", encoding="utf-8") as f:
-            json.dump(vocab_dict, f, indent=2, ensure_ascii=False)
-        # save config
-        config_dict = recursive_model_fields_set(new_config)
-        if inference_config is not None:
-            config_dict["inference"] = inference_config
-        with open(os.path.join(args.output, "config.json"), "w", encoding="utf-8") as f:
-            json.dump(config_dict, f, indent=2, ensure_ascii=False)
+        # A late failure must not publish a partial checkpoint.
+        with TemporaryDirectory(dir=destination.parent) as tmp:
+            output = Path(tmp) / "checkpoint"
+            output.mkdir()
+            _copy_tokenizers(metadata, output)
+            with safe_open(Path(args.lora_weights) / "model.00.safetensors", framework="pt", device="cpu") as adapter:
+                _export_weights(base, adapter, config.training, merge, output)
+            if not merge:
+                torch.save(checkpoint["optim"], output / "optimizer.pt")
+            for name, data in (("vocab", checkpoint["vocab"]), ("config", metadata)):
+                (output / f"{name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            output.rename(destination)

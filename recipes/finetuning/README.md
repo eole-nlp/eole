@@ -50,7 +50,12 @@ EOLE_TORCH_COMPILE=0 eole predict -c recipes/finetuning/predict.yaml
 cat "$EOLE_LORA_DIR/prediction.txt"
 ```
 
-The 12-step train, merge, and predict sequence was smoke-tested on an RTX 4090.
-The merged model contains the full weights. Keep the adapter checkpoint at
-`$EOLE_LORA_DIR/adapter/step_12` because the merged configuration points to
-its copy of `tokenizer.json`.
+Use a new or empty output directory. The merged directory includes the full
+weights, vocabulary and local tokenizer files. Move the entire directory
+together and point `model_path` at its new location. Prediction with this
+recipe no longer needs the base model or adapter directory.
+
+Keep the original adapter for further training. A merged export omits the
+optimizer and folds the low-rank updates into the weights. To retain separate
+factors and the adapter optimizer, use `--action concat` with a different
+output directory.
