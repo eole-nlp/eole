@@ -1,7 +1,7 @@
 import unittest
 
 from eole.transforms.bart import word_start_finder
-from eole.utils.alignment import subword_map_by_joiner, subword_map_by_spacer
+from eole.data.alignment import subword_map_by_joiner, subword_map_by_spacer
 from eole.constants import SubwordMarker
 
 

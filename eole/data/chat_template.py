@@ -8,7 +8,7 @@ from jinja2.ext import Extension
 from jinja2.exceptions import TemplateError
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
-from eole.utils.messages import validate_sft_messages
+from eole.data.messages import validate_sft_messages
 
 
 class GenerationBlock(Extension):

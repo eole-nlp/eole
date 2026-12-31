@@ -30,6 +30,12 @@ Update imports from the former forwarding modules. Paths below are relative to `
 | `utils.report_manager` | `training.reporting` |
 | `utils.attention_entropy` | `training.attention_entropy` |
 | `utils.rl_loss` | `training.rl_loss` |
+| `utils.alignment` | `data.alignment` |
+| `utils.chat_template` | `data.chat_template` |
+| `utils.messages` | `data.messages` |
+| `utils.documents` | `data.documents` |
+| `utils.sentencepiece_model_pb2` | `data.sentencepiece_model_pb2` |
+| `utils.metricx_scorer` | `scorers.metricx_inputs` |
 
 Import `Optimizer` and `MultipleOptimizer` from `eole.training.optimizers` and
 `EarlyStopping` and `scorers_from_config` from `eole.training.earlystopping` directly.

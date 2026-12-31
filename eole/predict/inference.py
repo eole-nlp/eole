@@ -15,7 +15,7 @@ from eole.constants import DefaultTokens
 from eole.predict.backends import inference_backend_summary, prepare_inference_projections
 from eole.predict.prediction import PredictionBuilder
 from eole.utils.misc import set_random_seed, report_matrix, sequence_mask, get_device
-from eole.utils.alignment import build_align_pharaoh
+from eole.data.alignment import build_align_pharaoh
 
 
 @dataclass

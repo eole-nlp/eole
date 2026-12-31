@@ -58,3 +58,14 @@ assert "torch" not in sys.modules
 assert not {"eole.predict", "eole.training", "eole.scorers"} & sys.modules.keys()
 """
     subprocess.run([sys.executable, "-c", code], cwd=ROOT.parent, check=True)
+
+
+def test_metricx_templates_do_not_load_scorer_implementations():
+    code = """
+import sys
+from eole.scorers.metricx_inputs import metricx_input_templates
+assert "eole.scorers.eole_metricx" not in sys.modules
+from eole.scorers import get_scorers_cls
+assert "BLEU" in get_scorers_cls(["BLEU"])
+"""
+    subprocess.run([sys.executable, "-c", code], cwd=ROOT.parent, check=True)

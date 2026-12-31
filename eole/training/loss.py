@@ -3,7 +3,7 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from eole.utils.alignment import make_batch_align_matrix
+from eole.data.alignment import make_batch_align_matrix
 from eole.training.statistics import Statistics
 from eole.modules.legacy.sparse_losses import SparsemaxLoss
 from eole.modules.legacy.sparse_activations import LogSparsemax

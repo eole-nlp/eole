@@ -366,7 +366,7 @@ class InferenceConfig(RunningConfig, DecodingConfig, LoRaConfig, QuantizeConfig)
     @field_validator("chat_template", mode="before")
     @classmethod
     def validate_chat_template(cls, value):
-        from eole.utils.chat_template import normalize_chat_template
+        from eole.data.chat_template import normalize_chat_template
 
         return normalize_chat_template(value)
 

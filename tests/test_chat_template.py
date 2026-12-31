@@ -8,7 +8,7 @@ from tokenizers import Tokenizer, models, processors
 
 from eole.config.inference import InferenceConfig
 from eole.transforms.tokenize_id import HuggingfaceTokenizer
-from eole.utils.chat_template import render_chat_template
+from eole.data.chat_template import render_chat_template
 
 
 def render(template, **kwargs):

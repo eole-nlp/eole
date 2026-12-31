@@ -76,7 +76,7 @@ implementation from its owning package. The changelog lists the replacement impo
 | Training launch, process supervision, objectives and optimization | `eole/training/` |
 | Inference execution, batching, streaming, worker startup, result collection and shutdown | `eole/predict/engine.py`, `parallel.py` and `continuous_service.py` |
 | Search, token limits, prompt construction and placeholder checks | `eole/predict/` |
-| Parsing and reconstructing documents independently of the model | `eole/utils/documents.py` |
+| Parsing and reconstructing documents independently of the model | `eole/data/documents.py` |
 | HTTP admission, deadlines, request queues, SSE and workspace state | `eole/server/` |
 | Flags, configuration files and shell output | `eole/bin/` |
 
@@ -232,6 +232,8 @@ streaming, CT2 and generation-time reranking still require one process.
   (`text_corpus.py`, `audio_corpus.py`, `image_utils.py`), tokenization helpers
   (`text_utils.py`), vocabulary construction (`vocab.py`), vocabulary I/O
   (`vocab_io.py`), and the dynamic batch iterator (`batching.py`).
+  `alignment.py` handles token alignments and `documents.py` preserves document structure.
+  `chat_template.py` and the SFT transform share validation in `messages.py`.
   `audio_chunking.py` splits waveforms into absolute sample spans;
   `audio_vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
   into speech spans using the same `AudioChunk` type.
@@ -249,14 +251,14 @@ streaming, CT2 and generation-time reranking still require one process.
 : Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
   `@register_scorer` into `AVAILABLE_SCORERS`, so a metric can be used both for
   validation and for scoring models. `common.py` handles input templates, segment
-  rows and batch retries. `comet_inputs.py` prepares COMET inputs for both
+  rows and batch retries. Built-ins load on first registry access so importing
+  `metricx_inputs.py` stays lightweight. `comet_inputs.py` prepares COMET inputs for both
   prediction and training.
 
 `eole/utils/`
 : Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
   `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
-  the caches (`request_cache.py`, `verifier_cache.py`), and shared data helpers. Both the SFT transform
-  and chat renderer use `messages.py` to validate conversation roles and text.
+  and the caches (`request_cache.py`, `verifier_cache.py`).
 
 `eole/predict/`
 : `engine.py` defines the common file, list and scoring operations and the

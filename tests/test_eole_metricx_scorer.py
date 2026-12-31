@@ -6,7 +6,7 @@ import torch
 
 from eole.scorers import get_scorers_cls
 from eole.scorers.eole_metricx import EoleMetricXQEScorer, EoleMetricXScorer
-from eole.utils.metricx_scorer import metricx_input_templates
+from eole.scorers.metricx_inputs import metricx_input_templates
 
 
 class FakeTokenizer:

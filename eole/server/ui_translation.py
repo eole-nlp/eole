@@ -10,7 +10,7 @@ from eole.predict.generator import GeneratorLM
 from eole.server.model import is_audio_model, require_model
 from eole.server.ui_runtime import event
 from eole.predict.translation_utils import TranslationRequest, check_placeholders, translation_prompt
-from eole.utils.documents import Document
+from eole.data.documents import Document
 
 # Hy-MT2's documented language names; other models can configure their own list.
 LANGUAGES = [

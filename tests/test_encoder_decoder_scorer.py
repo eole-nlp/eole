@@ -11,7 +11,7 @@ from eole.models.model import EncoderDecoderScoringModel
 from eole.models.registry import get_model_class
 from eole.predict import get_infer_class
 from eole.predict.encoder_decoder_scorer import EncoderDecoderScorer
-from eole.utils.metricx_scorer import metricx_input_templates
+from eole.scorers.metricx_inputs import metricx_input_templates
 from eole.scorers.common import build_template_inputs, encode_scorer_inputs
 
 
