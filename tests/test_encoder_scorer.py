@@ -12,7 +12,7 @@ from eole.config.inference import InferenceConfig
 from eole.models.model import EncoderDecoderScoringModel, EncoderScoringModel
 from eole.config.models import TransformerEncoderScorerModelConfig
 from eole.modules.mlp.estimator import FeedForward
-from eole.scorers.common import build_segment_rows
+from eole.scorers.model_scorer import build_segment_rows
 
 
 class FakeTokenizer:
@@ -605,10 +605,10 @@ class TestDispatch(unittest.TestCase):
         self.assertIs(get_infer_class(cfg), Cls)
 
     def test_get_infer_class_legacy_encoder_unchanged(self):
-        from eole.predict import get_infer_class, Encoder
+        from eole.predict import get_infer_class, EncoderPredictor
 
         cfg = SimpleNamespace(architecture="transformer", decoder=None, encoder=SimpleNamespace(encoder_type="text"))
-        self.assertIs(get_infer_class(cfg), Encoder)
+        self.assertIs(get_infer_class(cfg), EncoderPredictor)
 
 
 if __name__ == "__main__":

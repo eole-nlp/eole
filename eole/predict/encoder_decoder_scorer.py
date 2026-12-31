@@ -3,7 +3,7 @@ import time
 import torch
 
 from eole.predict.inference import Inference
-from eole.scorers.common import (
+from eole.scorers.model_scorer import (
     apply_scorer_inference_defaults,
     build_scorer_sentencepiece_transform,
     build_template_inputs,

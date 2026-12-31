@@ -6,7 +6,7 @@ from types import SimpleNamespace
 def native(args, dtype):
     from eole.scorers.eole_comet import EoleCometScorer, EoleCometKiwiScorer, EoleXCometScorer
     from eole.scorers.eole_metricx import EoleMetricXScorer, EoleMetricXQEScorer
-    from eole.scorers.common import (
+    from eole.scorers.model_scorer import (
         build_segment_rows,
         build_scorer_sentencepiece_transform,
         build_template_inputs,

@@ -249,7 +249,7 @@ streaming, CT2 and generation-time reranking still require one process.
 `eole/scorers/`
 : Thin metric adapters (sacreBLEU, chrF, TER, COMET, MetricX) registered with
   `@register_scorer` into `AVAILABLE_SCORERS`, so a metric can be used both for
-  validation and for scoring models. `common.py` handles input templates, segment
+  validation and for scoring models. `model_scorer.py` handles input templates, segment
   rows and batch retries. Built-ins load on first registry access so importing
   `metricx_inputs.py` stays lightweight. `comet_inputs.py` prepares COMET inputs for both
   prediction and training.
@@ -280,7 +280,7 @@ streaming, CT2 and generation-time reranking still require one process.
 
   `decode_strategy.py` + `greedy_search.py` + `beam_search.py` implement
   search; `prediction.py` holds the batched result type; `generator.py`,
-  `translator.py`, `encoder.py` and the two scorer predictors are per-task
+  `translator.py`, `encoder_predictor.py` and the two scorer predictors are per-task
   drivers. Two audio drivers reuse `Translator` search: `audio/predictor.py` handles
   Whisper's timestamp seeking; `audio/transcription.py` decodes Cohere's prompted
   chunks and rejoins them per recording. Both can use a speech detector,

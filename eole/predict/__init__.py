@@ -2,7 +2,7 @@
 
 from eole.predict.translator import Translator
 from eole.predict.generator import GeneratorLM
-from eole.predict.encoder import Encoder
+from eole.predict.encoder_predictor import EncoderPredictor
 from eole.predict.audio.predictor import AudioPredictor
 from eole.predict.audio.transcription import PromptedTranscriptionPredictor
 from eole.predict.audio.wav2vec2 import Wav2Vec2Predictor
@@ -39,7 +39,7 @@ def get_infer_class(model_config):
     if getattr(model_config.encoder, "data_type", "text") == "audio":
         return AUDIO_PREDICTORS.get(architecture, AudioPredictor)
     if model_config.decoder is None:
-        return Encoder
+        return EncoderPredictor
     elif model_config.encoder is None:
         return GeneratorLM
     elif model_config.encoder.encoder_type == "vision":

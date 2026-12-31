@@ -27,7 +27,8 @@ Update imports using the table below. All paths are relative to the `eole` packa
 | `utils.inference_backends` | `predict.backends` |
 | `utils.loss` | `training.loss` |
 | `utils.optimizers` | `training.optimizers` |
-| `utils.scorer` | `scorers.common` |
+| `utils.scorer` or `scorers.common` | `scorers.model_scorer` |
+| `predict.encoder.Encoder` or `predict.Encoder` | `predict.encoder_predictor.EncoderPredictor` or `predict.EncoderPredictor` |
 | `utils.scoring_utils` | `training.validation` |
 | `utils.statistics` | `training.statistics` |
 | `utils.report_manager` | `training.reporting` |

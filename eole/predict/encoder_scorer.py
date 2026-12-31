@@ -1,6 +1,6 @@
 """Predictor that scores parallel (src, tgt) pairs with an EncoderScoringModel.
 
-Plugs into InferenceEnginePY in place of Translator/Encoder/etc when the loaded
+Plugs into InferenceEnginePY in place of Translator/EncoderPredictor/etc when the loaded
 model has architecture="transformer_encoder_scorer". Reads --src and --tgt files,
 tokenizes both sides via the recipe's `sentencepiece` transform, and writes one
 score per line to --output.
@@ -16,7 +16,7 @@ from eole.scorers.comet_inputs import (
     encode_comet_texts_to_ids_and_offsets,
     uses_kiwi_pair_inputs,
 )
-from eole.scorers.common import (
+from eole.scorers.model_scorer import (
     apply_scorer_inference_defaults,
     build_segment_rows,
     predict_scores_with_oom_retry,

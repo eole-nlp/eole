@@ -4,11 +4,11 @@ from eole.constants import ModelType
 from eole.predict.decode_strategy import build_decode_strategy
 
 
-class Encoder(Inference):
+class EncoderPredictor(Inference):
     @classmethod
     def validate_task(cls, task):
         if task != ModelType.ENCODER:
-            raise ValueError(f"Encoder does not support task {task}." f" Tasks supported: {ModelType.ENCODER}")
+            raise ValueError(f"EncoderPredictor does not support task {task}." f" Tasks supported: {ModelType.ENCODER}")
 
     def predict_batch(self, batch, attn_debug, streamer=None):
         """Predict a batch of sentences."""

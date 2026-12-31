@@ -22,7 +22,7 @@ Predictor Classes
 .. autoclass:: eole.predict.GeneratorLM
     :members:
 
-.. autoclass:: eole.predict.Encoder
+.. autoclass:: eole.predict.EncoderPredictor
     :members:
 
 .. autoclass:: eole.predict.AudioPredictor
