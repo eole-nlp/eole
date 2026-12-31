@@ -21,7 +21,7 @@ on:
         default: main
         type: string
       torch_version:
-        description: "PyTorch version of the published base image"
+        description: "PyTorch version for the wheel"
         required: true
         default: "2.15.0"
         type: string
@@ -60,7 +60,7 @@ on:
         required: true
         type: string
       torch_version:
-        description: "PyTorch version of the published base image"
+        description: "PyTorch version for the wheel"
         required: false
         type: string
         default: "2.15.0"
@@ -93,16 +93,27 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       ref: ${{ steps.resolve.outputs.ref }}
+      overlay: ${{ steps.resolve.outputs.overlay }}
     steps:
       - name: Pin the build environment for compilation and cache lookup
         id: resolve
         env:
-          IMAGE: ghcr.io/eole-nlp/eole-base:torch${{ inputs.torch_version }}-ubuntu24.04-cuda${{ inputs.cuda_version }}
+          # Both official wheels use the same CUDA toolkit image. The 2.16
+          # build replaces torch below, before loading or caching any ops.
+          TORCH_VERSION: ${{ inputs.torch_version }}
+          CUDA_VERSION: ${{ inputs.cuda_version }}
         run: |
+          if [[ "$TORCH_VERSION" == 2.16.0 && "$CUDA_VERSION" == 13.2.1 ]]; then
+            TORCH_VERSION=2.15.0
+            echo "overlay=1c5c9113f63258c0924db0dddaae8086df8e1bccfbec0bb1b8e67d14641f4872" >> "$GITHUB_OUTPUT"
+          fi
+          IMAGE="ghcr.io/eole-nlp/eole-base:torch${TORCH_VERSION}-ubuntu24.04-cuda${CUDA_VERSION}"
           digest="$(docker buildx imagetools inspect "$IMAGE" | awk '/^Digest:/ {print $2}')"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           echo "ref=ghcr.io/eole-nlp/eole-base@$digest" >> "$GITHUB_OUTPUT"
   build:
+    outputs:
+      artifact: ${{ steps.artifact.outputs.name }}
     needs: image
     permissions:
       contents: read
@@ -113,11 +124,14 @@ jobs:
     # so keep the same budget as the Docker kernel builds (240 min).
     timeout-minutes: 240
     # GPU-less cross-compile inside the published base image, which provides
-    # the matching torch build, the CUDA toolkit and ninja.
+    # the CUDA toolkit and ninja. Verify the PyTorch ABI before building.
     container:
       image: ${{ needs.image.outputs.ref }}
     env:
       TORCH_CUDA_ARCH_LIST: ${{ inputs.cuda_arch_list || '8.0 8.6 8.9 9.0 10.0 10.3 12.0' }}
+      TORCH_OVERLAY: ${{ needs.image.outputs.overlay }}
+      EXPECTED_TORCH: ${{ inputs.torch_version }}
+      EXPECTED_CUDA: ${{ inputs.cuda_version }}
       MAX_JOBS: ${{ inputs.max_jobs || '2' }}
     steps:
       - name: Require an enabled GPU runner when validation is requested
@@ -131,19 +145,31 @@ jobs:
           ref: ${{ inputs.source_ref }}
       - name: Resolve variant tag
         run: |
-          torch_version="${{ inputs.torch_version || '2.15.0' }}"
-          cuda_version="${{ inputs.cuda_version || '13.2.1' }}"
+          torch_version="$EXPECTED_TORCH"
+          cuda_version="$EXPECTED_CUDA"
           cu_tag="$(echo "${cuda_version%.*}" | tr -d '.')"
           torch_tag="$(echo "$torch_version" | cut -d. -f1,2 | tr -d '.')"
           torch_line="$(echo "$torch_version" | cut -d. -f1,2)"
           echo "LOCAL_VERSION=+cu${cu_tag}torch${torch_tag}" >> "$GITHUB_ENV"
           torch_pin="==${torch_line}.*"
           echo "TORCH_PIN=$torch_pin" >> "$GITHUB_ENV"
+      - name: Install pinned PyTorch 2.16 build package
+        if: env.TORCH_OVERLAY != ''
+        run: |
+          python -m pip install --index-url https://download.pytorch.org/whl/cu132 --no-cache-dir \
+            "https://download.pytorch.org/whl/cu132/torch-2.16.0%2Bcu132-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=${TORCH_OVERLAY}"
+      - name: Check the build ABI before compiling or reusing kernels
+        run: |
+          python - <<'PY'
+          import os, torch
+          assert torch.__version__.split("+")[0] == os.environ["EXPECTED_TORCH"], torch.__version__
+          assert torch.version.cuda == os.environ["EXPECTED_CUDA"].rsplit(".", 1)[0], torch.version.cuda
+          PY
       - name: Look for a compatible compiled extension
         if: inputs.reuse_ops
         id: native
         env:
-          BUILD_IMAGE: ${{ needs.image.outputs.ref }}
+          BUILD_IMAGE: ${{ needs.image.outputs.ref }}${{ env.TORCH_OVERLAY }}
           GH_TOKEN: ${{ github.token }}
         run: python tools/wheel_ops.py
       - name: Build the wheel
@@ -197,10 +223,15 @@ jobs:
             "$(basename "$wheel")" \
             "$(du -h "$wheel" | cut -f1)" \
             "$(echo "${TORCH_CUDA_ARCH_LIST}" | tr ' ' ',')" >> "$GITHUB_STEP_SUMMARY"
+      - name: Identify this variant's artifact
+        id: artifact
+        env:
+          CACHE_KEY: ${{ steps.native.outputs.key }}
+        run: echo "name=cuda-wheel-${CACHE_KEY:-$LOCAL_VERSION}" >> "$GITHUB_OUTPUT"
       - name: Upload wheel artifact
         uses: actions/upload-artifact@v5
         with:
-          name: cuda-wheel-${{ steps.native.outputs.key || 'uncached' }}
+          name: ${{ steps.artifact.outputs.name }}
           path: dist/*.whl
           if-no-files-found: error
 
@@ -227,8 +258,7 @@ jobs:
       - name: Download the wheel
         uses: actions/download-artifact@v8
         with:
-          pattern: cuda-wheel-*
-          merge-multiple: true
+          name: ${{ needs.build.outputs.artifact }}
           path: dist
       - name: Validate the installed wheel outside the checkout
         id: smoke

@@ -33,7 +33,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$RELEASE_TAG" dist/*.whl --repo "$GITHUB_REPOSITORY" --clobber
+        run: |
+          for variant in cu132torch215 cu132torch216; do
+            test -f "dist/eole-${RELEASE_TAG}+${variant}-cp312-cp312-linux_x86_64.whl"
+          done
+          gh release upload "$RELEASE_TAG" dist/*.whl --repo "$GITHUB_REPOSITORY" --clobber
 
   publish-index:
     needs: attach-release

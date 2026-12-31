@@ -176,6 +176,7 @@ setup(
         "torch-optimi",
         "uvicorn",
         "waitress",
+        "packaging",
         "pydantic",
     ],
     extras_require={

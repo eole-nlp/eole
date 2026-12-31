@@ -2,9 +2,8 @@
 
 ``eole doctor`` answers the two questions behind most support reports —
 which installation variant is in use, and whether the compiled CUDA kernels
-are actually loadable — and prints the exact command that fixes the common
-case: a GPU machine running the pure-Python wheel. The report is read-only:
-it loads no models and touches no files.
+are actually loadable. The default report is offline. Use --check-wheels
+to query GitHub for a compatible release asset before installing.
 
 By default the exit code is 1 only when the environment visibly cannot run
 the quantized routes, so a CPU installation is a healthy report. Deployment
@@ -20,13 +19,16 @@ import importlib.util
 import re
 from importlib import metadata
 
+import httpx
+from packaging.tags import sys_tags
 import torch
 
 import eole
 from eole.bin.base import BaseBin
 from eole.ops import _CPP_OPS_AVAILABLE, _DYNAMIC_QUANT_OPS_AVAILABLE
 
-WHEEL_INDEX = "https://github.com/eole-nlp/eole/releases/download/{version}/wheel-index.html"
+RELEASE_API = "https://api.github.com/repos/eole-nlp/eole/releases/tags/"
+RELEASE_DOWNLOAD = "https://github.com/eole-nlp/eole/releases/download/"
 
 # The GPTQ Marlin entry points of the compiled extension. Importing the
 # extension only proves the file loaded; an older build can predate these
@@ -44,13 +46,7 @@ def installed_version():
 
 
 def wheel_variant_tag():
-    """The wheel tag of the installed torch / CUDA combination.
-
-    Derived from the local torch build, so the suggested command always
-    targets the wheel compiled for the stack the user actually runs; the
-    published combinations are whatever the releases list on their
-    ``wheel-index.html`` page.
-    """
+    """Return the candidate variant for the installed torch and CUDA build."""
     cuda = torch.version.cuda
     if not cuda:
         return None
@@ -60,19 +56,33 @@ def wheel_variant_tag():
     return f"cu{cuda.replace('.', '')}torch{match.group(1)}{match.group(2)}"
 
 
-def fix_line(version, force_reinstall=False):
-    """The prebuilt-wheel install command for the release of ``version``."""
+def wheel_advice(version):
+    """Match actual release assets against this interpreter and installed torch."""
     base = version.split("+", 1)[0]
     variant = wheel_variant_tag()
-    if variant is None:
-        return None
-    # GitHub serves release assets as octet-stream, which pip rejects for remote indexes.
-    command = (
-        "index=$(mktemp --suffix=.html) && "
-        f'curl -fsSL {WHEEL_INDEX.format(version=base)} -o "$index" && '
-        f'python -m pip install "eole[all]=={base}+{variant}" --find-links "$index"'
-    )
-    return f"{command} --force-reinstall" if force_reinstall else command
+    if not variant or not re.fullmatch(r"[0-9]+(?:[.][0-9]+){2}", base):
+        return "Cannot identify a CUDA release for this installation."
+    try:
+        response = httpx.get(RELEASE_API + base, timeout=5)
+        response.raise_for_status()
+        assets = {
+            asset["name"]: asset.get("digest")
+            for asset in response.json()["assets"]
+            if asset.get("state") == "uploaded"
+        }
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as error:
+        return f"Could not verify GitHub release {base} ({type(error).__name__})."
+    for tag in sys_tags():
+        filename = f"eole-{base}+{variant}-{tag}.whl"
+        if filename in assets:
+            # Construct the URL from local tags, never from arbitrary release text.
+            url = f"{RELEASE_DOWNLOAD}{base}/{filename.replace('+', '%2B')}"
+            digest = assets[filename]
+            if isinstance(digest, str) and re.fullmatch("sha256:[0-9a-f]{64}", digest):
+                url += "#sha256=" + digest.removeprefix("sha256:")
+            flags = " --force-reinstall --no-deps" if "+" in version else ""
+            return f'Compatible CUDA wheel found. Install with:\npython -m pip install{flags} "{url}"'
+    return f"No compatible CUDA wheel for Eole {base}+{variant} on this Python ABI and platform."
 
 
 def _ops_file():
@@ -114,7 +124,7 @@ def marlin_kernels_available():
     return ops is not None and all(hasattr(ops, name) for name in MARLIN_KERNELS)
 
 
-def collect_report():
+def collect_report(*, check_wheels=False):
     """Return ``(lines, problems)`` describing this installation.
 
     ``problems`` carries the entries that make the environment visibly unable
@@ -163,11 +173,7 @@ def collect_report():
                     "or install the prebuilt wheel"
                 )
             elif "+" in version:
-                problems.append(
-                    f"the CUDA wheel variant {version} is installed but its extension "
-                    "does not load; the reinstall command below restores it, or rebuild "
-                    "from source"
-                )
+                problems.append(f"the CUDA wheel variant {version} is installed but its extension does not load")
             else:
                 problems.append(
                     "a GPU is visible but the compiled eole._ops extension is missing; "
@@ -192,22 +198,15 @@ def collect_report():
             # dependencies — means the backend is broken, not missing.
             lines.append(f"{module}: installed but fails to load ({error})")
 
+    if check_wheels and version is not None:
+        lines.append(wheel_advice(version))
+    elif problems and cuda_visible and version is not None:
+        lines.append("Run `eole doctor --check-wheels` to check GitHub for a compatible CUDA wheel.")
     if problems and cuda_visible and version is not None:
-        reinstall = "+" in version
-        line = fix_line(version, force_reinstall=reinstall)
-        if line:
-            lines.append("")
-            lines.append(
-                "Restore the prebuilt kernels for this release with:"
-                if reinstall
-                else "Prebuilt kernels for this release install with:"
-            )
-            lines.append(line)
-            lines.append(
-                "Wheels exist only for the combinations a release lists on its "
-                "wheel-index.html page; if none matches this torch build, install "
-                "the published torch first or build the extension from source."
-            )
+        lines.append(
+            "To build the extension from source with the CUDA toolkit and your installed torch, "
+            "run `MAX_JOBS=2 python -m pip install . --no-build-isolation` from the matching Eole checkout."
+        )
 
     return lines, problems
 
@@ -229,6 +228,11 @@ class Doctor(BaseBin):
     @classmethod
     def add_args(cls, parser):
         parser.add_argument(
+            "--check-wheels",
+            action="store_true",
+            help="Check GitHub for a published wheel matching Python, platform, torch and CUDA.",
+        )
+        parser.add_argument(
             "--require",
             action="append",
             default=[],
@@ -240,7 +244,7 @@ class Doctor(BaseBin):
 
     @classmethod
     def run(cls, args):
-        lines, problems = collect_report()
+        lines, problems = collect_report(check_wheels=args.check_wheels)
         for line in lines:
             print(line)
         print()
