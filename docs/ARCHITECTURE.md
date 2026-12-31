@@ -111,7 +111,7 @@ extraction and export require one process.
 `eole/predict/parallel.py`, which owns the coordinator, inference workers
 and tensor-parallel bias preparation. Both runtimes share
 process-group setup and cleanup in `eole/utils/distributed.py`.
-`eole/utils/tensor_parallel.py` provides the rank-zero broadcast used by
+The same module provides the rank-zero broadcast used by
 decoding and model code.
 
 Each inference worker receives its operation, input and settings together.
@@ -256,7 +256,9 @@ streaming, CT2 and generation-time reranking still require one process.
   prediction and training.
 
 `eole/utils/`
-: Shared logging, device and distributed helpers.
+: `logging.py` configures logging, `device.py` selects devices and autocast settings,
+  and `distributed.py` handles process groups and collectives. `misc.py` contains
+  tensor helpers, random seeding, path checks and optional dependency errors.
 
 `eole/decoders/decoder_graph.py`
 : Capture and replay decoder calls. The decoder accepts a verifier configured by prediction.

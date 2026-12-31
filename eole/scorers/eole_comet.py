@@ -14,7 +14,7 @@ from eole.scorers.common import (
     build_segment_rows,
     predict_scores_with_oom_retry,
 )
-from eole.utils.misc import clear_gpu_cache, get_device
+from eole.utils.device import clear_gpu_cache, get_device
 
 import torch
 

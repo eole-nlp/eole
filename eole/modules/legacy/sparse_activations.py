@@ -9,7 +9,7 @@ import torch
 from torch.autograd import Function
 from torch.amp import custom_fwd, custom_bwd
 import torch.nn as nn
-from eole.utils.misc import get_device_type
+from eole.utils.device import get_device_type
 
 
 def _make_ix_like(input, dim=0):

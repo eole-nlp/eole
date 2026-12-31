@@ -14,8 +14,18 @@ from eole.transforms import TransformPipe, AVAILABLE_TRANSFORMS
 from eole.constants import DefaultTokens
 from eole.predict.backends import inference_backend_summary, prepare_inference_projections
 from eole.predict.prediction import PredictionBuilder
-from eole.utils.misc import set_random_seed, report_matrix, sequence_mask, get_device
+from eole.utils.misc import set_random_seed, sequence_mask
+from eole.utils.device import get_device
 from eole.data.alignment import build_align_pharaoh
+
+
+def report_matrix(row_label, column_label, matrix):
+    header_format = "{:>10.10} " + "{:>10.7} " * len(row_label)
+    output = header_format.format("", *row_label) + "\n"
+    for word, row in zip(column_label, matrix):
+        row_format = "{:>10.10} " + "{:>10.7f} " * len(row)
+        output += row_format.format(word, *row) + "\n"
+    return output
 
 
 @dataclass

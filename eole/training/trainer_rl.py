@@ -12,7 +12,7 @@ from eole.training.statistics import Statistics
 from eole.training.trainer import Trainer
 from eole.training.completion import score_completions
 from eole.training.rollout import generate, split_examples
-from eole.utils.misc import get_autocast
+from eole.utils.device import get_autocast
 from eole.predict.generate_utils import GenerationConfig, build_predictor_from_model, generate_from_batch
 
 

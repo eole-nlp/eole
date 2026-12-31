@@ -14,7 +14,8 @@ from eole.data.text_utils import (
 )
 from eole.config.data import Dataset
 from eole.utils.logging import init_logger, logger
-from eole.utils.misc import RandomShuffler, get_device
+from eole.data.shuffling import RandomShuffler
+from eole.utils.device import get_device
 from torch.utils.data import DataLoader
 
 

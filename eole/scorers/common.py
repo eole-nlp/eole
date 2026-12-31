@@ -7,7 +7,7 @@ from eole.config.config import Config
 from eole.config.data import NestedAllTransformsConfig
 from eole.transforms import get_transforms_cls, make_transforms
 from eole.transforms.tokenize import BaseTokenizerConfig
-from eole.utils.misc import clear_gpu_cache
+from eole.utils.device import clear_gpu_cache
 
 SCORER_INFERENCE_DEFAULTS = {
     "transforms": [],

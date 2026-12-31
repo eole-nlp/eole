@@ -4,7 +4,7 @@ from unittest.mock import Mock, patch
 
 from eole.config.training import TrainingConfig
 from eole.training.trainer import Trainer
-from eole.utils.misc import clear_gpu_cache
+from eole.utils.device import clear_gpu_cache
 
 
 class TestTrainerCacheClearing(unittest.TestCase):
@@ -63,7 +63,7 @@ class TestTrainerCacheClearing(unittest.TestCase):
             mps=SimpleNamespace(empty_cache=Mock()),
         )
 
-        with patch("eole.utils.misc.torch", torch_mock):
+        with patch("eole.utils.device.torch", torch_mock):
             clear_gpu_cache()
 
         torch_mock.cuda.empty_cache.assert_called_once_with()
@@ -76,7 +76,7 @@ class TestTrainerCacheClearing(unittest.TestCase):
             mps=SimpleNamespace(empty_cache=Mock(), clear_graph_cache=Mock()),
         )
 
-        with patch("eole.utils.misc.torch", torch_mock):
+        with patch("eole.utils.device.torch", torch_mock):
             clear_gpu_cache()
 
         torch_mock.mps.empty_cache.assert_called_once_with()
@@ -89,7 +89,7 @@ class TestTrainerCacheClearing(unittest.TestCase):
             mps=SimpleNamespace(empty_cache=Mock()),
         )
 
-        with patch("eole.utils.misc.torch", torch_mock):
+        with patch("eole.utils.device.torch", torch_mock):
             clear_gpu_cache()
 
         torch_mock.mps.empty_cache.assert_called_once_with()

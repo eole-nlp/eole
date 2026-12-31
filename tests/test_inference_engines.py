@@ -16,7 +16,8 @@ import pytest
 import yaml
 
 from eole.config.run import PredictConfig
-from eole.utils.misc import set_random_seed, use_gpu
+from eole.utils.misc import set_random_seed
+from eole.utils.device import use_gpu
 
 from tests.journey_utils import ROOT
 

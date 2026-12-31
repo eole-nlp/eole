@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from eole.data.text_corpus import ParallelCorpus
-from eole.utils.misc import RandomShuffler
+from eole.data.shuffling import RandomShuffler
 
 
 def indexed_paths(config, corpora):

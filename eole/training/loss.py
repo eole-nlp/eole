@@ -9,7 +9,8 @@ from eole.modules.legacy.sparse_losses import SparsemaxLoss
 from eole.modules.legacy.sparse_activations import LogSparsemax
 from eole.constants import DefaultTokens
 from eole.utils.logging import logger
-from eole.utils.misc import get_device, optional_dependency_error, use_gpu
+from eole.utils.device import get_device, use_gpu
+from eole.utils.misc import optional_dependency_error
 from eole.training.attention_entropy import UnsupportedAggregationError, compute_batch_attention_entropy
 
 try:

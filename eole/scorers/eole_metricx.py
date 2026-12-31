@@ -13,7 +13,7 @@ from eole.scorers.common import (
     encode_scorer_inputs,
     predict_scores_with_oom_retry,
 )
-from eole.utils.misc import clear_gpu_cache, get_device
+from eole.utils.device import clear_gpu_cache, get_device
 
 
 def _slug(name):

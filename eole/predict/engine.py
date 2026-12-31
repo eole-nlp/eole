@@ -10,7 +10,7 @@ from eole.constants import CorpusTask, InferenceConstants
 from eole.data.audio_utils import load_audio
 from eole.data.batching import build_dynamic_dataset_iter
 from eole.utils.logging import init_logger
-from eole.utils.misc import configure_cuda_backends
+from eole.utils.device import configure_cuda_backends
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe
 from eole.predict import build_predictor
 from eole.predict.alignment import SpeechAligner
@@ -496,7 +496,7 @@ class InferenceEnginePY(InferenceEngine):
                 # Modules can store bound forward methods that form cycles.
                 # Drop the predictor before collecting, so another model can load.
                 import gc
-                from eole.utils.misc import clear_gpu_cache
+                from eole.utils.device import clear_gpu_cache
 
                 self.predictor = None
                 del runtime

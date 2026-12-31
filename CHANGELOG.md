@@ -4,7 +4,7 @@
 
 ### Breaking Python import changes
 
-Update imports from the former forwarding modules. Paths below are relative to `eole.`.
+Update imports using the table below. All paths are relative to the `eole` package.
 
 | Former module | Replacement |
 | --- | --- |
@@ -44,6 +44,13 @@ Update imports from the former forwarding modules. Paths below are relative to `
 | `predict.continuous_dflash2` | `predict.speculation.continuous_dflash2` |
 | `modules.speculation.dflash2_graph` | `predict.speculation.dflash2_graph` |
 | `modules.speculation.dspark_graph` | `predict.speculation.dspark_graph` |
+| `utils.tensor_parallel` | `utils.distributed` |
+| `utils.misc` device and autocast helpers | `utils.device` |
+| `utils.misc.RandomShuffler` | `data.shuffling.RandomShuffler` |
+| `utils.misc.report_matrix` | `predict.inference.report_matrix` |
+
+The unused helpers `utils.misc.fn_args` and `utils.misc.check_model_config` were removed.
+Use `utils.misc` for `set_random_seed` and `utils.device` for `use_gpu`.
 
 Import `Optimizer` and `MultipleOptimizer` from `eole.training.optimizers` and
 `EarlyStopping` and `scorers_from_config` from `eole.training.earlystopping` directly.

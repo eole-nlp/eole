@@ -15,7 +15,7 @@ from eole.training.parallel import broadcast_stop, mean_batch_count
 from eole.utils.distributed import all_reduce_and_rescale_tensors
 from eole.training.loss import LossCompute
 from eole.utils.logging import logger
-from eole.utils.misc import clear_gpu_cache, get_autocast
+from eole.utils.device import clear_gpu_cache, get_autocast
 from eole.training.validation import ScoringPreparator
 from eole.scorers import get_scorers_cls, build_scorers, load_scorer_modules
 from eole.models.model_saver import TP_COL_PARALLEL_LAYERS, TP_ROW_PARALLEL_LAYERS
