@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from eole.config.run import PredictConfig, VADConfig
-from eole.inputters.audio_chunking import AudioChunk
+from eole.data.audio_chunking import AudioChunk
 from eole.modules.vad.silero import SileroVAD
 from eole.predict.alignment import build_aligner
 from eole.predict.audio_predictor import AudioPredictor

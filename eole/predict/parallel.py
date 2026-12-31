@@ -8,7 +8,7 @@ from time import monotonic
 import torch
 
 from eole.constants import CorpusTask, InferenceConstants as Command
-from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+from eole.data.batching import build_dynamic_dataset_iter
 from eole.predict import build_predictor
 from eole.predict.inference import request_settings
 from eole.transforms import get_transforms_cls, make_transforms

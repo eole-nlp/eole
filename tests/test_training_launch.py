@@ -353,7 +353,7 @@ def test_unseeded_workers_share_the_initial_seed():
 
 
 def test_training_dataset_uses_global_partition(monkeypatch):
-    from eole.inputters.text_corpus import ParallelCorpus
+    from eole.data.text_corpus import ParallelCorpus
 
     corpus = ParallelCorpus("train", "hf://dataset/src", "hf://dataset/tgt")
     rows = [{"src": str(i), "tgt": str(i)} for i in range(19)]

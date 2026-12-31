@@ -11,8 +11,10 @@ Update imports from the former forwarding modules. Paths below are relative to `
 | `inference_engine` | `predict.engine` for InferenceEngine and InferenceEnginePY, `predict.ct2_engine` for InferenceEngineCT2 |
 | `server.continuous` | `predict.continuous_service` |
 | `trainer` | `training.trainer` |
-| `inputters.inputter` vocabulary serialization | `inputters.vocab_io` |
-| `bin.convert.convert_HF` helper imports | `models.hf_checkpoint` for downloads, `models.hf_config` for config, `models.hf_tokenizer_assets` for tokenizer checks, `inputters.vocab_io` for SentencePiece vocabulary |
+| `inputters.inputter` | `data.vocab` for `build_vocab`, `data.vocab_io` for serialization |
+| `inputters.dynamic_iterator` | `data.batching` |
+| Other `inputters.*` modules | `data.*` with the same module name |
+| `bin.convert.convert_HF` helper imports | `models.hf_checkpoint` for downloads, `models.hf_config` for config, `models.hf_tokenizer_assets` for tokenizer checks, `data.vocab_io` for SentencePiece vocabulary |
 | `bin.convert.compressed_tensors` | `models.hf_compressed_checkpoint` for readers and repacking, `models.hf_config` for validation and modelopt_fp8_targets |
 | `modules.gdn.gated_delta_net` | `modules.gdn.layer` for GatedDeltaNet, `modules.gdn.kernels` for kernels, `modules.gdn.gdn_ab` for projections |
 | `utils.cnn_factory` | `modules.legacy.cnn_factory` |

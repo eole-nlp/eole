@@ -7,8 +7,8 @@ import torch
 
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.constants import CorpusTask, InferenceConstants
-from eole.inputters.audio_utils import load_audio
-from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+from eole.data.audio_utils import load_audio
+from eole.data.batching import build_dynamic_dataset_iter
 from eole.utils.logging import init_logger
 from eole.utils.misc import configure_cuda_backends
 from eole.transforms import get_transforms_cls, make_transforms, TransformPipe

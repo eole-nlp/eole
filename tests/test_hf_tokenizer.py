@@ -37,7 +37,7 @@ def test_checkpoint_vocab_io_preserves_newline_tokens(tmp_path):
     import pyonmttok
 
     from eole.constants import DefaultTokens
-    from eole.inputters import vocab_io
+    from eole.data import vocab_io
 
     tokens = ["<unk>", "é", "line\nbreak"]
     vocab = pyonmttok.build_vocab_from_tokens(tokens)

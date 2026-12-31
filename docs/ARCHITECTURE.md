@@ -22,7 +22,7 @@ The runtime decides how to execute that task on the available devices.
 | 1 | Schema | `eole/config/`, `eole/constants.py` | Pydantic config classes and enums. The single source of defaults. |
 | 2 | Blocks | `eole/modules/`, `eole/decoders/`, `eole/encoders/`, `eole/adapters/` | `nn.Module`s: attention, MLP, MoE, quantization wrappers, encoder/decoder stacks, vision→text projectors. |
 | 3 | Model | `eole/models/` | Assembles blocks into a model, loads checkpoints, exposes `for_training` / `for_inference`. |
-| 4 | Data and metrics | `eole/inputters/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
+| 4 | Data and metrics | `eole/data/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches; metric adapters. |
 | 5 | Execution | `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
 | 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
@@ -39,7 +39,7 @@ Keep their dependencies narrow so importing a helper cannot start a cycle.
    Inference: api/, bin/, server/  →  predict/engine.py → task predictors
    Training:  api/, bin/run/train.py → training/launcher.py → training/worker.py → training/trainer.py
 
-   Both paths use inputters/, transforms/ and scorers/    layer 4 - data
+   Both paths use data/, transforms/ and scorers/    layer 4 - data
                         eole/models/                    layer 3 - assembly
                           /        \
                          v          v
@@ -229,11 +229,11 @@ streaming, CT2 and generation-time reranking still require one process.
   registration needed by `torch.compile`; `eole/triton/` holds the Triton kernels.
   Layer 2 code imports from `eole.ops`, never from `csrc/` directly.
 
-`eole/inputters/`
+`eole/data/`
 : Everything between a file on disk and a batch tensor: corpus readers
   (`text_corpus.py`, `audio_corpus.py`, `image_utils.py`), tokenization helpers
-  (`text_utils.py`), vocabulary construction (`inputter.py`), vocabulary I/O
-  (`vocab_io.py`), and the dynamic batch iterator (`dynamic_iterator.py`).
+  (`text_utils.py`), vocabulary construction (`vocab.py`), vocabulary I/O
+  (`vocab_io.py`), and the dynamic batch iterator (`batching.py`).
   `audio_chunking.py` splits waveforms into absolute sample spans;
   `audio_vad.py` turns frame probabilities from a `VADBase` detector (`modules/vad/`)
   into speech spans using the same `AudioChunk` type.
@@ -371,7 +371,7 @@ pattern for anything new.
 |---|---|---|
 | Encoder type | `eole/encoders/__init__.py` | `str2enc` |
 | Audio predictor | `eole/predict/__init__.py` | `AUDIO_PREDICTORS` (by architecture) |
-| Audio chunking strategy | `eole/inputters/audio_chunking.py` | `AUDIO_CHUNKERS` + `AudioChunkingConfig.strategy` |
+| Audio chunking strategy | `eole/data/audio_chunking.py` | `AUDIO_CHUNKERS` + `AudioChunkingConfig.strategy` |
 | Hugging Face architecture | `eole/models/hf_mappings.py` | `ARCH_TABLE` + `MODEL_OVERRIDES` (tensors and config callbacks) |
 | Decoder type | `eole/decoders/__init__.py` | `str2dec` |
 | Vision→text projector | `eole/adapters/__init__.py` | `str2adapter` |
@@ -418,7 +418,7 @@ mappings live in `bin/convert/convert_gguf.py`.
 3. The server calls `predict/engine.py::InferenceEnginePY`. With continuous
    batching enabled, the engine starts `predict/continuous_service.py` and
    the server submits requests to that worker.
-4. The worker prepares prompts through `eole/inputters/` and schedules
+4. The worker prepares prompts through `eole/data/` and schedules
    prefill and decode steps on the continuous runner.
 5. Tokens stream back through `predict/streamer.py` into the protocol adapter,
    which re-serialises them in OpenAI (or Anthropic, or Responses) shape.

@@ -2,7 +2,7 @@ from unittest.mock import Mock, patch
 
 import torch
 
-from eole.inputters.audio_utils import tensorify_audio
+from eole.data.audio_utils import tensorify_audio
 from eole.predict.audio_predictor import AudioPredictor
 
 
@@ -23,7 +23,7 @@ def test_whisper_training_and_reload(tmp_path, monkeypatch):
     from tokenizers import Tokenizer, models, pre_tokenizers
 
     from eole.config.run import PredictConfig, TrainConfig
-    from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
+    from eole.data.batching import build_dynamic_dataset_iter
     from eole.predict import build_predictor
     from eole.training.worker import prepare_trainer
 
@@ -42,7 +42,7 @@ def test_whisper_training_and_reload(tmp_path, monkeypatch):
     paths.write_text("short\nlong\n")
     targets.write_text("".join("".join(prefix) + text + eos + "\n" for text in ("hello world", "hello")))
     clips = {"short": torch.zeros(3200), "long": torch.zeros(24000)}
-    monkeypatch.setattr("eole.inputters.audio_utils.load_audio", lambda path, sample_rate: clips[path])
+    monkeypatch.setattr("eole.data.audio_utils.load_audio", lambda path, sample_rate: clips[path])
     config = TrainConfig(
         src_vocab=str(base / "vocab.txt"),
         share_vocab=True,

@@ -98,7 +98,7 @@ def configure_recovery(config, trainer, source):
     elif source is None:
         reason = "the training iterator has no committed cursor"
 
-    from eole.inputters.indexed import IndexedIterator
+    from eole.data.indexed import IndexedIterator
 
     indexed = isinstance(source, IndexedIterator)
     signature = settings(config, indexed) if reason is None else None

@@ -3,8 +3,8 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from eole.inputters.text_corpus import ParallelCorpus, ParallelCorpusIterator
-from eole.inputters.text_utils import clean_example, parse_align_idx, tensorify
+from eole.data.text_corpus import ParallelCorpus, ParallelCorpusIterator
+from eole.data.text_utils import clean_example, parse_align_idx, tensorify
 from eole.training.loss import LossCompute
 
 

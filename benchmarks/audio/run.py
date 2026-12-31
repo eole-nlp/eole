@@ -38,7 +38,7 @@ def load_examples(path):
     """Decode the frozen clips once and verify their recorded digests."""
     import hashlib
 
-    from eole.inputters.audio_utils import load_audio
+    from eole.data.audio_utils import load_audio
 
     manifest = json.loads(path.read_text(encoding="utf-8"))
     root = path.parent

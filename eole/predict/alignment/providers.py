@@ -9,7 +9,7 @@ import torch
 
 from eole.config.inference import InferenceConfig
 from eole.config.models import build_model_config
-from eole.inputters.vocab_io import dict_to_vocabs, validate_ctc_tokens
+from eole.data.vocab_io import dict_to_vocabs, validate_ctc_tokens
 
 
 @runtime_checkable

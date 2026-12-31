@@ -66,7 +66,7 @@ def test_chat_special_tokens(tmp_path):
 
 def test_onmt_chat_bos_is_a_single_decoder_start():
     from eole.constants import ModelType
-    from eole.inputters.text_utils import Numericalizer
+    from eole.data.text_utils import Numericalizer
     from eole.transforms.tokenize import ONMTTokenizerConfig, ONMTTokenizerTransform
 
     config = SimpleNamespace(

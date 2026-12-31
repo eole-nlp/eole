@@ -11,8 +11,8 @@ import torch
 from eole.constants import InferenceConstants as Command
 from eole.constants import CorpusTask, ModelType
 from eole.predict.engine import InferenceEnginePY
-from eole.inputters.dynamic_iterator import DynamicDatasetIter
-from eole.inputters.text_corpus import ParallelCorpus
+from eole.data.batching import DynamicDatasetIter
+from eole.data.text_corpus import ParallelCorpus
 from eole.predict.parallel import InferenceWorker, ParallelInference, merge_rows, prepare_inference_biases
 
 

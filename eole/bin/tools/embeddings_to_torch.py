@@ -5,7 +5,7 @@ import os
 import json
 import torch
 from eole.utils.logging import logger
-from eole.inputters.vocab_io import dict_to_vocabs
+from eole.data.vocab_io import dict_to_vocabs
 from eole.bin import BaseBin
 
 

@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from eole.config.run import TrainConfig
-from eole.inputters.inputter import build_vocab
+from eole.data.vocab import build_vocab
 from eole.models.model import DecoderModel
 from eole.modules.attention.rmsnorm import RMSNorm
 

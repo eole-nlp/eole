@@ -8,9 +8,9 @@ from unicodedata import category, east_asian_width
 
 import torch
 
-from eole.inputters.audio_chunking import build_audio_chunker, chunks_with_speech, merge_speech_chunks
-from eole.inputters.audio_utils import NormalizedLogMel, transcription_prompt
-from eole.inputters.audio_vad import build_speech_detector
+from eole.data.audio_chunking import build_audio_chunker, chunks_with_speech, merge_speech_chunks
+from eole.data.audio_utils import NormalizedLogMel, transcription_prompt
+from eole.data.audio_vad import build_speech_detector
 from eole.predict.alignment import build_aligner
 from eole.predict.alignment.cohere import CohereAlignment, CohereWordAligner, is_han_or_kana
 from eole.predict.audio_settings import audio_defaults, audio_request, search_settings

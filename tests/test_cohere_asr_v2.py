@@ -13,8 +13,8 @@ from eole.config.run import PredictConfig
 from eole.encoders import str2enc
 from eole.encoders.conformer import ConformerEncoder
 from eole.predict.engine import InferenceEnginePY
-from eole.inputters.audio_chunking import AudioChunk, build_audio_chunker
-from eole.inputters.audio_utils import NormalizedLogMel
+from eole.data.audio_chunking import AudioChunk, build_audio_chunker
+from eole.data.audio_utils import NormalizedLogMel
 from eole.models import AudioEncoderDecoderModel, CheckpointLoader, get_model_class
 from eole.models.hf_checkpoint import HuggingfaceFiles
 from eole.models.hf_config import build_config_dict, check_generation_config

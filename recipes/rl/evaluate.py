@@ -10,8 +10,8 @@ import torch
 from sacrebleu import corpus_chrf
 from tokenizers import Tokenizer
 
-from eole.inputters.decoder_text import check_context, decoder_context, encode_prompt, prepare_tokenizer
-from eole.inputters.vocab_io import dict_to_vocabs
+from eole.data.decoder_text import check_context, decoder_context, encode_prompt, prepare_tokenizer
+from eole.data.vocab_io import dict_to_vocabs
 from eole.models.model_saver import get_metadata
 from eole.models.registry import get_model_class
 from eole.training.completion import score_completions

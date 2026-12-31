@@ -9,7 +9,7 @@ import pyonmttok
 
 from eole.utils.chat_template import normalize_chat_template
 from eole.constants import DefaultTokens
-from eole.inputters.vocab_io import get_sentencepiece_vocab, validate_ctc_tokens
+from eole.data.vocab_io import get_sentencepiece_vocab, validate_ctc_tokens
 
 
 def load_alignment_tokenizer(path, config):

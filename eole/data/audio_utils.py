@@ -204,7 +204,7 @@ class TranscriptionTarget:
         )
 
     def validate(self, ids):
-        from eole.inputters.decoder_text import check_context
+        from eole.data.decoder_text import check_context
 
         if ids is None:
             raise ValueError("Cohere Transcribe requires huggingface_tokenize on plain transcripts.")

@@ -7,8 +7,8 @@ from itertools import accumulate, groupby, pairwise
 import numpy as np
 import torch
 
-from eole.inputters.audio_chunking import build_audio_chunker
-from eole.inputters.audio_utils import NormalizedLogMel, transcription_language
+from eole.data.audio_chunking import build_audio_chunker
+from eole.data.audio_utils import NormalizedLogMel, transcription_language
 from eole.models import AudioAlignmentModel
 from eole.models.hf_tokenizer_assets import load_alignment_tokenizer
 from eole.predict.alignment.ctc import align_chunks, forced_align, label_spans, place_word_boundaries, required_frames

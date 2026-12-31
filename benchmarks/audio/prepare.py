@@ -30,7 +30,7 @@ def write_wav(path, samples):
 
 def decode_local(path):
     """Decode one local audio file to a 16 kHz mono float32 waveform."""
-    from eole.inputters.audio_utils import load_audio
+    from eole.data.audio_utils import load_audio
 
     return load_audio(str(path), sample_rate=SAMPLE_RATE)
 

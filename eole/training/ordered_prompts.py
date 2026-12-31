@@ -3,7 +3,7 @@
 import json
 
 from eole.constants import CorpusTask, ModelType
-from eole.inputters.text_utils import Numericalizer, clean_example, tensorify
+from eole.data.text_utils import Numericalizer, clean_example, tensorify
 from eole.training.ordered import OrderedJSONL
 
 

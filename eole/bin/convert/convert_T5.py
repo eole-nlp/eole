@@ -2,7 +2,7 @@
 import json
 import torch
 import pyonmttok
-from eole.inputters.vocab_io import vocabs_to_dict
+from eole.data.vocab_io import vocabs_to_dict
 from sentencepiece import SentencePieceProcessor
 import os
 from safetensors.torch import save_file

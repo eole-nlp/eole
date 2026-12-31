@@ -9,7 +9,7 @@ from statistics import mean
 import torch
 from tokenizers import Tokenizer
 from evaluate import load
-from eole.inputters.decoder_text import check_context, encode_prompt
+from eole.data.decoder_text import check_context, encode_prompt
 from eole.scorers.math_answer import answer
 
 

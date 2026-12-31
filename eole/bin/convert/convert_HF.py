@@ -20,7 +20,7 @@ from tokenizers.processors import TemplateProcessing
 from eole.bin import BaseBin
 from eole.config import recursive_model_fields_set
 from eole.constants import TORCH_DTYPES
-from eole.inputters.vocab_io import save_vocab
+from eole.data.vocab_io import save_vocab
 from eole.models.hf_checkpoint import HuggingfaceFiles, compressed_vocabulary_tensors, get_shards_map, get_weight
 from eole.models.hf_compressed_checkpoint import CompressedCheckpoint, FloatCheckpoint
 from eole.models.hf_mappings import KEY_MAPS, global_weights

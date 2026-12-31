@@ -44,7 +44,7 @@ The codebase is organized in layers (imports point downward):
 | Schema | `eole/config/`, [`eole/constants.py`](../../eole/constants.py) | Pydantic config classes, enums, defaults |
 | Blocks | `eole/modules/`, `eole/encoders/`, `eole/decoders/`, `eole/adapters/` | `nn.Module`s: attention, MLP, MoE, norms, stacks |
 | Model | `eole/models/` | Assembles blocks into a model; checkpoints; `for_training` / `for_inference` |
-| Data | `eole/inputters/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches |
+| Data | `eole/data/`, `eole/transforms/`, `eole/scorers/` | Corpora → transform pipe → numericalized batches |
 | Execution | `eole/training/`, `eole/predict/` | Training loop, inference engines, decoding |
 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python API, CLI, HTTP |
 
@@ -55,7 +55,7 @@ Two end-to-end traces anchor everything that follows.
 ```
 bin/run/train.py → training/launcher.py → training/worker.py → training/trainer.py
                                                                 │
-                          inputters/ + transforms/ ──→ batches ─┤
+                          data/ + transforms/ ──→ batches ──────┤
                           models/model.py ────────────→ forward ─┤
                     training/loss.py + training/optimizers.py ───┘
 ```
@@ -65,7 +65,7 @@ bin/run/train.py → training/launcher.py → training/worker.py → training/tr
 ```
 predict/engine.py → build_predictor → Translator (enc-dec) or GeneratorLM (decoder-only)
                        │
-                       ├─ inputters/ ──→ prompt tensors
+                       ├─ data/ ──→ prompt tensors
                        ├─ models/model.py ──→ encoder / decoder / generator
                        └─ decode_strategy.py / beam_search.py / greedy_search.py ──→ tokens
 ```
@@ -100,9 +100,9 @@ Two mask conventions coexist and are a classic source of confusion:
 
 **Source**
 
-- [`inputters/text_corpus.py::ParallelCorpusIterator`](../../eole/inputters/text_corpus.py)
-- [`inputters/dynamic_iterator.py::DynamicDatasetIter.batch_iter`](../../eole/inputters/dynamic_iterator.py)
-- [`inputters/text_utils.py::Numericalizer._handle_decoder`](../../eole/inputters/text_utils.py)
+- [`data/text_corpus.py::ParallelCorpusIterator`](../../eole/data/text_corpus.py)
+- [`data/batching.py::DynamicDatasetIter.batch_iter`](../../eole/data/batching.py)
+- [`data/text_utils.py::Numericalizer._handle_decoder`](../../eole/data/text_utils.py)
 - [`transforms/transform.py::TransformPipe`](../../eole/transforms/transform.py)
 
 Before any matrix multiplication, a raw line of text must become a padded
@@ -160,10 +160,10 @@ prefix_len:  3                          # prompt length incl. decoder-start
 
 **Dynamic batching.** In `batch_type="tokens"` mode, the budget test is
 `num_sents * max_len` — sentences times the longest single side in the batch —
-not the sum of actual token counts (`_calculate_batch_size` in `dynamic_iterator.py`). Padding is
+not the sum of actual token counts (`_calculate_batch_size` in `batching.py`). Padding is
 done with `pad_sequence`; left padding (used for decoder-only generation) is
 implemented by flipping sequences before and after padding
-([`eole/inputters/text_utils.py`](../../eole/inputters/text_utils.py), docstring omitted):
+([`eole/data/text_utils.py`](../../eole/data/text_utils.py), docstring omitted):
 
 ```python
 def _create_padded_tensor(sequences, pad_idx, device, left_pad=False):
@@ -1522,7 +1522,7 @@ Here is the map for the roads not taken:
 
 | Topic | Start here |
 |---|---|
-| Decoder-only LMs, chat templates, prompt/response shifting | `models/model.py::DecoderModel`, `inputters/text_utils.py::Numericalizer`, `predict/generator.py` |
+| Decoder-only LMs, chat templates, prompt/response shifting | `models/model.py::DecoderModel`, `data/text_utils.py::Numericalizer`, `predict/generator.py` |
 | Mixture-of-Experts | `eole/modules/moe/` (`EXPERT_EXECUTORS` registry) |
 | Linear attention / hybrid models (Gated DeltaNet) | `eole/modules/gdn/`, `layer_type="linear_attention"` in `decoders/transformer_layer.py` |
 | Quantization (AWQ, AutoRound, GGUF, FP8 KV) | `eole/modules/quant/` (`QUANT_BACKENDS`), [`eole/modules/attention/fp8_kv.py`](../../eole/modules/attention/fp8_kv.py), `csrc/quantization/` |

@@ -5,7 +5,7 @@ from itertools import groupby
 
 import numpy as np
 
-from eole.inputters.vocab_io import validate_ctc_tokens
+from eole.data.vocab_io import validate_ctc_tokens
 from eole.predict.alignment.ctc import align_chunks, forced_align, label_spans, required_frames
 
 

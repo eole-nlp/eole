@@ -13,9 +13,9 @@ from benchmarks.audio.prepare import write_wav
 from eole.config.cli import read_config_file
 from eole.config.run import PredictConfig, TrainConfig
 from eole.constants import CorpusTask
-from eole.inputters.audio_utils import NormalizedLogMel, load_audio
-from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
-from eole.inputters.vocab_io import dict_to_vocabs, save_vocab
+from eole.data.audio_utils import NormalizedLogMel, load_audio
+from eole.data.batching import build_dynamic_dataset_iter
+from eole.data.vocab_io import dict_to_vocabs, save_vocab
 from eole.models import AudioEncoderDecoderModel
 from eole.models.model_saver import get_metadata
 from eole.predict import build_predictor

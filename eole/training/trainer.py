@@ -795,7 +795,7 @@ def _build_rl_trainer(
             running_config.rl_gen_temperature != 1 or running_config.rl_gen_top_k or running_config.rl_gen_top_p
         ):
             raise ValueError("Decoder REINFORCE requires unfiltered unit-temperature sampling")
-        from eole.inputters.decoder_text import prepare_tokenizer
+        from eole.data.decoder_text import prepare_tokenizer
 
         tokenizer = Tokenizer.from_file(spec.path)
         special_ids = prepare_tokenizer(tokenizer, vocabs["specials"], vocabs)
@@ -805,7 +805,7 @@ def _build_rl_trainer(
     if dpo or running_config.rl_kl_coef != 0.0:
         _ref_meta = get_metadata(running_config.rl_reference_model)
         _ref_model_class = get_model_class(_ref_meta["config"].model)
-        from eole.inputters.vocab_io import dict_to_vocabs
+        from eole.data.vocab_io import dict_to_vocabs
 
         ref_vocab = dict_to_vocabs(_ref_meta["vocab"])
         if any(ref_vocab[k].tokens_to_ids != vocabs[k].tokens_to_ids for k in ("src", "tgt")):

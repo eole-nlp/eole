@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from eole.inputters.text_corpus import ParallelCorpus
+from eole.data.text_corpus import ParallelCorpus
 from eole.utils.misc import RandomShuffler
 
 

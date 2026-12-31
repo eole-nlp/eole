@@ -13,10 +13,10 @@ from eole.transforms import (
     get_specials,
     get_transforms_cls,
 )
-from eole.inputters.inputter import build_vocab
-from eole.inputters.vocab_io import dict_to_vocabs, vocabs_to_dict
-from eole.inputters.dynamic_iterator import build_dynamic_dataset_iter
-from eole.inputters.text_corpus import save_transformed_sample
+from eole.data.vocab import build_vocab
+from eole.data.vocab_io import dict_to_vocabs, vocabs_to_dict
+from eole.data.batching import build_dynamic_dataset_iter
+from eole.data.text_corpus import save_transformed_sample
 from eole.models.model_saver import get_metadata
 from eole.training.optimizers import Optimizer
 from eole.utils.misc import set_random_seed, configure_cuda_backends
@@ -254,7 +254,7 @@ def train_worker(
             device_id=device_id,
         )
 
-        from eole.inputters.indexed import IndexedIterator
+        from eole.data.indexed import IndexedIterator
 
         if isinstance(train_iter, IndexedIterator):
             recovery_source = train_iter

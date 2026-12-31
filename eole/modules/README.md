@@ -37,7 +37,7 @@ quant/ swaps nn.Linear for a quantized backend at load time (registry in quant/_
 
 - **alignment/** projects encoder states into CTC logits and word boundary scores.
   `eole/predict/alignment/` turns these scores into word timings.
-- **vad/** scores speech at regular sample intervals. `eole/inputters/audio_vad.py`
+- **vad/** scores speech at regular sample intervals. `eole/data/audio_vad.py`
   applies thresholds, duration limits and padding to produce speech intervals.
 - **attention/, mlp/, gdn/** are the compute primitives — no checkpoint-format knowledge.
 - **moe/** owns routing *and* execution: `MoE` routes and combines; an `ExpertExecutor`

@@ -5,8 +5,8 @@ from itertools import pairwise
 import numpy as np
 import torch
 
-from eole.inputters.audio_chunking import AudioChunk
-from eole.inputters.audio_utils import dynamic_time_warping, median_filter
+from eole.data.audio_chunking import AudioChunk
+from eole.data.audio_utils import dynamic_time_warping, median_filter
 
 _TRAILING_PUNCTUATION = ".,!?;:…。！？，；：、"
 

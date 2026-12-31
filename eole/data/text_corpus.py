@@ -5,8 +5,8 @@ from eole.utils.logging import logger
 from eole.utils.misc import optional_dependency_error
 from eole.constants import CorpusName, CorpusTask
 from eole.transforms import TransformPipe
-from eole.inputters.text_utils import transform_bucket
-from eole.inputters.audio_corpus import (
+from eole.data.text_utils import transform_bucket
+from eole.data.audio_corpus import (
     AudioCorpus,
     AudioTextCorpus,
     AudioCorpusIterator,
@@ -412,7 +412,7 @@ class ImageTextCorpusIterator(object):
         self.mm_tokens_per_image = mm_tokens_per_image
 
     def _process(self, stream):
-        from eole.inputters.image_utils import process_image
+        from eole.data.image_utils import process_image
 
         for i, example in enumerate(stream):
             # process images

@@ -7,7 +7,7 @@ import pytest
 import yaml
 
 from eole.config.run import TrainConfig
-from eole.inputters.inputter import build_vocab
+from eole.data.vocab import build_vocab
 
 RECIPE = Path(__file__).resolve().parents[1] / "recipes" / "fineweb-edu-and-more"
 build_vocab_tokens = runpy.run_path(str(RECIPE / "prep_tokenizer_vocab.py"))["build_vocab_tokens"]

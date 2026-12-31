@@ -19,7 +19,7 @@ from glob import glob
 import torch
 import torch.nn as nn
 
-from eole.inputters.vocab_io import dict_to_vocabs
+from eole.data.vocab_io import dict_to_vocabs
 from eole.models.model_saver import TP_COL_PARALLEL_LAYERS, TP_ROW_PARALLEL_LAYERS
 from eole.utils.logging import logger
 

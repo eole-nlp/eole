@@ -3,7 +3,7 @@
 from functools import partial
 from math import isfinite
 
-from eole.inputters.audio_chunking import AudioChunk
+from eole.data.audio_chunking import AudioChunk
 from eole.modules.vad.vad import VADBase
 
 

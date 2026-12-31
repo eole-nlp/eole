@@ -5,8 +5,8 @@ from itertools import cycle
 
 import torch
 from eole.constants import CorpusTask, ModelType
-from eole.inputters.text_corpus import get_corpora, build_corpora_iters
-from eole.inputters.text_utils import (
+from eole.data.text_corpus import get_corpora, build_corpora_iters
+from eole.data.text_utils import (
     text_sort_key,
     transform_bucket,
     Numericalizer,
@@ -336,7 +336,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         audio_features = getattr(config.model, "audio_features", None)
         audio_target = None
         if audio_features is not None and task != CorpusTask.INFER:
-            from eole.inputters.audio_utils import TranscriptionTarget
+            from eole.data.audio_utils import TranscriptionTarget
 
             audio_target = TranscriptionTarget(config, vocabs, transforms)
             for name, corpus in corpora.items():
@@ -386,7 +386,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
 
     def _init_datasets(self, worker_id):
         if self.resume_workers is not None:
-            from eole.inputters.indexed import BucketReader
+            from eole.data.indexed import BucketReader
 
             first, cursors = self.resume_workers
             worker_id = (worker_id + first) % len(cursors)
@@ -635,7 +635,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
         Inference: group ``batch_size`` waveforms per batch for timestamp-seeking.
         """
         if self.task == CorpusTask.INFER:
-            from eole.inputters.audio_utils import tensorify_audio
+            from eole.data.audio_utils import tensorify_audio
 
             for bucket, bucket_idx in self._bucketing():
                 indexed_bucket = [(ex, idx) for idx, ex in enumerate(bucket)]
@@ -643,7 +643,7 @@ class DynamicDatasetIter(torch.utils.data.IterableDataset):
                     tensor_batch = tensorify_audio(minibatch, self.device)
                     yield (tensor_batch, bucket_idx)
         else:
-            from eole.inputters.audio_utils import tensorify_audio_training
+            from eole.data.audio_utils import tensorify_audio_training
 
             for bucket, bucket_idx in self._bucketing():
                 indexed_bucket = [(ex, idx) for idx, ex in enumerate(bucket)]
@@ -732,7 +732,7 @@ def build_dynamic_dataset_iter(
         num_workers = getattr(config.training, "num_workers", 0)
     else:
         num_workers = 0
-    from eole.inputters.indexed import IndexedIterator, indexed_paths
+    from eole.data.indexed import IndexedIterator, indexed_paths
 
     paths = indexed_paths(config, corpora) if task == CorpusTask.TRAIN else None
 

@@ -52,7 +52,7 @@ For a converted checkpoint, load the model directly without a predictor:
 ```python
 import torch
 from eole.config.run import PredictConfig
-from eole.inputters.audio_utils import load_audio
+from eole.data.audio_utils import load_audio
 from eole.models import Wav2Vec2Model
 
 config = PredictConfig(model_path="./wav2vec2-en", src="unused", compute_dtype="fp32")

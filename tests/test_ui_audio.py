@@ -16,7 +16,7 @@ import pytest
 import torch
 import yaml
 
-from eole.inputters.audio_corpus import AudioCorpus, AudioCorpusIterator
+from eole.data.audio_corpus import AudioCorpus, AudioCorpusIterator
 from eole.server.app import create_app
 from eole.server.audio import InvalidAudio, decode_recording, transcribe
 from eole.server.model import Model, Server

@@ -7,7 +7,7 @@ import torch
 from tokenizers import Tokenizer, models, pre_tokenizers, processors
 
 from eole.config.data import NestedAllTransformsConfig
-from eole.inputters.text_utils import Numericalizer, clean_example
+from eole.data.text_utils import Numericalizer, clean_example
 from eole.models.hf_mappings import MODEL_OVERRIDES
 from eole.modules.mlp.embeddings import Embeddings
 from eole.transforms.misc import SuffixTransform

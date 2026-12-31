@@ -6,7 +6,7 @@ import os
 import tempfile
 import unittest
 
-from eole.inputters.inputter import _read_vocab_file
+from eole.data.vocab import _read_vocab_file
 
 
 class TestVocabFileValidation(unittest.TestCase):

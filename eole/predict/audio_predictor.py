@@ -10,9 +10,9 @@ from time import time
 
 import torch
 
-from eole.inputters.audio_chunking import AudioChunk, merge_speech_chunks
-from eole.inputters.audio_utils import MelSpectrogram, log_mel_spectrogram
-from eole.inputters.audio_vad import build_speech_detector
+from eole.data.audio_chunking import AudioChunk, merge_speech_chunks
+from eole.data.audio_utils import MelSpectrogram, log_mel_spectrogram
+from eole.data.audio_vad import build_speech_detector
 from eole.predict.alignment import build_aligner
 from eole.predict.alignment.vad import trim_word_pauses
 from eole.predict.alignment.whisper import align_words, text_tokens

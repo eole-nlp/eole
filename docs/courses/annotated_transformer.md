@@ -721,11 +721,11 @@ class Batch:
         return tgt_mask & subsequent_mask(tgt.size(-1))
 ```
 
-> **In Eole** — `eole/inputters/`. Nothing here is a hand-rolled `Batch`
-> class: `DynamicDatasetIter` (`inputters/dynamic_iterator.py`) reads corpora,
+> **In Eole** — `eole/data/`. Nothing here is a hand-rolled `Batch`
+> class: `DynamicDatasetIter` (`data/batching.py`) reads corpora,
 > runs the configured `TransformPipe` (tokenization, filtering, noising),
 > numericalizes tokens to IDs with architecture-aware special tokens
-> (`Numericalizer`, `inputters/text_utils.py` — this is where the
+> (`Numericalizer`, `data/text_utils.py` — this is where the
 > decoder-only `full[:-1]` / `full[1:]` shift is baked in), sorts by length,
 > and cuts **dynamic batches** (`batch_type="tokens"` budgets
 > $n_{\text{sents}} \times \text{max\_len}$, not actual token counts).
@@ -1243,7 +1243,7 @@ Transformer's visualization section shows them for a real translation model.
 | `log_softmax` in the generator + KLDiv label smoothing | Raw logits + `nn.CrossEntropyLoss(label_smoothing=..., reduction="sum")` (`training/loss.py`) |
 | Decoder re-computes the whole prefix per token | **KV cache**: one token per step, cross-attention K/V prefilled once (`decoders/kv_cache.py`, `predict/inference.py`) |
 | Argmax greedy decode | Pluggable search: greedy/sampling/beam, length & coverage penalties, n-gram blocking (`predict/beam_search.py`) |
-| Fixed random batches | Dynamic batching by token budget, transform pipe, numericalization (`inputters/dynamic_iterator.py`) |
+| Fixed random batches | Dynamic batching by token budget, transform pipe, numericalization (`data/batching.py`) |
 | `NoamOpt` wrapper | `Optimizer` + `noam_decay` (same formula) + AMP, grad clipping, distributed sync (`training/optimizers.py`, `training/trainer.py`) |
 | — | Everything the toy doesn't have: MoE, quantization, LoRA, vision/audio encoders, speculative decoding, continuous batching, scoring models (see [The Annotated Eole](annotated_eole.md) §13) |
 

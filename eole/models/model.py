@@ -17,7 +17,7 @@ from eole.modules.mlp.lora import (
 from torch.nn.utils import skip_init
 from torch.nn.init import xavier_uniform_, zeros_, uniform_, normal_
 from eole.utils.misc import get_device, sequence_mask
-from eole.inputters.vocab_io import dict_to_vocabs
+from eole.data.vocab_io import dict_to_vocabs
 from eole.config.inference import InferenceConfig
 
 # copied from model_builder to facilitate tests, but should not live there in the end
