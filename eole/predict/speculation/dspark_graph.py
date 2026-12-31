@@ -4,9 +4,9 @@ import weakref
 
 import torch
 
-from eole.modules.speculation.dspark import _norm
+from eole.modules.speculation.dspark import DSparkDrafter, _norm
 from eole.triton.dflash2 import put_kv, put_positions
-from eole.utils.decoder_graph import DecoderGraph
+from eole.decoders.decoder_graph import DecoderGraph
 
 
 class DSparkGraph:
@@ -113,3 +113,28 @@ class DSparkGraph:
         return self.drafter.markov_head.propose(
             _norm(hidden[:, 1:], self.drafter.norm), self.last_feature, self.anchor, target.generator
         )
+
+
+class DSparkGraphDrafter(DSparkDrafter):
+    """Reuse the drafter weights and keep graph state with the prediction adapter."""
+
+    def reset(self):
+        super().reset()
+        if getattr(self, "_graph_state", None) is not None:
+            self._graph_state.reset()
+
+    def set_context(self, features, start):
+        state = getattr(self, "_graph_state", None)
+        if state is not None and state.has_prefix:
+            state.pending = (features, start)
+            return
+        super().set_context(features, start)
+
+    def draft(self, target, anchor, start, count):
+        capacity = target.decoder._loop_cache_capacity
+        state = getattr(self, "_graph_state", None)
+        if state is None or state.capacity != capacity:
+            self._graph_state = state = DSparkGraph(self, target, capacity)
+        if not state.has_prefix:
+            state.initialize(start)
+        return state.draft(anchor, start)[:count]

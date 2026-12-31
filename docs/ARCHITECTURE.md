@@ -26,7 +26,7 @@ The runtime decides how to execute that task on the available devices.
 | 5 | Execution | `eole/predict/`, `eole/training/` | Inference engines, decoding, per-process training, optimization and objectives. |
 | 6 | Interfaces | `eole/api/`, `eole/bin/`, `eole/server/` | Python workflows, command-line arguments and HTTP requests. |
 | — | Kernels | `eole/ops/`, `eole/triton/`, `csrc/` | CUDA/Triton entry points called from layer 2. |
-| — | Cross-cutting | `eole/utils/` | Logging, distributed, CUDA-graph capture and caches. |
+| — | Cross-cutting | `eole/utils/` | Logging, device management and distributed operations. |
 
 Layers 1 → 6 are a stack: an import points downward. Kernels are called by layer
 2 and depend on nothing above it. Shared utilities have callers at every layer.
@@ -256,9 +256,15 @@ streaming, CT2 and generation-time reranking still require one process.
   prediction and training.
 
 `eole/utils/`
-: Cross-cutting runtime: `logging.py`, `misc.py` (device/dtype/path helpers),
-  `distributed*.py`, `decoder_graph.py` (CUDA-graph capture for the decoder),
-  and the caches (`request_cache.py`, `verifier_cache.py`).
+: Shared logging, device and distributed helpers.
+
+`eole/decoders/decoder_graph.py`
+: Capture and replay decoder calls. The decoder accepts a verifier configured by prediction.
+
+`eole/predict/speculation/`
+: Speculative sampling, continuous MTP and DFlash2, graph adapters and the
+  compiled verifier cache. Draft weights live in `modules/speculation/`.
+  The scheduler keeps per-request decoder state in `predict/request_cache.py`.
 
 `eole/predict/`
 : `engine.py` defines the common file, list and scoring operations and the

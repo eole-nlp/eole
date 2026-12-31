@@ -289,7 +289,7 @@ class InferenceEnginePY(InferenceEngine):
         """
         import concurrent.futures
 
-        from eole.utils.decoder_graph import initialize_cuda_graph_thread
+        from eole.decoders.decoder_graph import initialize_cuda_graph_thread
 
         initializer = (
             initialize_cuda_graph_thread

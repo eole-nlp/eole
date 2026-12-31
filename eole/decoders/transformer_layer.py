@@ -12,7 +12,7 @@ from eole.modules.moe.moe import MoE
 from eole.modules.gdn.layer import GatedDeltaNet
 from eole.constants import LayerNorm
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
-from eole.utils.decoder_graph import decoder_compile_guards
+from eole.decoders.decoder_graph import decoder_compile_guards
 
 
 class TransformerDecoderLayer(nn.Module):

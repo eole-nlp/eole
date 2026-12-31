@@ -188,8 +188,6 @@ class DSparkDrafter(nn.Module):
     def reset(self):
         self.cache = [None] * len(self.layers)
         self.last_feature = None
-        if getattr(self, "_graph_state", None) is not None:
-            self._graph_state.reset()
 
     def _rope(self, positions, device):
         cfg = self.config
@@ -198,10 +196,6 @@ class DSparkDrafter(nn.Module):
         return phase.cos(), phase.sin()
 
     def set_context(self, features, start):
-        state = getattr(self, "_graph_state", None)
-        if state is not None and state.has_prefix:
-            state.pending = (features, start)
-            return
         targets = features.unflatten(-1, (len(self.config.target_visits), -1))
         weights = self.mix_weights
         rope = self._rope(
@@ -223,21 +217,6 @@ class DSparkDrafter(nn.Module):
         self.last_feature = _norm(last, self.markov_head.dflare_norm).to(features.dtype)
 
     def draft(self, target, anchor, start, count):
-        from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
-
-        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ("0", "2") and anchor.is_cuda:
-            from eole.modules.speculation.dspark_graph import DSparkGraph
-
-            capacity = target.decoder._loop_cache_capacity
-            state = getattr(self, "_graph_state", None)
-            if state is None or state.capacity != capacity:
-                self._graph_state = state = DSparkGraph(self, target, capacity)
-            if not state.has_prefix:
-                state.initialize(start)
-            return state.draft(anchor, start)[:count]
-        return self._draft_eager(target, anchor, start, count)
-
-    def _draft_eager(self, target, anchor, start, count):
         normalized_anchor = target.decoder.layer_schedule.normalize_embedding(target.tgt_emb(anchor))
         masks = self.mask_embed.expand(1, self.block_size - 1, -1)
         hidden = torch.cat((normalized_anchor, masks), dim=1)

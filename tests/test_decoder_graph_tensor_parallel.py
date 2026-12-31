@@ -13,7 +13,7 @@ import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
 
-from eole.utils.decoder_graph import CaptureCoordinator, DecoderGraph
+from eole.decoders.decoder_graph import CaptureCoordinator, DecoderGraph
 from eole.utils.tensor_parallel import broadcast_from_rank_zero
 
 

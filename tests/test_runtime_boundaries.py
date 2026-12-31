@@ -13,6 +13,8 @@ FORBIDDEN = {
     "training": INTERFACES,
     "scorers": INTERFACES | {"training"},
     "models": {"bin"},
+    "decoders": {"predict"},
+    "modules": {"predict"},
     "config": {"predict", "server", "bin"},
 }
 

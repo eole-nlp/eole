@@ -11,7 +11,7 @@ from eole.config.models import TransformerDecoderConfig
 from eole.decoders.transformer import TransformerDecoder
 from eole.modules.attention.multi_headed_attn import SelfMHA
 from eole.modules.attention.rope import apply_rotary_emb
-from eole.utils.request_cache import RequestCache
+from eole.predict.request_cache import RequestCache
 
 
 class RequestCacheTests(unittest.TestCase):

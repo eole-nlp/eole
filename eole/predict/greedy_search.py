@@ -1,6 +1,6 @@
 import torch
 from torch.nn.functional import softmax
-from eole.predict.speculative_sampling import apply_token_penalties
+from eole.predict.speculation.sampling import apply_token_penalties
 from eole.predict.decode_strategy import DecodeStrategy
 from eole.utils.tensor_parallel import broadcast_from_rank_zero
 

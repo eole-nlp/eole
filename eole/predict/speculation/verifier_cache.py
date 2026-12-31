@@ -19,7 +19,7 @@ from time import perf_counter
 
 import torch
 
-from eole.utils.decoder_graph import decoder_compile_guards
+from eole.decoders.decoder_graph import decoder_compile_guards
 
 from eole.utils.logging import logger
 
@@ -47,7 +47,7 @@ def compile_verifier(model):
 
 @lru_cache(maxsize=1)
 def source_fingerprint():
-    root = Path(__file__).resolve().parents[1]
+    root = Path(__file__).resolve().parents[2]
     digest = hashlib.sha256()
     for path in sorted([*root.rglob("*.py"), *root.glob("_ops*.so")]):
         if "tests" not in path.relative_to(root).parts:

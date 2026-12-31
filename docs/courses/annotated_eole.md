@@ -1531,8 +1531,8 @@ Here is the map for the roads not taken:
 | Speech (Whisper, Conformer) | [`eole/encoders/audio.py`](../../eole/encoders/audio.py), `conformer.py`, `predict/audio_predictor.py` |
 | Scoring / quality estimation (COMET, MetricX) | `eole/scorers/`, `EncoderDecoderScoringModel`, `predict/*scorer*.py` |
 | Continuous batching & serving | [`eole/predict/continuous_service.py`](../../eole/predict/continuous_service.py), `eole/server/` |
-| Speculative decoding (MTP, draft/verify) | `eole/modules/speculation/`, `predict/generator.py`, `predict/speculative_sampling.py` |
-| CUDA graphs / `torch.compile` decode | [`eole/utils/decoder_graph.py`](../../eole/utils/decoder_graph.py), `TransformerDecoder._replay_*` |
+| Speculative decoding (MTP, draft/verify) | `eole/modules/speculation/`, `predict/generator.py`, `predict/speculation/sampling.py` |
+| CUDA graphs / `torch.compile` decode | [`eole/decoders/decoder_graph.py`](../../eole/decoders/decoder_graph.py), `TransformerDecoder._replay_*` |
 | Chunked prefill & prefix caching | [`eole/decoders/chunked_prefill.py`](../../eole/decoders/chunked_prefill.py), [`eole/modules/attention/prefill_cache.py`](../../eole/modules/attention/prefill_cache.py) |
 | Fused kernels | `eole/ops/` (Python facade), `eole/triton/`, `csrc/` (RMSNorm, rotary, Marlin GEMM) |
 | Checkpoint conversion (HF, GGUF, CTranslate2) | `eole/models/hf_*.py`, `eole/bin/convert/` |

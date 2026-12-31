@@ -11,10 +11,10 @@ import torch.nn.functional as F
 
 from eole.predict.continuous import ContinuousGreedy, GreedyRequest
 from eole.modules.gdn.layer import GatedDeltaNet
-from eole.utils.decoder_graph import DecoderGraph
+from eole.decoders.decoder_graph import DecoderGraph
 from eole.utils.logging import logger
-from eole.utils.request_cache import RequestCache
-from eole.utils.verifier_cache import CachedVerifier
+from eole.predict.request_cache import RequestCache
+from eole.predict.speculation.verifier_cache import CachedVerifier
 
 
 def verified_prefix(targets, proposals, remaining, eos):

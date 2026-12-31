@@ -987,7 +987,7 @@ class GeneratorLM(Inference):
             # Like max(dim=-1) in ordinary decoding, argmax chooses the first tied token.
             predicted = verify_log_probs.argmax(dim=-1)
         else:
-            from eole.predict.speculative_sampling import sample_target_chunk
+            from eole.predict.speculation.sampling import sample_target_chunk
 
             predicted = sample_target_chunk(
                 verify_log_probs,

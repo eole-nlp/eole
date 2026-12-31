@@ -129,7 +129,7 @@ class TestABKernel(unittest.TestCase):
 
     @unittest.skipUnless(hasattr(torch.compiler, "load_compiled_function"), "AOT save/load required")
     def test_saved_verifier_rebinds_packed_buffer(self):
-        from eole.utils.verifier_cache import CachedVerifier
+        from eole.predict.speculation.verifier_cache import CachedVerifier
 
         class Verifier(nn.Module):
             def __init__(self, weight):

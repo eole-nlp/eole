@@ -270,7 +270,7 @@ class Inference(object):
 
         adapter = DFlash2Adapter
         if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE == "0":
-            from eole.modules.speculation.dflash2_graph import DFlash2GraphAdapter
+            from eole.predict.speculation.dflash2_graph import DFlash2GraphAdapter
 
             adapter = DFlash2GraphAdapter
         self.dflash2 = adapter.load(config.dflash2_model, self.model)
@@ -299,6 +299,7 @@ class Inference(object):
         self.dspark = None
         if not getattr(config, "dspark", False):
             return
+        from eole import EOLE_COMPILE_MODE, EOLE_TORCH_COMPILE
         from eole.modules.speculation.dspark import DSparkDrafter
 
         loop = getattr(model_config.decoder, "layer_loop", None)
@@ -314,7 +315,12 @@ class Inference(object):
             or visits[-1] != len(self.model.decoder.layer_schedule.layer_ids)
         ):
             raise ValueError("DSpark target visits do not match the decoder schedule")
-        self.dspark = DSparkDrafter.load(config.model_path[0], self.model, loop.dspark, config.hf_token)
+        drafter = DSparkDrafter
+        if EOLE_TORCH_COMPILE and EOLE_COMPILE_MODE in ("0", "2") and self.model.generator.weight.is_cuda:
+            from eole.predict.speculation.dspark_graph import DSparkGraphDrafter
+
+            drafter = DSparkGraphDrafter
+        self.dspark = drafter.load(config.model_path[0], self.model, loop.dspark, config.hf_token)
         self.model.decoder._dspark_visits = tuple(visits[:-1])
 
     def _init_speculation(self, config):
@@ -322,6 +328,16 @@ class Inference(object):
         self.self_speculative_decoding = bool(
             getattr(config, "self_speculative_decoding", False) or self.dflash2 is not None or self.dspark is not None
         )
+        if self.self_speculative_decoding:
+            decoder = self.model.decoder
+            if (
+                getattr(decoder, "_full_chunk_verifier", False)
+                and decoder._verifier_cache_directory
+                and decoder._cached_verifier is None
+            ):
+                from eole.predict.speculation.verifier_cache import CachedVerifier
+
+                decoder._cached_verifier = CachedVerifier(decoder, decoder._verifier_cache_directory)
         self.self_speculative_num_tokens = (
             self.dflash2.block_size - 1
             if self.dflash2 is not None

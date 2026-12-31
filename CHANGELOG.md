@@ -36,6 +36,14 @@ Update imports from the former forwarding modules. Paths below are relative to `
 | `utils.documents` | `data.documents` |
 | `utils.sentencepiece_model_pb2` | `data.sentencepiece_model_pb2` |
 | `utils.metricx_scorer` | `scorers.metricx_inputs` |
+| `utils.decoder_graph` | `decoders.decoder_graph` |
+| `utils.request_cache` | `predict.request_cache` |
+| `utils.verifier_cache` | `predict.speculation.verifier_cache` |
+| `predict.speculative_sampling` | `predict.speculation.sampling` |
+| `predict.continuous_mtp` | `predict.speculation.continuous_mtp` |
+| `predict.continuous_dflash2` | `predict.speculation.continuous_dflash2` |
+| `modules.speculation.dflash2_graph` | `predict.speculation.dflash2_graph` |
+| `modules.speculation.dspark_graph` | `predict.speculation.dspark_graph` |
 
 Import `Optimizer` and `MultipleOptimizer` from `eole.training.optimizers` and
 `EarlyStopping` and `scorers_from_config` from `eole.training.earlystopping` directly.

@@ -166,7 +166,7 @@ class TestDFlash2(unittest.TestCase):
         import gc
         import weakref
 
-        from eole.modules.speculation.dflash2_graph import DFlash2GraphAdapter
+        from eole.predict.speculation.dflash2_graph import DFlash2GraphAdapter
 
         reference = self._tiny_drafter()
         model = DFlash2GraphAdapter(reference.cfg).to(device="cuda", dtype=torch.bfloat16).eval()
@@ -193,7 +193,7 @@ class TestDFlash2(unittest.TestCase):
     def test_draft_graph_wraparound_partial_append_and_request_reset(self):
         import weakref
 
-        from eole.modules.speculation.dflash2_graph import DFlash2GraphAdapter
+        from eole.predict.speculation.dflash2_graph import DFlash2GraphAdapter
 
         torch.manual_seed(8)
         reference = self._tiny_drafter().to(device="cuda", dtype=torch.bfloat16)
@@ -298,7 +298,7 @@ class TestDFlash2(unittest.TestCase):
     def test_arbitrary_block_graph_capture_and_replay(self):
         import weakref
 
-        from eole.modules.speculation.dflash2_graph import DFlash2GraphAdapter
+        from eole.predict.speculation.dflash2_graph import DFlash2GraphAdapter
 
         for block in (7, 8, 9, 10, 11):
             with self.subTest(block=block), torch.no_grad():

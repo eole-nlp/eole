@@ -92,7 +92,7 @@ class TestRecurrentBoundary(unittest.TestCase):
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA required")
     @unittest.skipUnless(hasattr(torch.compiler, "load_compiled_function"), "AOT save/load unavailable")
     def test_saved_verifier_rebinds_recurrent_state(self):
-        from eole.utils.verifier_cache import CachedVerifier
+        from eole.predict.speculation.verifier_cache import CachedVerifier
 
         class Verifier(torch.nn.Module):
             def __init__(self, state):

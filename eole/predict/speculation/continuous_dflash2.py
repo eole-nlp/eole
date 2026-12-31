@@ -13,14 +13,14 @@ from dataclasses import dataclass, field
 import torch
 import torch.nn.functional as F
 
-from eole.modules.speculation.dflash2_graph import DFlash2GraphAdapter
+from eole.predict.speculation.dflash2_graph import DFlash2GraphAdapter
 from eole.modules.gdn.layer import GatedDeltaNet
 from eole.predict.continuous import ContinuousGreedy, GreedyRequest
-from eole.predict.continuous_mtp import verified_prefix
-from eole.utils.decoder_graph import DecoderGraph
+from eole.predict.speculation.continuous_mtp import verified_prefix
+from eole.decoders.decoder_graph import DecoderGraph
 from eole.utils.logging import logger
-from eole.utils.request_cache import RequestCache
-from eole.utils.verifier_cache import CachedVerifier
+from eole.predict.request_cache import RequestCache
+from eole.predict.speculation.verifier_cache import CachedVerifier
 
 
 @dataclass

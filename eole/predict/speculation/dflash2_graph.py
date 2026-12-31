@@ -6,7 +6,7 @@ import torch
 
 from eole.modules.speculation.dflash2 import DFlash2Adapter, normalize_rotary, rotary_tables
 from eole.triton.dflash2 import put_kv, put_positions
-from eole.utils.decoder_graph import DecoderGraph
+from eole.decoders.decoder_graph import DecoderGraph
 
 
 class DFlash2GraphAdapter(DFlash2Adapter):

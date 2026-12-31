@@ -6,7 +6,7 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from eole.utils.decoder_graph import DecoderGraph
+from eole.decoders.decoder_graph import DecoderGraph
 
 
 @pytest.mark.gpu

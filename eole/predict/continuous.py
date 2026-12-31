@@ -12,7 +12,7 @@ from threading import get_ident
 import torch
 
 from eole.constants import PositionEncodingType
-from eole.utils.request_cache import RequestCache
+from eole.predict.request_cache import RequestCache
 
 
 @dataclass
@@ -159,7 +159,7 @@ class ContinuousGreedy:
     def _setup_compiled(self, emb):
         """Capture the batched and per-slot step graphs, then reset the cache."""
         from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
-        from eole.utils.decoder_graph import DecoderGraph
+        from eole.decoders.decoder_graph import DecoderGraph
 
         if not EOLE_TORCH_COMPILE or EOLE_COMPILE_MODE != "0":
             raise ValueError("Compiled continuous steps require EOLE_TORCH_COMPILE=1 and mode 0")
