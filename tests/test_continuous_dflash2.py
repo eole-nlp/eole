@@ -6,7 +6,7 @@ import unittest
 from eole.predict.continuous import ContinuousGreedy
 from eole.predict.continuous_dflash2 import ContinuousDFlash2
 from eole.predict.continuous_mtp import ContinuousMTP
-from eole.server.continuous import ContinuousService
+from eole.predict.continuous_service import ContinuousService
 
 
 class ContinuousDFlash2UnitTests(unittest.TestCase):

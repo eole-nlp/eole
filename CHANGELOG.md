@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+### Breaking Python import changes
+
+Update imports from the former forwarding modules. Paths below are relative to `eole.`.
+
+| Former module | Replacement |
+| --- | --- |
+| `inference_engine` | `predict.engine` for InferenceEngine and InferenceEnginePY, `predict.ct2_engine` for InferenceEngineCT2 |
+| `server.continuous` | `predict.continuous_service` |
+| `trainer` | `training.trainer` |
+| `inputters.inputter` vocabulary serialization | `inputters.vocab_io` |
+| `bin.convert.convert_HF` helper imports | `models.hf_checkpoint` for downloads, `models.hf_config` for config, `models.hf_tokenizer_assets` for tokenizer checks, `inputters.vocab_io` for SentencePiece vocabulary |
+| `bin.convert.compressed_tensors` | `models.hf_compressed_checkpoint` for readers and repacking, `models.hf_config` for validation and modelopt_fp8_targets |
+| `modules.gdn.gated_delta_net` | `modules.gdn.layer` for GatedDeltaNet, `modules.gdn.kernels` for kernels, `modules.gdn.gdn_ab` for projections |
+| `utils.cnn_factory` | `modules.legacy.cnn_factory` |
+| `utils.comet_scorer` | `scorers.comet_inputs` |
+| `utils.earlystopping` | `training.earlystopping` |
+| `utils.generate_utils` | `predict.generate_utils` |
+| `utils.inference_backends` | `predict.backends` |
+| `utils.loss` | `training.loss` |
+| `utils.optimizers` | `training.optimizers` |
+| `utils.scorer` | `scorers.common` |
+| `utils.scoring_utils` | `training.validation` |
+
+Import `Optimizer` and `MultipleOptimizer` from `eole.training.optimizers` and
+`EarlyStopping` and `scorers_from_config` from `eole.training.earlystopping` directly.
+These names are no longer exported by `eole.utils`.
+
 ## 0.7.5
 
 ### Upgrading from 0.7.4

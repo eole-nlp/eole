@@ -251,7 +251,7 @@ def main():
 
     import torch
     from eole.config.run import PredictConfig
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     prompt_text, fixture = render_prompt(args)
     with TemporaryDirectory(prefix="eole-dflash2-") as directory:

@@ -24,12 +24,9 @@ from tokenizers.models import BPE
 
 from eole.bin import get_command
 from eole.bin.main import build_parser
-from eole.bin.convert.convert_HF import (
-    HuggingfaceFiles,
-    build_config_dict,
-    build_shards,
-    check_conversion_equality,
-)
+from eole.bin.convert.convert_HF import build_shards, check_conversion_equality
+from eole.models.hf_checkpoint import HuggingfaceFiles
+from eole.models.hf_config import build_config_dict
 from eole.config.run import PredictConfig, TrainConfig
 from eole.models.hf_loader import HFLoader
 

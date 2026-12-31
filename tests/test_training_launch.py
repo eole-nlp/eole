@@ -43,12 +43,10 @@ def test_decoder_only_reinforce_requires_prompt_boundary():
         )
 
 
-def test_trainer_compatibility():
-    from eole.trainer import Trainer
-    from eole.training.trainer import Trainer as Implementation
+def test_rl_trainer_extends_trainer():
+    from eole.training.trainer import Trainer
     from eole.training.trainer_rl import RLTrainer
 
-    assert Trainer is Implementation
     assert issubclass(RLTrainer, Trainer)
 
 

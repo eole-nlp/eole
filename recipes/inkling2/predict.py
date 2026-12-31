@@ -6,7 +6,7 @@ import re
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 
 
 def render_messages(template, messages, reasoning_effort):

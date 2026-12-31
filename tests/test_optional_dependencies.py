@@ -22,7 +22,7 @@ def test_message_names_the_extra_and_package():
 def test_ct2_guard_names_the_extra(monkeypatch):
     """Blocking ctranslate2 makes the guarded import raise the documented error."""
     monkeypatch.setitem(sys.modules, "ctranslate2", None)
-    from eole.inference_engine import InferenceEngineCT2
+    from eole.predict.ct2_engine import InferenceEngineCT2
 
     engine = InferenceEngineCT2.__new__(InferenceEngineCT2)
     with pytest.raises(ImportError, match=r"eole\[ct2\]"):

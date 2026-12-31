@@ -189,7 +189,7 @@ class TestWorkerMetrics(unittest.TestCase):
     def test_worker_captures_metrics_before_next_request_and_restores_ui_settings(self):
         from concurrent.futures import ThreadPoolExecutor
         import threading
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
 
         engine = InferenceEnginePY.__new__(InferenceEnginePY)
         engine.config = SimpleNamespace(world_size=1, attn_debug=False, align_debug=False)

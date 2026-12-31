@@ -64,7 +64,7 @@ class EoleTranscriber:
         prefix=None,
     ):
         from eole.config.run import PredictConfig
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
 
         self.device = device
         self.language = language

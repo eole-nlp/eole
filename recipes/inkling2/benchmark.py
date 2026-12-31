@@ -13,7 +13,7 @@ import triton
 
 from eole import EOLE_COMPILE_MODE, EOLE_TORCH_COMPILE
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from recipes.inkling2.predict import render_messages
 
 

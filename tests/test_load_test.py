@@ -20,7 +20,7 @@ class TestLoadTestImports(unittest.TestCase):
                         raise ModuleNotFoundError("aiohttp deliberately unavailable", name="aiohttp")
 
             sys.meta_path.insert(0, WithoutAiohttp())
-            from eole.bin.convert.convert_HF import build_config_dict
+            from eole.models.hf_config import build_config_dict
             from eole.models.hf_loader import load_hf_model
             from eole.bin.tools.load_test import LoadTester
             from eole.bin.main import main

@@ -1,7 +1,7 @@
 """Compile-compatible boundaries for optional flash-linear-attention kernels.
 
 Keep each operator schema, native launch and fake implementation together.
-Model-level dispatch and pure-PyTorch fallbacks live in gated_delta_net.py.
+Model-level dispatch and pure-PyTorch fallbacks live in eole.modules.gdn.kernels.
 """
 
 import torch

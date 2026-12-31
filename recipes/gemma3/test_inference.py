@@ -94,7 +94,7 @@ def postprocess_and_print(pred, test_input):
 
 
 def main():
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     config = build_config()
     engine = InferenceEnginePY(config)

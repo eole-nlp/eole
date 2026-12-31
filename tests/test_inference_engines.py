@@ -35,11 +35,11 @@ def build_engine(model, engine, model_type=None):
     set_random_seed(config.seed, use_gpu(config))
     config.model_path = [str(model)]
     if engine == "ct2":
-        from eole.inference_engine import InferenceEngineCT2
+        from eole.predict.ct2_engine import InferenceEngineCT2
 
         config.src_subword_vocab = config.get_model_path() + "/vocabulary.json"
         return InferenceEngineCT2(config, model_type=model_type), config
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     return InferenceEnginePY(config), config
 

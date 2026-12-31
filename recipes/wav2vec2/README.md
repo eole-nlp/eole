@@ -78,7 +78,7 @@ floating-point tensor at the checkpoint sample rate.
 ```python
 from pathlib import Path
 from eole.config.run import PredictConfig
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 
 engine = InferenceEnginePY(PredictConfig(model_path="./wav2vec2-en", src="unused"))
 try:

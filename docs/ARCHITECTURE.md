@@ -62,7 +62,7 @@ Rules worth preserving, because each one has a concrete cost when broken:
 | Execution modules keep imports of `api/`, `server/` and `bin/` out of shared runtime code | Python, CLI and HTTP callers can share the same implementation | Checked by `tests/test_runtime_boundaries.py` |
 | `models/` never imports `bin/` | A library must not depend on its CLI | Checked by `tests/test_runtime_boundaries.py` |
 | `scorers/` stays independent of training and interfaces | Metrics serve prediction and training callers | Checked by `tests/test_runtime_boundaries.py` |
-| Within Eole, `utils/` depends on `utils`, `config` and `constants` | Everything imports `utils/`; upward imports there create cycles | Only named compatibility modules may re-export higher layers |
+| Within Eole, `utils/` depends on `utils`, `config` and `constants` | Everything imports `utils/`; upward imports there create cycles | Import higher layers directly from their owning packages |
 
 [`test_runtime_boundaries.py`](../tests/test_runtime_boundaries.py) checks imports
 inside functions and type guards as well as at module scope. Import each
@@ -260,7 +260,6 @@ streaming, CT2 and generation-time reranking still require one process.
   the caches (`request_cache.py`, `verifier_cache.py`), plus training-side pieces
   (`statistics.py`, `report_manager.py`, `rl_loss.py`). Both the SFT transform
   and chat renderer use `messages.py` to validate conversation roles and text.
-  The package loads its legacy optimizer and early stopping exports on demand.
 
 `eole/predict/`
 : `engine.py` defines the common file, list and scoring operations and the
@@ -310,11 +309,6 @@ streaming, CT2 and generation-time reranking still require one process.
   pipelines, their results and `TrainingProgress`. See the
   [training recipe](../recipes/wmt17/python.md).
 
-`eole/inference_engine.py`, `eole/server/continuous.py` and `eole/trainer.py`
-: Compatibility imports for existing callers. New runtime code belongs in
-  `eole/predict/` or `eole/training/`. Import the implementation directly
-  inside Eole.
-
 `eole/server/`
 : FastAPI application. `app.py::create_app` builds the app and calls the
   `register_*` functions, one per protocol or workspace page
@@ -362,7 +356,7 @@ streaming, CT2 and generation-time reranking still require one process.
   `optimizers.py` builds optimizers and manages learning-rate schedules and AMP scaling.
   `muon.py` supplies compensated Muon updates for pure FP16 and BF16 training.
   `trainer_rl.py` extends the loop for REINFORCE and `comet.py` fits a
-  COMET scoring head. The original `eole.trainer` import remains available.
+  COMET scoring head.
 
 Root modules
 : `eole/__init__.py` reads the `EOLE_*` environment switches and sets the Triton

@@ -15,7 +15,7 @@ from eole.bin.main import build_parser
 from eole.config.models import Wav2Vec2ModelConfig, build_model_config
 from eole.config.run import PredictConfig
 from eole.encoders.wav2vec2 import Wav2Vec2Encoder
-from eole.inference_engine import InferenceEnginePY
+from eole.predict.engine import InferenceEnginePY
 from eole.inputters.vocab_io import dict_to_vocabs
 from eole.models import Wav2Vec2Model, get_model_class
 from eole.models.hf_loader import HFLoader

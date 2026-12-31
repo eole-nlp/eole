@@ -50,7 +50,7 @@ def build_test_inputs():
 
 
 def main():
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     config = build_config()
     engine = InferenceEnginePY(config)

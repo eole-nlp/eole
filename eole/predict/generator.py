@@ -9,7 +9,7 @@ from eole.predict.decode_strategy import build_decode_strategy
 from eole.predict.greedy_search import GreedySearchLM
 from eole.utils.misc import tile
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet
+from eole.modules.gdn.layer import GatedDeltaNet
 from eole.utils.tensor_parallel import broadcast_from_rank_zero
 from time import time, perf_counter
 

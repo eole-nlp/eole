@@ -162,7 +162,7 @@ if __name__ == "__main__":
     parser.add_argument("--output-dir", required=True)
     args = parser.parse_args()
 
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
     from eole.config.run import PredictConfig
 
     OUTPUT_PATH = args.output_dir

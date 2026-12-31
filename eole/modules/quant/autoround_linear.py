@@ -127,7 +127,7 @@ def post_init_autoround_linear(model, defer_kvq=False, defer_gate=False):
     """
     deferred_names = set()
     if defer_kvq:
-        from eole.modules.gdn.gated_delta_net import GatedDeltaNet
+        from eole.modules.gdn.layer import GatedDeltaNet
         from eole.modules.attention.multi_headed_attn import SelfMHA
 
         if isinstance(model, SelfMHA):

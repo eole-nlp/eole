@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import torch
 
 from eole.predict.encoder_scorer import EncoderScorer, _resolve_sentencepiece
-from eole.inference_engine import InferenceEngine
+from eole.predict.engine import InferenceEngine
 from eole.config.inference import InferenceConfig
 from eole.models.model import EncoderDecoderScoringModel, EncoderScoringModel
 from eole.config.models import TransformerEncoderScorerModelConfig

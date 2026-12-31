@@ -50,7 +50,7 @@ def build_test_inputs():
 
 
 def main():
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
 
     run_count = int(os.environ.get("BENCH_RUNS", "1"))
     if run_count < 1:

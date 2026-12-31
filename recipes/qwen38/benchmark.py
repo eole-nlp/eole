@@ -22,7 +22,7 @@ def main():
     import yaml
     from eole.config.run import PredictConfig
     from eole.server.model import Model
-    from eole.inference_engine import InferenceEnginePY
+    from eole.predict.engine import InferenceEnginePY
     from eole.utils.logging import logger
 
     config = PredictConfig(**yaml.safe_load(os.path.expandvars(args.config.read_text())))

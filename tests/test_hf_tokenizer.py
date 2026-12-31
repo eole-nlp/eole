@@ -33,17 +33,11 @@ def test_comet_vocab_preserves_sentencepiece_ids_and_special_tokens(tmp_path):
     assert (output / "vocab.txt").read_text(encoding="utf-8").splitlines() == tokens
 
 
-def test_checkpoint_vocab_io_preserves_newline_tokens_and_legacy_imports(tmp_path):
+def test_checkpoint_vocab_io_preserves_newline_tokens(tmp_path):
     import pyonmttok
 
-    from eole.bin.convert import convert_HF
     from eole.constants import DefaultTokens
-    from eole.inputters import inputter, vocab_io
-
-    assert inputter.vocabs_to_dict is vocab_io.vocabs_to_dict
-    assert inputter.dict_to_vocabs is vocab_io.dict_to_vocabs
-    assert convert_HF.get_sentencepiece_vocab is vocab_io.get_sentencepiece_vocab
-    assert convert_HF.save_vocab is vocab_io.save_vocab
+    from eole.inputters import vocab_io
 
     tokens = ["<unk>", "é", "line\nbreak"]
     vocab = pyonmttok.build_vocab_from_tokens(tokens)

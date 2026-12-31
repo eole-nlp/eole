@@ -101,7 +101,7 @@ class TestExpertExecution(unittest.TestCase):
                 validate_expert_placement(SimpleNamespace(moe_expert_backend="hybrid_int8"))
 
     def test_preparation_is_idempotent_and_engine_termination_closes_runtime(self):
-        from eole.inference_engine import InferenceEnginePY
+        from eole.predict.engine import InferenceEnginePY
 
         root = nn.Module()
         root.mlp = tiny_moe()

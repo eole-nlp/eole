@@ -14,7 +14,7 @@ from eole.config import recursive_model_fields_set
 from eole.config.models import EmbeddingsConfig, TransformerEncoderDecoderScorerModelConfig
 from eole.config.run import TrainConfig
 from eole.config.training import TrainingConfig
-from eole.inputters.inputter import vocabs_to_dict
+from eole.inputters.vocab_io import vocabs_to_dict
 from eole.utils.metricx_scorer import metricx_input_templates
 
 

@@ -25,17 +25,6 @@ from eole.models.hf_checkpoint import HuggingfaceFiles, compressed_vocabulary_te
 from eole.models.hf_compressed_checkpoint import CompressedCheckpoint, FloatCheckpoint
 from eole.models.hf_mappings import KEY_MAPS, global_weights
 
-# Keep the former import paths available for callers of the conversion helpers.
-from eole.inputters.vocab_io import get_sentencepiece_vocab  # noqa: F401
-from eole.models.hf_checkpoint import get_git_remote_url, get_huggingface_model  # noqa: F401
-from eole.models.hf_config import build_config_dict, check_generation_config  # noqa: F401
-from eole.models.hf_tokenizer_assets import (  # noqa: F401
-    check_bpe_tokenizer,
-    check_sentencepiece_tokenizer,
-    check_special_tokens,
-    check_tokenizer_config,
-)
-
 
 class _StreamingTensorStore:
     """Write safetensors tensors to disk immediately to avoid RAM accumulation.

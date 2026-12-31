@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 from eole.config.models import TransformerDecoderConfig
-from eole.decoders.transformer import TransformerDecoderLayer
+from eole.decoders.transformer_layer import TransformerDecoderLayer
 from eole.modules.moe.hybrid_graph import HybridLayerGraph
 
 

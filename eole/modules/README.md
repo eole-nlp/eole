@@ -18,7 +18,7 @@ eole/modules/
 │                  vocabulary_quantization, and the QUANT_BACKENDS registry (__init__.py)
 ├── speculation/   mtp, dflash2, dflash2_graph, dspark (draft heads + CUDA-graph adapters)
 ├── looped/        looped_transformer, decode_kernels (block-residual looped decoder + native decode kernels)
-├── gdn/           gated_delta_net.py (facade), kernels.py (fast paths + PyTorch
+├── gdn/           kernels.py (fast paths + PyTorch
 │                  reference kernels + dispatch + gated RMSNorm), layer.py (the
 │                  GatedDeltaNet module), gdn_ab.py (Triton ABI glue)
 └── legacy/        stacked_rnn, weight_norm, sparse_activations, sparse_losses

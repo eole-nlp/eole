@@ -1,9 +1,7 @@
 """One transformer decoder layer.
 
 This is the block the decoder stacks ``layers`` times, plus the MTP head reuses
-through :class:`eole.modules.speculation.mtp.MTPHead`. It was extracted from
-``transformer.py`` unchanged; the decoder re-exports it, so imports from
-``eole.decoders.transformer`` keep working.
+through :class:`eole.modules.speculation.mtp.MTPHead`.
 """
 
 import torch
@@ -11,7 +9,7 @@ import torch.nn as nn
 from eole.modules.attention.multi_headed_attn import SelfMHA, ContextMHA
 from eole.modules.mlp.transformer_mlp import MLP
 from eole.modules.moe.moe import MoE
-from eole.modules.gdn.gated_delta_net import GatedDeltaNet
+from eole.modules.gdn.layer import GatedDeltaNet
 from eole.constants import LayerNorm
 from eole import EOLE_TORCH_COMPILE, EOLE_COMPILE_MODE
 from eole.utils.decoder_graph import decoder_compile_guards

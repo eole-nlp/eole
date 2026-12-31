@@ -1,8 +1,7 @@
 """GDN kernels: optional fast paths (causal_conv1d / FLA), pure-PyTorch
 reference kernels, dispatch helpers and the gated RMSNorm variants.
 
-Split out of gated_delta_net.py; the layer itself lives in layer.py and the
-public compatibility surface in gated_delta_net.py.
+The GatedDeltaNet layer lives in layer.py.
 
 Reference:
   "Delta Net: https://arxiv.org/abs/2406.06484"
