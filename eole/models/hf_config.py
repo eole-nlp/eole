@@ -240,6 +240,45 @@ def _base_model_config(config, arch):
     return model_config
 
 
+def _t5gemma_stack(config, arch):
+    stack = _base_model_config(config, arch)
+    _patch_rotary_dim(stack, config)
+    if arch == "T5Gemma2ForConditionalGeneration":
+        params = config["rope_parameters"]
+        full = params["full_attention"]
+        stack["rope_config"].update(
+            rotary_theta=full["rope_theta"],
+            rotary_theta_local=params["sliding_attention"]["rope_theta"],
+            interleave_local=config.get("_sliding_window_pattern", 6),
+            scaling_type="gemma3",
+            scaling_factor=full.get("factor", 1.0),
+        )
+    fields = (
+        "layers",
+        "hidden_size",
+        "heads",
+        "heads_kv",
+        "head_dim",
+        "transformer_ff",
+        "attn_scaling",
+        "norm_eps",
+        "sliding_window",
+        "max_position_embeddings",
+        "rope_config",
+    )
+    pattern = config.get("_sliding_window_pattern", 6 if arch == "T5Gemma2ForConditionalGeneration" else 2)
+    layers = config.get("layer_types") or [
+        "sliding_attention" if (i + 1) % pattern else "full_attention" for i in range(stack["layers"])
+    ]
+    return {
+        **{key: stack[key] for key in fields},
+        "layer_types": layers,
+        "attention_softcap": config.get(
+            "attn_logit_softcapping", 50.0 if arch == "T5GemmaForConditionalGeneration" else None
+        ),
+    }
+
+
 def _vision_encoder_config(vision_config):
     """Read the vision tower fields shared by every VLM."""
     return {
@@ -567,6 +606,8 @@ def build_config_dict(hf):
     vision_config = other_config.get("vision_config", None)
     config = other_config.get("text_config", other_config.get("language_config", other_config))
 
+    if arch in ("T5GemmaForConditionalGeneration", "T5Gemma2ForConditionalGeneration"):
+        config = other_config["decoder"]
     model_config = _base_model_config(config, arch)
     if vision_config is not None:
         model_config["encoder"] = _vision_encoder_config(vision_config)
@@ -610,6 +651,27 @@ def build_config_dict(hf):
     # quantization_config may be at the top level (e.g. Qwen3_5MoeForConditionalGeneration)
     # or inside text_config; check top-level first, then text_config fallback.
     quant_config = other_config.get("quantization_config", config.get("quantization_config", {}))
+    if arch in ("T5GemmaForConditionalGeneration", "T5Gemma2ForConditionalGeneration"):
+        merged = arch == "T5Gemma2ForConditionalGeneration"
+        source = other_config["encoder"]
+        encoder = _t5gemma_stack(source["text_config"] if merged else source, arch)
+        model_config.update(
+            encoder={"encoder_type": "transformer", "centered_window": merged, **encoder},
+            decoder={
+                "decoder_type": "transformer",
+                **_t5gemma_stack(config, arch),
+                "merged_attention": merged,
+                "cross_attention_hidden_size": encoder["hidden_size"],
+                "final_logit_softcap": config.get("final_logit_softcapping", None if merged else 30.0),
+            },
+            ffn_layernorm=True,
+            left_pad=False,
+            share_decoder_embeddings=other_config.get("tie_word_embeddings", True),
+        )
+        if merged:
+            model_config.update(share_embeddings=True, query_norm=True, key_norm=True)
+        model_config["embeddings"].update(normalize=True, src_word_vec_size=encoder["hidden_size"])
+
     if quant_config and not model_config.get("decoder", {}).get("layer_loop"):
         training_config, params = _quantization_training(quant_config, arch, hf, model_config)
     else:

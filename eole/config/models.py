@@ -393,6 +393,14 @@ class TransformerConfig(Config):
 
 # could eole.encoders.TransformerEncoder class inherit from this? (it seems not unfortunately)
 class TransformerEncoderConfig(TransformerConfig, EncoderConfig):
+    layer_types: list[str] | None = Field(
+        default=None,
+        description="Attention pattern for each encoder layer in order, using sliding_attention or full_attention.",
+    )
+    centered_window: bool = Field(
+        default=False,
+        description="Use sliding_window as the full centered window width. The default uses it as a radius.",
+    )
     encoder_type: Literal["transformer"] = Field(
         default="transformer",
         description="Encoder layer type. Pins this config to the ``transformer`` encoder.",
@@ -517,6 +525,14 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
     LM_type: Literal["causal", "prefix"] = Field(
         default="causal",
         description="TransformerDecoder LM type (causal = classic, or prefix LM https://arxiv.org/pdf/2308.06912)",
+    )
+    merged_attention: bool = Field(
+        default=False,
+        description="Attend to decoder and encoder keys together using shared projections and a single softmax.",
+    )
+    cross_attention_hidden_size: int | None = Field(
+        default=None,
+        description="Encoder width for cross-attention keys and values. Defaults to the decoder hidden size.",
     )
     final_logit_softcap: float | None = Field(
         default=None,
@@ -1082,6 +1098,7 @@ class BaseModelConfig(Config):
             and self.decoder is not None
             and self.encoder.data_type == "text"
             and self.encoder.hidden_size != self.decoder.hidden_size
+            and getattr(self.decoder, "cross_attention_hidden_size", None) != self.encoder.hidden_size
         ):
             raise ValueError("The encoder and decoder must have the same hidden size for seq2seq models.")
 

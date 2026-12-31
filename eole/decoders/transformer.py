@@ -39,6 +39,7 @@ class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, Decod
         self.alignment_layer = decoder_config.alignment_layer
         self.with_cross_attn = decoder_config.with_cross_attn
         self.sliding_window = decoder_config.sliding_window
+        self.merged_attention = getattr(decoder_config, "merged_attention", False)
         context_length = getattr(running_config, "context_length", 0) or 0
         _model_max_pos = getattr(decoder_config, "max_position_embeddings", 8192) or 8192
         if context_length > _model_max_pos:
@@ -360,7 +361,9 @@ class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, Decod
                     layer.linear_attn.conv_state = fn(layer.linear_attn.conv_state)
                     layer.linear_attn.recurrent_state = fn(layer.linear_attn.recurrent_state)
             else:
-                if self.with_cross_attn:
+                if self.merged_attention and layer.self_attn.source_kv is not None:
+                    layer.self_attn.source_kv = tuple(fn(x) for x in layer.self_attn.source_kv)
+                elif layer.context_attn is not None:
                     if layer.context_attn.kcache is not None:
                         layer.context_attn.kcache = fn(layer.context_attn.kcache)
                         layer.context_attn.vcache = fn(layer.context_attn.vcache)
@@ -1040,6 +1043,7 @@ class TransformerDecoder(ChunkedPrefillMixin, KVCacheMixin, AttnMaskMixin, Decod
     def _can_use_flash_cache(self, dtype, device):
         return (
             _FLASH_ATTN_AVAILABLE
+            and not self.merged_attention
             and self.self_attn_backend == "flash"
             and self.position_encoding_type not in [PositionEncodingType.Relative, PositionEncodingType.Alibi]
             and dtype in [torch.float16, torch.bfloat16]

@@ -100,6 +100,149 @@ def source_tensors():
 
 
 class ConvertHFWeightsTest(unittest.TestCase):
+    def test_t5gemma_asymmetric_conversion(self):
+        try:
+            from transformers import T5GemmaConfig, T5GemmaForConditionalGeneration
+        except ImportError:
+            self.skipTest("Requires transformers with T5Gemma support")
+
+        stack = dict(
+            vocab_size=32,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            head_dim=4,
+            intermediate_size=48,
+            sliding_window=3,
+            query_pre_attn_scalar=4,
+            max_position_embeddings=64,
+            attn_logit_softcapping=1.5,
+            final_logit_softcapping=2.0,
+        )
+        config = T5GemmaConfig(
+            encoder=dict(stack, hidden_size=24),
+            decoder=dict(stack, hidden_size=16),
+            vocab_size=32,
+            tie_word_embeddings=False,
+        )
+        config.architectures = ["T5GemmaForConditionalGeneration"]
+        reference = T5GemmaForConditionalGeneration(config).eval()
+        self.check_t5gemma(reference, reference.state_dict())
+
+        # Tied checkpoints omit the LM head. Exercise both public conversion paths.
+        config.tie_word_embeddings = True
+        config.decoder_start_token_id = 2
+        weights = reference.state_dict()
+        del weights["lm_head.out_proj.weight"]
+        self.write_checkpoint(weights, config=config.to_dict())
+        self.write_tokenizer(32)
+        with patch("eole.models.hf_loader._hf_cache_dir", return_value=str(self.root / "cache")):
+            direct, vocab, _, _ = HFLoader.load(str(self.root))
+        output = self.root / "converted"
+        command = get_command("convert", "HF")
+        args = build_parser(command).parse_args(
+            ["convert", "HF", "--model_dir", str(self.root), "--output", str(output)]
+        )
+        command.load().run(args)
+        converted = TrainConfig.model_validate_json((output / "config.json").read_text())
+        self.assertEqual(direct.model.model_dump(), converted.model.model_dump())
+        self.assertTrue(converted.model.share_decoder_embeddings)
+        self.assertEqual(vocab["decoder_start_token"], "<s>")
+
+    def test_t5gemma2_merged_attention(self):
+        try:
+            from transformers import T5Gemma2Config, T5Gemma2ForConditionalGeneration
+        except ImportError:
+            self.skipTest("Requires transformers with T5Gemma2 support")
+        stack = dict(
+            vocab_size=32,
+            hidden_size=16,
+            num_hidden_layers=2,
+            num_attention_heads=4,
+            num_key_value_heads=2,
+            head_dim=4,
+            intermediate_size=32,
+            sliding_window=2,
+            layer_types=["sliding_attention", "full_attention"],
+            query_pre_attn_scalar=4,
+            max_position_embeddings=64,
+            rope_parameters={
+                "full_attention": {"rope_type": "linear", "factor": 8.0, "rope_theta": 1000000},
+                "sliding_attention": {"rope_type": "default", "rope_theta": 10000},
+            },
+        )
+        vision = dict(
+            model_type="siglip_vision_model",
+            hidden_size=16,
+            num_attention_heads=2,
+            num_hidden_layers=1,
+            intermediate_size=32,
+            image_size=32,
+            patch_size=4,
+        )
+        config = T5Gemma2Config(
+            encoder=dict(text_config=stack.copy(), vision_config=vision, mm_tokens_per_image=4),
+            decoder=stack.copy(),
+            architectures=["T5Gemma2ForConditionalGeneration"],
+        )
+        reference = T5Gemma2ForConditionalGeneration(config).eval()
+        weights = {
+            k: v
+            for k, v in reference.state_dict().items()
+            if not any(
+                x in k
+                for x in ("vision_tower", "multi_modal_projector", "eoi_embedding", "decoder.embed_tokens", "lm_head")
+            )
+        }
+        self.check_t5gemma(reference, weights)
+
+    def check_t5gemma(self, reference, weights):
+        from eole.config.models import TransformerModelConfig
+        from eole.models.model import EncoderDecoderModel
+
+        _, hf, (keys, consumed, _), shards = self.convert(weights, config=reference.config.to_dict())
+        self.assertEqual(keys, consumed)
+        model_config = TransformerModelConfig(**build_config_dict(hf)[0])
+        vocab = {str(i): i for i in range(32)}
+        vocabs = dict(src=vocab, tgt=vocab, specials={"pad_token": "0"})
+        model = EncoderDecoderModel.build_blocks(model_config, vocabs)
+        model.build_generator(model_config, None, vocabs)
+        missing, unexpected = model.load_state_dict(shards[0], strict=False)
+        self.assertFalse(unexpected)
+        self.assertTrue(
+            all(
+                name.endswith(".layer_scalar") or (name == "generator.weight" and model_config.share_decoder_embeddings)
+                for name in missing
+            )
+        )
+        model.eval()
+        src = torch.tensor([[2, 4, 5, 6, 7], [2, 8, 9, 0, 0]])
+        tgt = torch.tensor([[2, 5, 6, 7, 8], [2, 8, 9, 4, 7]])
+        expected = reference(input_ids=src, attention_mask=src.ne(0), decoder_input_ids=tgt[:, :-1])
+        hidden = model(src, tgt, src.ne(0).sum(1))[0]
+        logits = model.generator(hidden)
+        torch.testing.assert_close(logits, expected.logits, atol=1e-5, rtol=1e-4)
+        logits.sum().backward()
+        self.assertIsNotNone(model.src_emb.embeddings.weight.grad)
+        with torch.no_grad():
+            mask = src.eq(0).unsqueeze(1)
+            encoded = model.encoder(model.src_emb(src), pad_mask=mask)[0]
+            torch.testing.assert_close(
+                encoded[src.ne(0)], expected.encoder_last_hidden_state[src.ne(0)], atol=1e-5, rtol=1e-4
+            )
+            embeddings = model.tgt_emb(tgt[:, :-1])
+            padding = tgt[:, :-1].eq(0).unsqueeze(1)
+            model.decoder._init_cache(embeddings, padding, encoded)
+            for i in range(embeddings.size(1)):
+                step = model.decoder(
+                    embeddings[:, i : i + 1],
+                    enc_out=encoded,
+                    src_pad_mask=mask,
+                    tgt_pad_mask=padding[:, :, i : i + 1],
+                    step=i,
+                )[0]
+                torch.testing.assert_close(model.generator(step), logits[:, i : i + 1], atol=1e-5, rtol=1e-4)
+
     def setUp(self):
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
@@ -163,10 +306,9 @@ class ConvertHFWeightsTest(unittest.TestCase):
             check=True,
         )
 
-    def test_in_memory_loader_and_cli_conversion_agree(self):
-        self.write_checkpoint(source_tensors())
+    def write_tokenizer(self, size):
         tokens = ["<unk>", "<pad>", "<s>", "</s>", "a", "b", "ab"]
-        tokens += [f"token{i}" for i in range(VOCAB - len(tokens))]
+        tokens += [f"token{i}" for i in range(size - len(tokens))]
         tokenizer = Tokenizer(
             BPE(vocab={token: i for i, token in enumerate(tokens)}, merges=[("a", "b")], unk_token="<unk>")
         )
@@ -174,6 +316,11 @@ class ConvertHFWeightsTest(unittest.TestCase):
         (self.root / "tokenizer_config.json").write_text(
             json.dumps(dict(unk_token="<unk>", pad_token="<pad>", bos_token="<s>", eos_token="</s>"))
         )
+        return tokens
+
+    def test_in_memory_loader_and_cli_conversion_agree(self):
+        self.write_checkpoint(source_tensors())
+        tokens = self.write_tokenizer(VOCAB)
         chat_template = "{{ messages[0]['content'] }}"
         (self.root / "chat_template.jinja").write_text(chat_template)
 

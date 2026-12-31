@@ -104,7 +104,9 @@ class KVCacheMixin:
                         setattr(attention, name, torch.zeros(shape, dtype=state_dtype, device=device))
             if layer.layer_type != "linear_attention":
                 attention.cache_leftpad = cache_leftpad
-                if layer.context_attn:
+                if getattr(layer, "merged_attention", False):
+                    attention.source_kv = attention.project_source(enc_out)
+                elif layer.context_attn:
                     layer.context_attn._prefill_cache(enc_out)
 
     def _extend_cache(self, threshold=1, addzeros=32):
@@ -152,5 +154,7 @@ class KVCacheMixin:
             else:
                 layer.self_attn.kcache, layer.self_attn.vcache = None, None
                 layer.self_attn.cache_leftpad = None
+                if getattr(layer, "merged_attention", False):
+                    layer.self_attn.source_kv = None
                 if layer.context_attn:
                     layer.context_attn.kcache, layer.context_attn.vcache = None, None
