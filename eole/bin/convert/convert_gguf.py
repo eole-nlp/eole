@@ -872,6 +872,13 @@ def _apply_decoder_overrides(model_config: dict, meta: GGUFMetadata, arch: str, 
     These fields exist on both the encoder and the decoder config, so setting
     them at model level would also reach the vision encoder of a VLM.
     """
+    if arch in ("gemma", "gemma2", "gemma3", "gemma4"):
+        attention_cap = meta._scalar(f"{arch}.attn_logit_softcapping", 50.0 if arch == "gemma2" else None)
+        final_cap = meta._scalar(f"{arch}.final_logit_softcapping", 30.0 if arch == "gemma2" else None)
+        if attention_cap:
+            model_config.setdefault("decoder", {})["attention_softcap"] = attention_cap
+        if final_cap:
+            model_config.setdefault("decoder", {})["final_logit_softcap"] = final_cap
     if arch in _QK_NORM_ARCHS:
         model_config.setdefault("decoder", {}).update(
             query_norm=True,

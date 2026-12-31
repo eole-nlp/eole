@@ -658,6 +658,35 @@ class ConvertHFConfigTest(unittest.TestCase):
             )
             return build_config_dict(hf)
 
+    def test_gemma_decoder_softcaps(self):
+        gemma2 = dict(LLAMA, architectures=["Gemma2ForCausalLM"])
+        del gemma2["tie_word_embeddings"]
+        model, _, _ = self.convert(gemma2)
+        self.assertTrue(model["share_decoder_embeddings"])
+        self.assertEqual(model["decoder"]["attention_softcap"], 50.0)
+        self.assertEqual(model["decoder"]["final_logit_softcap"], 30.0)
+        for arch in ("Gemma2ForCausalLM", "Gemma3ForCausalLM", "Gemma4ForCausalLM"):
+            with self.subTest(arch=arch):
+                config = dict(gemma2, architectures=[arch], attn_logit_softcapping=None, final_logit_softcapping=None)
+                model, _, _ = self.convert(config)
+                self.assertNotIn("attention_softcap", model.get("decoder", {}))
+                self.assertNotIn("final_logit_softcap", model.get("decoder", {}))
+
+    def test_gemma_multimodal_caps_only_affect_text(self):
+        for arch in ("Gemma3ForConditionalGeneration", "Gemma4ForConditionalGeneration"):
+            with self.subTest(arch=arch):
+                config = dict(
+                    architectures=[arch],
+                    mm_tokens_per_image=4,
+                    image_token_index=127,
+                    text_config=dict(GEMMA4_INFERRED, final_logit_softcapping=30.0),
+                    vision_config=dict(LLAMA, image_size=32, patch_size=16),
+                )
+                model, _, _ = self.convert(config)
+                self.assertEqual(model["decoder"]["final_logit_softcap"], 30.0)
+                self.assertNotIn("attention_softcap", model["decoder"])
+                self.assertNotIn("final_logit_softcap", model["encoder"])
+
     def test_expected_configs_are_pinned(self):
         self.assertEqual(sorted(EXPECTED_MODEL_CONFIG), sorted(CONFIGS))
         self.assertEqual(sorted(EXPECTED_QUANT_TRAINING), sorted(QUANT_CONFIGS))
