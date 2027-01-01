@@ -582,7 +582,7 @@ class Model(object):
         await self.ensure_loaded()
 
         if getattr(self.engine, "continuous", None) is not None:
-            raise ValueError("Continuous mode reserves this engine for Responses streaming")
+            raise ValueError("Continuous mode reserves this engine for scheduler streaming")
 
         # Ensure batch processor is running (async operation)
         await self.ensure_batch_processor()
