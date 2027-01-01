@@ -40,13 +40,15 @@ def test_wheel_workflow(tmp_path, minor):
     subprocess.run(["sh", "-ec", steps["Verify the wheel"]], cwd=tmp_path, env=dict(os.environ, **env), check=True)
 
 
-@pytest.mark.parametrize("minor", [15, 16])
-def test_cuda_build_image_and_torch_overlay(tmp_path, minor):
+@pytest.mark.parametrize(
+    "torch_version,cuda_version", [("2.15.0", "13.2.1"), ("2.16.0", "13.2.1"), ("2.16.0", "13.4.3")]
+)
+def test_cuda_build_image_matches_variant(tmp_path, torch_version, cuda_version):
     jobs = yaml.safe_load((ROOT / ".github/workflows/build_wheels.yml").read_text())["jobs"]
     docker = tmp_path / "docker"
     docker.write_text(
         "#!/bin/sh\n"
-        'test "$4" = ghcr.io/eole-nlp/eole-base:torch2.15.0-ubuntu24.04-cuda13.2.1 || exit 1\n'
+        f'test "$4" = ghcr.io/eole-nlp/eole-base:torch{torch_version}-ubuntu24.04-cuda{cuda_version} || exit 1\n'
         f"echo Digest: sha256:{'a' * 64}\n"
     )
     docker.chmod(0o755)
@@ -55,13 +57,12 @@ def test_cuda_build_image_and_torch_overlay(tmp_path, minor):
         os.environ,
         PATH=f"{tmp_path}:{os.environ['PATH']}",
         GITHUB_OUTPUT=str(outputs),
-        TORCH_VERSION=f"2.{minor}.0",
-        CUDA_VERSION="13.2.1",
+        TORCH_VERSION=torch_version,
+        CUDA_VERSION=cuda_version,
     )
     subprocess.run(["bash", "-ec", jobs["image"]["steps"][0]["run"]], env=env, check=True)
     values = dict(line.split("=", 1) for line in outputs.read_text().splitlines())
-    assert values["ref"].endswith("a" * 64)
-    assert len(values.get("overlay", "")) == (64 if minor == 16 else 0)
+    assert values == {"ref": "ghcr.io/eole-nlp/eole-base@sha256:" + "a" * 64}
 
 
 def test_wheel_artifacts_are_specific_to_the_build(tmp_path):

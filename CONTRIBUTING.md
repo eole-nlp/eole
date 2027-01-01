@@ -105,9 +105,9 @@ branch. Only a published release triggers uploads to PyPI, deployment of docs an
 attachment of wheels to the release. Both CUDA wheels (PyTorch 2.15 and 2.16) must pass metadata and
 architecture checks. With `EOLE_GPU_CI=true`, each installed GPU smoke test must
 also pass. Otherwise the workflow emits a warning and skips the GPU tests.
-Both builds use the CUDA 13.2 toolkit image for PyTorch 2.15.
-The 2.16 build installs the pinned PyTorch wheel before compilation and
-includes its SHA-256 digest in the native cache key.
+Each build uses its matching published CUDA 13.2 base image for PyTorch 2.15
+or 2.16. The workflow pins the image digest for native cache lookup and checks
+the PyTorch and CUDA versions before compiling or reusing the extension.
 
 Each release packages the current Python sources. To save compilation time,
 the workflow can copy `eole._ops` from a successful release in this repository
