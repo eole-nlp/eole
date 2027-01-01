@@ -252,6 +252,16 @@ class MultiHeadedAttention(torch.nn.Module):
         del self.linear_query
         self.fused_kvq = True
 
+    def _prepare_source_kv(self, key, value):
+        """Source states receive no RoPE, so only pre-RoPE key normalization applies."""
+        key = bld_to_blhd(key, self.dim_per_head)
+        value = bld_to_blhd(value, self.dim_per_head)
+        if hasattr(self, "k_norm") and not self.qk_norm_post_rope:
+            key = self.k_norm(key)
+        if hasattr(self, "v_norm"):
+            value = self.v_norm(value)
+        return key, value
+
     def _prepare_inputs(
         self,
         key: Tensor,
@@ -529,7 +539,7 @@ class SelfMHA(MultiHeadedAttention):
             key, value = self.linear_kvq(source)[..., : 2 * width].chunk(2, dim=-1)
         else:
             key, value = self.linear_keys(source), self.linear_values(source)
-        return self.k_norm(bld_to_blhd(key, self.dim_per_head)), bld_to_blhd(value, self.dim_per_head)
+        return self._prepare_source_kv(key, value)
 
     def _update_cache_w_inputs(
         self,
@@ -692,11 +702,7 @@ class ContextMHA(MultiHeadedAttention):
         # this is called once in Transformer Decoder _init_cache
         key = self.linear_keys(enc_out)
         value = self.linear_values(enc_out)
-        key = bld_to_blhd(key, self.dim_per_head)
-        value = bld_to_blhd(value, self.dim_per_head)
-        # Match _prepare_inputs, normalizing the memory just once before caching it.
-        self.kcache = self.k_norm(key) if hasattr(self, "k_norm") and not self.qk_norm_post_rope else key
-        self.vcache = self.v_norm(value) if hasattr(self, "v_norm") else value
+        self.kcache, self.vcache = self._prepare_source_kv(key, value)
 
     def _prepare_inputs_w_cache(self, query: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
         query = bld_to_blhd(self.linear_query(query), self.dim_per_head)

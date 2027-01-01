@@ -234,6 +234,13 @@ class ConvertHFWeightsTest(unittest.TestCase):
             padding = tgt[:, :-1].eq(0).unsqueeze(1)
             model.decoder._init_cache(embeddings, padding, encoded)
             for i in range(embeddings.size(1)):
+                # Expand and reorder beams as the target crosses the local window.
+                if i == 2 and model_config.decoder.merged_attention:
+                    idx = torch.tensor([1, 0, 1])
+                    model.decoder.map_state(lambda x: x.index_select(0, idx))
+                    embeddings, padding, encoded, mask, logits = [
+                        x[idx] for x in (embeddings, padding, encoded, mask, logits)
+                    ]
                 step = model.decoder(
                     embeddings[:, i : i + 1],
                     enc_out=encoded,
@@ -242,6 +249,26 @@ class ConvertHFWeightsTest(unittest.TestCase):
                     step=i,
                 )[0]
                 torch.testing.assert_close(model.generator(step), logits[:, i : i + 1], atol=1e-5, rtol=1e-4)
+
+        if model_config.decoder.merged_attention and torch.cuda.is_available():
+            model.decoder._disable_cache()
+            self.check_padded_cuda_batch(model.cuda(), src.cuda(), tgt.cuda())
+
+    @torch.no_grad()
+    def check_padded_cuda_batch(self, model, src, tgt):
+        # The last padded query has no visible local keys on the SDPA path.
+        def run(x, y):
+            encoded = model.encoder(model.src_emb(x), pad_mask=x.eq(0).unsqueeze(1))[0]
+            logits = model.generator(model(x, y, x.ne(0).sum(1))[0])
+            self.assertTrue(encoded.isfinite().all() and logits.isfinite().all())
+            return encoded, logits
+
+        encoded, logits = run(src, tgt)
+        for i, row in enumerate(src):
+            unpadded = row[row.ne(0)].unsqueeze(0)
+            single, expected = run(unpadded, tgt[i : i + 1])
+            torch.testing.assert_close(encoded[i, : unpadded.size(1)], single[0], atol=1e-5, rtol=1e-4)
+            torch.testing.assert_close(logits[i], expected[0], atol=1e-5, rtol=1e-4)
 
     def setUp(self):
         root = Path(tempfile.mkdtemp())
