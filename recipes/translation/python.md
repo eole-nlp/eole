@@ -130,7 +130,7 @@ for the default `EOLE-COMET-KIWI`. For a compatible
 [MetricX quality model](../scoring/README.md#native-metricx), set
 `metric="EOLE-METRICX-QE"` and review high scores first.
 
-Scoring is opt-in. The scorer loads once per scored call, so prefer a batch
+Scoring is opt-in. By default the scorer loads once per scored call, so prefer a batch
 over repeated single sentences. The translation model remains resident.
 Lower `batch_size` to reduce working memory. CPU defaults to FP32, CUDA to
 BF16 for translation and FP16 for scoring. `compute_dtype` controls translation.
@@ -230,3 +230,34 @@ that return long decoding chunks.
 
 These checks cover integration. They do not measure translation accuracy,
 subtitle readability or quality-score calibration across languages.
+
+## Select a translation from multiple beams
+
+```python
+import os
+from eole import TranslationPipeline
+
+with TranslationPipeline(
+    os.environ["HY_MT2_MODEL"], device="cuda", beam_size=5, n_best=3,
+    rerank=True, quality_model="eole-nlp/wmt22-cometkiwi-da-eole-fp16",
+    keep_quality_model=True,
+) as pipeline:
+    result = pipeline.translate("Close the door.", source_lang="English", target_lang="French")
+    print(result.translation)
+    for candidate in result.candidates:
+        print(candidate.original_rank, candidate.generation_score,
+              candidate.quality_score, candidate.score, candidate.text)
+    pipeline.release_quality_model()
+```
+
+With `rerank=True`, scoring is automatic for sentences, batches and documents.
+Choose 2 through `beam_size` hypotheses with `n_best` (defaults to all beams).
+Empty outputs, broken placeholders and invalid subtitle layouts are excluded
+before scoring. A segment with no valid candidates raises an error. The first
+candidate wins. Equal scores retain beam order. Without reranking the pipeline
+returns its usual single translation with an empty candidates tuple.
+
+The default `quality_weight=1.0` ranks by quality alone. Smaller weights blend
+the raw generation score with the quality score (negated for MetricX).
+The two scales differ, so tune the weight on held-out data. Keeping the scorer
+resident speeds repeated calls and costs memory until release or pipeline close.

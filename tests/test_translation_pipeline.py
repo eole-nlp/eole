@@ -184,3 +184,69 @@ def test_invalid_subtitle_rejected_before_inference(engine, end):
         with pytest.raises(ValueError, match="timestamp|after start"):
             pipeline.translate_document(f"1\n00:00:02,000 --> {end}\nHello\n", format="srt")
         engine.infer_list.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "metric,higher,values", [("EOLE-COMET-KIWI", True, [1, 2, 1, 1]), ("EOLE-METRICX-QE", False, [2, 1, 1, 1])]
+)
+def test_file_and_pipeline_choose_same_candidates(engine, tmp_path, metric, higher, values):
+    from types import SimpleNamespace
+    from eole.predict.rerank import rerank_file
+
+    scorer = Mock(higher_is_better=higher)
+    scorer.score_segments.return_value = values
+    sources = ["Hello", "Bye"]
+    source = tmp_path / "source"
+    source.write_text("Hello\nBye\n")
+    engine.infer_list.return_value = ([[-1, -2], [-1, -2]], None, [["a", "b"], ["c", "d"]])
+    with (
+        patch("eole.api.translation.build_qe", return_value=scorer),
+        patch("eole.predict.rerank.build_qe", return_value=scorer),
+        TranslationPipeline(
+            CHECKPOINT, beam_size=3, n_best=2, rerank=True, quality_model="qe", metric=metric
+        ) as pipeline,
+    ):
+        result = pipeline.translate_batch(sources)
+        config = SimpleNamespace(reranking=pipeline._quality, src=source)
+        _, _, selected = rerank_file(config, *engine.infer_list.return_value)
+        assert [r.translation for r in result] == [g[0] for g in selected] == ["b", "c"]
+        assert [c.original_rank for c in result[0].candidates] == [2, 1]
+        assert result[0].candidates[0].generation_score == -2
+        assert result[0].quality_score == values[1]
+
+
+def test_document_filters_before_ranking_and_releases_scorer(engine):
+    engine.infer_list.return_value = ([[-1, -2, -3]], None, [["broken", "X {{x}}", "Y {{x}}\nZ"]])
+    with (
+        patch("eole.api.translation.build_qe") as build,
+        TranslationPipeline(
+            CHECKPOINT, beam_size=3, rerank=True, quality_model="qe", keep_quality_model=True
+        ) as pipeline,
+    ):
+        build.return_value.score_segments.return_value = [0.8]
+        source = "WEBVTT\n\n00:01.000 --> 00:02.000\nHello {{x}}\n"
+        doc = pipeline.translate_document(source, format="vtt")
+        assert doc.translation == source.replace("Hello", "X")
+        assert doc.segments[0].candidates[0].original_rank == 2
+        build.return_value.score_segments.assert_called_once_with(["X {{x}}"], None, ["Hello {{x}}"])
+        pipeline.translate_document(source, format="vtt")
+        build.assert_called_once()
+        pipeline.release_quality_model()
+        pipeline.translate_document(source, format="vtt")
+        assert build.call_count == 2
+        with pytest.raises(ValueError, match="No valid"):
+            pipeline.translate("Hello {{other}}")
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(n_best=0),
+        dict(n_best=2, beam_size=2),
+        dict(rerank=True),
+        dict(rerank=True, beam_size=2, quality_model="q", quality_weight=2),
+    ],
+)
+def test_bad_reranking_options(engine, kwargs):
+    with pytest.raises(ValueError):
+        TranslationPipeline(CHECKPOINT, **kwargs)
