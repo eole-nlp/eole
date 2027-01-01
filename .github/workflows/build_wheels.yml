@@ -16,6 +16,10 @@ run-name: ${{ github.workflow }} -- eole:${{ inputs.source_ref }} -- torch:${{ i
 on:
   workflow_dispatch:
     inputs:
+      upstream_run_id:
+        description: "Successful base-image workflow run to await before resolving the image"
+        required: false
+        type: string
       source_ref:
         description: "Source branch, tag or commit to build"
         required: true
@@ -91,10 +95,30 @@ permissions:
 
 jobs:
   image:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
+    timeout-minutes: 130
     outputs:
       ref: ${{ steps.resolve.outputs.ref }}
     steps:
+      - name: Wait for the base image build
+        if: inputs.upstream_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          UPSTREAM_RUN: ${{ inputs.upstream_run_id }}
+        run: |
+          [[ "$UPSTREAM_RUN" =~ ^[0-9]+$ ]]
+          while true; do
+            result="$(gh run view "$UPSTREAM_RUN" --json status,conclusion)"
+            if [[ $(jq -r '.status' <<< "$result") == completed ]]; then
+              [[ $(jq -r '.conclusion' <<< "$result") == success ]]
+              break
+            fi
+            sleep 60
+          done
       - name: Pin the build environment for compilation and cache lookup
         id: resolve
         env:
