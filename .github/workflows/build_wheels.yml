@@ -1,4 +1,5 @@
 name: Build CUDA Wheels
+run-name: ${{ github.workflow }} -- eole:${{ inputs.source_ref }} -- torch:${{ inputs.torch_version }} -- cuda:${{ inputs.cuda_version }}
 
 # Build the precompiled eole._ops wheel for one PyTorch / CUDA combination.
 # The pure-Python PyPI wheel is built by release.yml; this workflow only
