@@ -120,3 +120,30 @@ second. The same quality results held in both runs. Evaluate longer and
 multilingual samples before choosing a default batch size.
 
 See [reproduction commands](README.md) for all four workloads.
+
+## Three-way Qwen3.8 decoding smoke test
+
+RTX 5090, Eole engine `5a16f618`, PyTorch 2.16.0+cu132, FlashAttention 2.8.3,
+FLA 0.6.2, eager BF16 compute with the registered Qwen3.8-27B INT4 weights.
+The CUDA extension was built from 0.7.5 with identical native sources.
+The DFlash2 BF16 drafter used block size 8, weights SHA-256
+`67fc76d68dc5a9415511a4f394ef744d67510cd20e93b37cc2cc7d28e4bab65c`
+and configuration SHA-256
+`873e3556509b0da06e29654ba00d4944888d4b5e8a33afde25f7eb27d321e980`.
+
+All three modes matched on 334 coding tokens and 16 translation tokens.
+Both sandboxed coding tasks passed in every mode after restoring Eole newline
+markers in the saved generations. Both WMT17 smoke translations matched the
+references (chrF 100). No output reached its token limit.
+
+| Coding mode | End-to-end tok/s | Stream decode tok/s | First content ms | Peak GiB | Accepted |
+|---|---:|---:|---:|---:|---:|
+| Greedy | 23.96 | 24.33 | 148 | 18.51 | — |
+| MTP (3) | 54.82 | 59.90 | 148 | 18.83 | 79.9% |
+| DFlash2 (7) | 82.82 | 94.41 | 152 | 22.44 | 63.9% |
+
+The two short translations ran at 18.23, 28.54 and 27.31 end-to-end tok/s
+respectively. The ordering changed with the workload. These are medians over
+two timed passes and one separate streaming pass over the two coding prompts.
+Use [the reproduction commands](README.md#three-way-decoding-check) for a
+smoke test. Broader evaluation is needed before changing defaults.

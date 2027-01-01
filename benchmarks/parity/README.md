@@ -112,3 +112,38 @@ models already installed. It builds this checkout, runs translation, scoring
 and audio, then restores history from a successful run. If no retained artifact
 is available, a new series starts. Only aggregate summaries and history are
 uploaded. Raw local reports contain text and local paths. Use public test inputs.
+
+## Three-way decoding check
+
+Use one dedicated GPU, the [registered MTP target](models.json) and a local
+[DFlash2 drafter](../../recipes/qwen38/dflash2/README.md). Set MODEL and DRAFTER
+to their directories. The coding pass uses the existing Codex cart and intervals
+fixtures in a single turn. It requires aiohttp and Linux bubblewrap with user
+namespaces enabled. The grader runs generated files only inside the recipe's
+isolated test environment. Check that the sandbox works before interpreting
+failures. This optional diagnostic runs separately from scheduled parity jobs.
+
+```bash
+set -e
+export CUDA_VISIBLE_DEVICES=0 EOLE_TORCH_COMPILE=0 OMP_NUM_THREADS=4
+for task in translation code; do
+  inputs=(--prompts recipes/wmt17/smoke/test.en --references recipes/wmt17/smoke/test.de --limit 80)
+  if [[ $task == code ]]; then inputs=(--code --limit 256 --stream-metrics); fi
+  for mode in greedy mtp dflash2; do
+    extra=()
+    if [[ $mode == dflash2 ]]; then extra=(--drafter "$DRAFTER"); fi
+    python -m benchmarks.parity.trace --model "$MODEL" --mode "$mode" --repeats 2 \
+      "${inputs[@]}" "${extra[@]}" --output "$task-$mode.json"
+    if [[ $mode != greedy ]]; then
+      python -m benchmarks.parity.compare trace "$task-greedy.json" "$task-$mode.json"
+    fi
+  done
+done
+```
+
+Check task regressions and first differing decisions before interpreting speed.
+Each trace records the checkpoint hashes. DFlash2 uses the configured block
+size minus one proposals. Timed passes must reproduce the captured text.
+Peak allocated CUDA memory includes weights and excludes the separate streaming
+pass. Stream medians cover the first nonblank chunk and the generation rate
+between first and last token. The code check grades the captured output.

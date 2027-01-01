@@ -196,3 +196,30 @@ def test_wrong_weights_fail_before_launch(tmp_path, monkeypatch):
     monkeypatch.setattr("subprocess.run", lambda *a, **k: pytest.fail("launched with wrong weights"))
     with pytest.raises(ValueError, match="differ from registry"):
         run_task("translation", REGISTRY["translation"], dict(model=tmp_path), tmp_path)
+
+
+def test_dflash_comparison_requires_identity_and_reports_task_regression():
+    left, right = trace([1]), trace([1])
+    right.update(mode="dflash2", draft=7)
+    right["results"][0].update(drafted=7, accepted=4)
+    with pytest.raises(ValueError, match="identity"):
+        compare_trace(left, right)
+    left.update(code={"cart": True}, tokens_s=10)
+    right.update(drafter={"config.json": "a"}, code={"cart": False}, tokens_s=20)
+    result = compare_trace(left, right)
+    assert result["regressions"] == ["cart"]
+    assert result["speedup"] == 2
+    assert result["acceptance"] == pytest.approx(4 / 7)
+
+
+def test_code_grading_restores_lines(monkeypatch):
+    pytest.importorskip("aiohttp")
+    from recipes.codex import benchmark
+    from benchmarks.parity.trace import grade_code
+
+    def grade(root, task, log):
+        return (root / f"{task}.py").read_text() == "def f():\n    return 3"
+
+    monkeypatch.setattr(benchmark, "grade", grade)
+    rows = [{"text": "```python｟newline｠def f():｟newline｠    return 3｟newline｠```"} for _ in benchmark.TASKS]
+    assert all(grade_code(rows).values())
