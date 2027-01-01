@@ -161,10 +161,39 @@ print(doc.segments[0].quality_score)
 The Python and browser workflows share a parser. JSON keys and numbers,
 paragraph separators and subtitle timing lines stay outside generation.
 Supported formats are `text`, `markdown`, `json`, `srt` and `vtt`. Markdown
-formatting relies on model instructions. Split documents above 200 segments.
+formatting relies on model instructions. The browser retains its 200-segment limit.
 Check the returned text before publishing. Empty translations, changed
 recognized placeholders or tags, and reaching the output limit raise an
 error. For a length error, split long passages or increase `max_tokens`.
+
+### Resume long documents
+
+Python processes up to 200 segments per call to the engine by default. Change
+`chunk_size` to control how often the pipeline saves progress. The pipeline's
+`batch_size` still controls inference batches inside each chunk.
+
+```python
+from pathlib import Path
+
+source = Path("talk.vtt").read_bytes().decode("utf-8")
+doc = pipeline.translate_document(
+    source, format="vtt", target_lang="French", chunk_size=100,
+    checkpoint_dir="talk-french-progress",
+    on_progress=lambda done, total: print(f"{done}/{total}"),
+)
+Path("talk.fr.vtt").write_bytes(doc.translation.encode("utf-8"))
+```
+
+The same three options work with `translate_subtitles` for timestamped transcripts.
+After interruption, repeat the call with the original input and settings.
+Progress includes restored segments. Each successful chunk is saved before the
+callback runs. If generation fails, only unfinished chunks need translation.
+The source and final results still reside in memory.
+
+Use a separate private directory per job and one writer. Files contain source
+and translated text. Keep them only as long as needed. The pipeline checks the
+input, options and model path. Use a fresh directory after changing weights
+or tokenizer files in place. Without `checkpoint_dir` no progress files are written.
 
 ## Start on CPU
 

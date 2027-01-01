@@ -23,7 +23,7 @@ class Segment:
 class Document:
     """Keep separators, JSON keys and subtitle metadata outside model generation."""
 
-    def __init__(self, text, format):
+    def __init__(self, text, format, *, max_segments=200):
         self.text = text
         self.segments = []
         self.format = format
@@ -35,8 +35,8 @@ class Document:
             self._parse_text()
         if not self.segments:
             raise ValueError("There is no translatable text")
-        if len(self.segments) > 200:
-            raise ValueError("This document exceeds 200 segments; split it into smaller files")
+        if max_segments is not None and len(self.segments) > max_segments:
+            raise ValueError(f"This document exceeds {max_segments} segments; split it into smaller files")
         self.outputs = {}
 
     @staticmethod

@@ -1,9 +1,12 @@
 """Translate one Eole timestamped transcription without regenerating cue times."""
 
+from collections.abc import Callable
+from pathlib import Path
 from decimal import Decimal, ROUND_HALF_UP
 from html import escape
 from typing import Literal
 
+from .document_batches import translate_batches
 from .translation import TranslationPipeline
 
 
@@ -31,6 +34,9 @@ def translate_subtitles(
     source_lang: str = "auto",
     target_lang: str | None = None,
     glossary: dict[str, str] | None = None,
+    chunk_size: int = 200,
+    on_progress: Callable[[int, int], None] | None = None,
+    checkpoint_dir: str | Path | None = None,
 ) -> str:
     """Use one cue per segment from a single --timestamps both or segment record.
 
@@ -55,7 +61,16 @@ def translate_subtitles(
         previous_end = end
         times.append(f"{_timestamp(start, separator)} --> {_timestamp(end, separator)}")
         sources.append(segment["text"].strip())
-    results = pipeline.translate_batch(sources, source_lang=source_lang, target_lang=target_lang, glossary=glossary)
+    results = translate_batches(
+        sources,
+        lambda batch: pipeline.translate_batch(
+            batch, source_lang=source_lang, target_lang=target_lang, glossary=glossary
+        ),
+        chunk_size=chunk_size,
+        on_progress=on_progress,
+        checkpoint_dir=checkpoint_dir,
+        identity=lambda: [sources, times, format, source_lang, target_lang, glossary, pipeline._document_config()],
+    )
     cues = ["WEBVTT"] if format == "vtt" else []
     for i, (time_range, result) in enumerate(zip(times, results, strict=True), 1):
         # Keep plain text from injecting cue separators, arrows or markup.
