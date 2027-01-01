@@ -32,7 +32,26 @@ def fingerprint(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
-def settings(config, indexed=False):
+def _model_settings_075(model):
+    # Only omit newly introduced fields when they preserve 0.7.5 semantics.
+    encoder = model.get("encoder") or {}
+    decoder = model.get("decoder") or {}
+    for section in (model, encoder, decoder):
+        if section.get("attention_softcap") is None:
+            section.pop("attention_softcap", None)
+    if encoder.get("layer_types") is None:
+        encoder.pop("layer_types", None)
+    if encoder.get("centered_window") is False:
+        encoder.pop("centered_window")
+    for key in ("cross_attention_hidden_size", "final_logit_softcap"):
+        if decoder.get(key) is None:
+            decoder.pop(key, None)
+    if decoder.get("merged_attention") is False:
+        decoder.pop("merged_attention")
+    return model
+
+
+def settings(config, indexed=False, *, legacy_075=False):
     # Output and launch choices may change across an otherwise identical run.
     excluded = {
         "train_from",
@@ -48,10 +67,11 @@ def settings(config, indexed=False):
         excluded.add("indexed_dataset")
     if config.training.decay_method == "cosine":
         excluded.remove("train_steps")
+    model = config.model.model_dump()
     return fingerprint(
         dict(
             training=config.training.model_dump(exclude=excluded),
-            model=config.model.model_dump(),
+            model=_model_settings_075(model) if legacy_075 else model,
             seed=config.seed,
             transforms=config.transforms_configs.model_dump(),
         )
@@ -146,7 +166,7 @@ def configure_recovery(config, trainer, source):
         raise ValueError(f"Exact resume unavailable: {reason or state['unavailable']}")
     if state["step"] != optim.training_step - 1 or state["decay_step"] != optim._decay_step:
         raise ValueError("Recovery and optimizer steps disagree")
-    if state["settings"] != signature:
+    if state["settings"] != signature and state["settings"] != settings(config, indexed, legacy_075=True):
         raise ValueError("Exact resume requires unchanged training, model and tokenizer settings")
     if running.rl_algorithm == "grpo":
         trainer.counters = state["grpo"]["counters"]

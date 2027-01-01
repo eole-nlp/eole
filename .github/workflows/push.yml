@@ -82,6 +82,25 @@ jobs:
       run: |
         "$RUNNER_TEMP/eole-minimal/bin/python" -m pip install pytest pytest-timeout
         "$RUNNER_TEMP/eole-minimal/bin/python" -m pytest tests/test_quickstart.py
+    - name: Fetch the 0.7.5 quickstart and checkpoint writer
+      uses: actions/checkout@v7
+      with:
+        ref: 2c6797ffbee7c90b4b77639af2fd41a20047a35e
+        path: previous-release
+        persist-credentials: false
+    - name: Compare translations and resume 0.7.5 training with the installed package
+      working-directory: previous-release
+      env:
+        CUDA_VISIBLE_DEVICES: ""
+        EOLE_TORCH_COMPILE: "0"
+        OMP_NUM_THREADS: "4"
+        HF_HUB_OFFLINE: "1"
+      run: |
+        python="$RUNNER_TEMP/eole-minimal/bin/python"
+        run="$(mktemp -d)"
+        script="$GITHUB_WORKSPACE/tests/check_api_upgrade.py"
+        PYTHONPATH="$PWD" "$python" "$script" prepare "$run"
+        "$python" -I "$script" verify "$run"
 
   build-docs:
     runs-on: ubuntu-latest

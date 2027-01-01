@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Upgrading from 0.7.5
+
+Use `from eole import TrainingPipeline, TranslationPipeline` for the public
+workflows. Import `translate_subtitles` and `TranslatedDocument` from `eole.api`.
+The CPU quickstart now checks that the installed package reproduces 0.7.5
+translations and resumes the saved optimizer at the next step. Exact resume
+recognizes the previous settings fingerprint when the new attention and
+logit options retain their neutral defaults. Changed training settings
+still require a compatible resume mode.
+
 ### Breaking Python import changes
 
 Update imports using the table below. All paths are relative to the `eole` package.
