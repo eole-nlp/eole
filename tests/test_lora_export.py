@@ -43,6 +43,16 @@ def export(tmp_path, monkeypatch):
 @pytest.mark.parametrize("action", ["merge", "concat"])
 def test_split_bias_and_relocation(export, tmp_path, action):
     base, adapter = Path(export.base_model), Path(export.lora_weights)
+    config = json.loads((adapter / "config.json").read_text())
+    config["training"]["update_vocab"] = True
+    config["training"]["reset_optim"] = "states"
+    config["src_vocab"] = "${MODEL_PATH}/vocab.txt"
+    (adapter / "config.json").write_text(json.dumps(config))
+    (adapter / "vocab.txt").write_text("the\n")
+    alignment = Path("alignment_tokenizer/tokenizer.json")
+    (adapter / alignment.parent).mkdir()
+    (adapter / alignment).write_text("alignment")
+    Path(export.output).mkdir()
     weights = load_file(base / "model.00.safetensors")
     weight, bias = PROJECTION + "weight", PROJECTION + "bias"
     save_file({bias: weights.pop(bias)}, base / "model.01.safetensors")
@@ -57,6 +67,11 @@ def test_split_bias_and_relocation(export, tmp_path, action):
     moved = Path(export.output).rename(tmp_path / "deployed")
     shutil.rmtree(adapter)
     shutil.rmtree(base)
+    metadata = json.loads((moved / "config.json").read_text())
+    assert metadata["training"].get("update_vocab", False) == (action == "concat")
+    assert metadata["src_vocab"] == "${MODEL_PATH}/vocab.txt"
+    assert (moved / "vocab.txt").read_text() == "the\n"
+    assert (moved / alignment).read_text() == "alignment"
     first, second = [load_file(path) for path in sorted(moved.glob("model.*.safetensors"))]
     assert set(second) == {bias} and bias not in first
     torch.testing.assert_close(second[bias], trained)
@@ -78,11 +93,13 @@ def test_split_bias_and_relocation(export, tmp_path, action):
         engine.terminate()
 
 
-def test_embedding_orientation_and_estimator(export):
-    key = "tgt_emb.embeddings."
-    save_file({key + "weight": torch.zeros(4, 3)}, Path(export.base_model) / "model.00.safetensors")
+@pytest.mark.parametrize("name", ["embeddings", "embed_positions", "pos_embed", "class_embedding"])
+def test_embedding_orientation_and_estimator(export, name):
+    key = f"encoder.{name}."
+    width = 3 if name == "embeddings" else 4
+    save_file({key + "weight": torch.zeros(4, width)}, Path(export.base_model) / "model.00.safetensors")
     a = torch.arange(8).reshape(2, 4).float()
-    b = torch.eye(3, 2)
+    b = torch.eye(width, 2)
     save_file(
         {key + "lora_A": a, key + "lora_B": b, "estimator.bias": torch.ones(1)},
         Path(export.lora_weights) / "model.00.safetensors",
@@ -142,3 +159,16 @@ def test_subword_files_with_same_name(export):
     for side in ("src", "tgt"):
         relative = settings[side + "_subword_model"].removeprefix("${MODEL_PATH}/")
         assert (output / relative).read_text() == side
+
+
+def test_symlink_output_rejected_before_loading(export):
+    output = Path(export.output)
+    target = output.with_name("empty")
+    target.mkdir()
+    try:
+        output.symlink_to(target, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(str(exc))
+    with pytest.raises(ValueError, match="symlink"):
+        LoraWeights.run(export)
+    assert output.is_symlink() and not any(target.iterdir())

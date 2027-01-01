@@ -1,6 +1,7 @@
 """Export an Eole base model with merged or trainable LoRA weights."""
 
 import json
+import os
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
@@ -17,12 +18,18 @@ from eole.utils.logging import init_logger, logger
 
 def _copy_tokenizers(config, output):
     """Relocate local tokenizer files expanded by get_metadata."""
+    if config.get("src_vocab"):
+        vocab = Path(config["src_vocab"])
+        if vocab.name == "vocab.txt" and vocab.is_file():
+            shutil.copyfile(vocab, output / "vocab.txt")
+            config["src_vocab"] = "${MODEL_PATH}/vocab.txt"
+
     copied = {}
     for settings in config.get("transforms_configs", {}).values():
         for field in ("path", "src_subword_model", "tgt_subword_model", "src_subword_vocab", "tgt_subword_vocab"):
             if not settings.get(field):
                 continue
-            source = Path(settings[field]).resolve(strict=True)
+            source = Path(settings[field]).absolute()
             if source not in copied:
                 target = (
                     output / "tokenizer.json"
@@ -33,6 +40,12 @@ def _copy_tokenizers(config, output):
                     target = output / "tokenizers" / str(len(copied)) / source.name
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, target)
+                if source.name == "tokenizer.json":
+                    alignment = source.parent / "alignment_tokenizer" / "tokenizer.json"
+                    if alignment.is_file():
+                        folder = target.parent / "alignment_tokenizer"
+                        folder.mkdir()
+                        shutil.copyfile(alignment, folder / "tokenizer.json")
                 copied[source] = "${MODEL_PATH}/" + target.relative_to(output).as_posix()
             settings[field] = copied[source]
 
@@ -73,7 +86,20 @@ def _export_weights(base, adapter, training, merge, output):
             weight = weights[key]
             if a.ndim != 2 or b.ndim != 2 or a.size(0) != training.lora_rank or b.size(1) != training.lora_rank:
                 raise ValueError(f"Invalid LoRA rank for {module}")
-            embedding = module.endswith(("embeddings", ".pe", ".relative_attention_bias"))
+            # Square tables require the module name to determine orientation.
+            embedding = module.rsplit(".", 1)[-1] in {
+                "embeddings",
+                "position_embeddings",
+                "token_type_embeddings",
+                "relative_positions_embeddings",
+                "pe",
+                "relative_attention_bias",
+                "embed_positions",
+                "pos_embed",
+                "class_embedding",
+                "predecessor_codebook",
+                "successor_codebook",
+            }
             shape = (a.size(1), b.size(0)) if embedding else (b.size(0), a.size(1))
             if weight.shape != shape:
                 raise ValueError(f"LoRA shape mismatch for {key}")
@@ -123,6 +149,8 @@ class LoraWeights(BaseBin):
         init_logger()
         base = Path(args.base_model)
         destination = Path(args.output)
+        if destination.is_symlink():
+            raise ValueError(f"Output directory cannot be a symlink: {destination}")
         if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
             raise ValueError(f"Expected a new or empty output directory: {destination}")
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -134,6 +162,7 @@ class LoraWeights(BaseBin):
         if merge:
             config.training.lora_layers = []
             config.training.lora_embedding = False
+            config.training.update_vocab = False
             config.training.train_from = None
             config.training.quant_type = ""
         metadata = recursive_model_fields_set(config)
@@ -152,4 +181,7 @@ class LoraWeights(BaseBin):
                 torch.save(checkpoint["optim"], output / "optimizer.pt")
             for name, data in (("vocab", checkpoint["vocab"]), ("config", metadata)):
                 (output / f"{name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            # Windows cannot rename over an existing empty directory.
+            if os.name == "nt" and destination.exists():
+                destination.rmdir()
             output.rename(destination)
