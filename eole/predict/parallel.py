@@ -107,6 +107,11 @@ class ParallelInference:
                     except OSError as exc:
                         raise RuntimeError(f"Inference worker rank {rank} disconnected") from exc
                 replies = self._receive()
+                if command == Command.INFER_LIST and settings and settings.get("collect_usage"):
+                    replies, usage = zip(*replies)
+                    self.generation_usage = (
+                        merge_rows(usage, len(source)) if self.data_parallel else usage[self.ranks.index(0)]
+                    )
                 return self._combine(command, source, replies)
             except BaseException:
                 # A peer may still be in a collective or have an unread response.
@@ -215,7 +220,10 @@ class InferenceWorker:
         if not scoring and command not in (Command.INFER_LIST, Command.INFER_FILE):
             raise RuntimeError(f"Unknown inference command: {command}")
         if isinstance(source, list) and not source:
-            return ([] if scoring else ([], [], [])), False
+            reply = ([] if scoring else ([], [], [])), False
+            if command == Command.INFER_LIST and settings and settings.get("collect_usage"):
+                return reply, []
+            return reply
         infer_iter = build_dynamic_dataset_iter(
             self.config,
             self.transforms,
@@ -236,7 +244,10 @@ class InferenceWorker:
                 self.config.attn_debug,
                 self.config.align_debug,
             )
-            return result, getattr(self.predictor, "output_limit_reached", False)
+            reply = result, getattr(self.predictor, "output_limit_reached", False)
+            if command == Command.INFER_LIST and settings and settings.get("collect_usage"):
+                return reply, self.predictor.generation_usage
+            return reply
 
 
 def spawned_infer(config, device_id: int, connection):

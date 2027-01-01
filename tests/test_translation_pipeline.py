@@ -107,7 +107,7 @@ def test_refuse_incomplete_outputs_before_scoring(engine):
 
 
 def test_pinned_converted_model(engine):
-    with patch("eole.api.translation.resolve_preconverted_eole_hf_repo", return_value=str(CHECKPOINT)) as resolve:
+    with patch("eole.api.execution.resolve_preconverted_eole_hf_repo", return_value=str(CHECKPOINT)) as resolve:
         with TranslationPipeline("org/converted", revision="a" * 40):
             resolve.assert_called_once_with("org/converted", revision="a" * 40)
         with pytest.raises(ValueError, match="revision"):

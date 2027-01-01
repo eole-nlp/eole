@@ -210,6 +210,7 @@ class Inference(object):
     def _init_decoding_settings(self, config):
         """Copy the decoding knobs the predict loop reads on every step."""
         self.n_best = config.n_best
+        self.collect_usage = False
         self.max_length = config.max_length
         self.max_length_ratio = config.max_length_ratio
         self.context_length = config.context_length
@@ -483,6 +484,7 @@ class Inference(object):
         self.decode_timings = []
 
         self.output_limit_reached = False
+        self.generation_usage = []
         src_tokens = 0
 
         # The iterator assigns indices before length sorting, restarting at
@@ -585,6 +587,9 @@ class Inference(object):
         result = _BucketResult([], [], [], 0, 0, 0, 0, 0)
         bucket_predictions = sorted(bucket_predictions, key=lambda x: x.ind_in_bucket)
         for trans in bucket_predictions:
+            if getattr(self, "collect_usage", False):
+                count = len(trans.pred_sents[0])
+                self.generation_usage.append((int(trans.srclen), count, count >= self.max_length))
             result.scores += [trans.pred_scores[: self.n_best]]
             if len(trans.pred_scores) > 0:
                 result.score += trans.pred_scores[0]

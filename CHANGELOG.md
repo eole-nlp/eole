@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+Added [Python pipelines](recipes/python-pipelines.md) for transcription, text generation and standalone translation scoring.
+
 ### Breaking Python import changes
 
 Update imports using the table below. All paths are relative to the `eole` package.

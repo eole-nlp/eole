@@ -7,14 +7,12 @@ import os
 from pathlib import Path
 from typing import Literal
 
-import torch
 
 from eole.api.document_batches import translate_batches
-from eole.api.execution import local_gpu_ranks
+from eole.api.execution import InferencePipeline, _checkpoint, inference_ranks
 from eole.config.run import PredictConfig, RerankingConfig
 from eole.constants import DefaultTokens
 from eole.predict.engine import InferenceEnginePY
-from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf_repo
 from eole.predict import GeneratorLM, Translator, get_infer_class
 from eole.predict.rerank import TranslationCandidate, build_qe, rank_candidates
 from eole.predict.translation_utils import TranslationRequest, check_placeholders, translation_prompt
@@ -42,23 +40,7 @@ class TranslatedDocument:
     segments: tuple[TranslationResult, ...]
 
 
-def _checkpoint(model, revision):
-    path = os.path.expanduser(os.fspath(model))
-    if not path.strip():
-        raise ValueError("model must be a nonempty checkpoint path or repository ID")
-    if is_hf_model_id(path):
-        resolved = resolve_preconverted_eole_hf_repo(path, revision=revision)
-        if not resolved:
-            raise ValueError(f"Cannot resolve {path} as a converted Eole checkpoint")
-        path = resolved
-    elif revision:
-        raise ValueError("revision requires a Hugging Face repository ID")
-    if not (Path(path) / "config.json").is_file() or not (Path(path) / "vocab.json").is_file():
-        raise ValueError(f"Expected a converted Eole checkpoint at {path}")
-    return str(path)
-
-
-class TranslationPipeline:
+class TranslationPipeline(InferencePipeline):
     """Reuse a single translation engine across calls. Use one caller at a time.
 
     Decoder-only checkpoints use their chat template and require a target language.
@@ -89,16 +71,8 @@ class TranslationPipeline:
         quality_device: Literal["cpu", "cuda"] | None = None,
         metric: str = "EOLE-COMET-KIWI",
     ):
-        if device is not None and devices is not None:
-            raise ValueError("Specify either device or devices")
-        if device not in (None, "cpu", "cuda"):
-            raise ValueError("device must be 'cpu' or 'cuda'")
         if any(type(n) is not int or n < 1 for n in (batch_size, beam_size, max_tokens)):
             raise ValueError("batch_size, beam_size and max_tokens must be positive integers")
-        if parallel_mode not in ("data_parallel", "tensor_parallel"):
-            raise ValueError("parallel_mode must be data_parallel or tensor_parallel")
-        if type(master_port) is not int or not 1 <= master_port <= 65535:
-            raise ValueError("master_port must be between 1 and 65535")
         if n_best is None:
             n_best = beam_size if rerank else 1
         if type(n_best) is not int or not 1 <= n_best <= beam_size:
@@ -109,18 +83,11 @@ class TranslationPipeline:
             raise ValueError("Set rerank=True to select from multiple candidates or change quality_weight")
         self._keep_quality_model = keep_quality_model
         self._scorer = None
-        ranks = local_gpu_ranks(devices) if devices is not None else ([0] if device == "cuda" else [])
-        if parallel_mode == "tensor_parallel" and len(ranks) < 2:
-            raise ValueError("tensor_parallel requires at least two visible GPUs")
         if quality_device not in (None, "cpu", "cuda"):
             raise ValueError("quality_device must be 'cpu' or 'cuda'")
         if quality_device is not None and quality_model is None:
             raise ValueError("quality_device requires quality_model")
-        required = max(len(ranks), int(quality_device == "cuda"))
-        if required and torch.cuda.device_count() < required:
-            raise ValueError(f"Translation requires {required} visible CUDA device(s)")
-        if len(ranks) > 1 and (not torch.distributed.is_available() or not torch.distributed.is_nccl_available()):
-            raise ValueError("Multi-GPU translation requires PyTorch with NCCL")
+        ranks = inference_ranks(device, devices, parallel_mode, master_port, quality_device)
         device = "cuda" if ranks else "cpu"
         self._quality = None
         if quality_model is not None:
@@ -161,14 +128,6 @@ class TranslationPipeline:
         self._instruction = kind is GeneratorLM
         self._engine = InferenceEnginePY(self._config)
 
-    def __enter__(self):
-        if self._engine is None:
-            raise RuntimeError("TranslationPipeline is closed")
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-
     def release_quality_model(self):
         """Drop the cached scorer and its weights without closing translation."""
         self._scorer = None
@@ -184,9 +143,7 @@ class TranslationPipeline:
     def close(self):
         """Stop the engine and release its model references."""
         self.release_quality_model()
-        if self._engine is not None:
-            engine, self._engine = self._engine, None
-            engine.terminate(release_weights=True)
+        super().close()
 
     def translate(self, text: str, **options) -> TranslationResult:
         """Translate one segment with the same options as translate_batch."""
