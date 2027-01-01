@@ -4,6 +4,13 @@ from dataclasses import dataclass
 import json
 import re
 
+_CUE_TIME = r"(?:(\d{2,}):)?([0-5]\d):([0-5]\d)[.,](\d{3})"
+_CUE_RANGE = re.compile(rf"{_CUE_TIME}\s+-->\s+{_CUE_TIME}(?:\s+.*)?")
+
+
+def _milliseconds(hours, minutes, seconds, millis):
+    return ((int(hours or 0) * 60 + int(minutes)) * 60 + int(seconds)) * 1000 + int(millis)
+
 
 @dataclass
 class Segment:
@@ -49,18 +56,22 @@ class Document:
     def _parse_subtitles(self):
         """Keep the timing lines and cue numbers out of the model generation."""
         text = self.text
-        if self.format == "vtt" and not text.lstrip("\ufeff").startswith("WEBVTT"):
+        if self.format == "vtt" and not re.match(r"^\ufeff?WEBVTT(?:\s|$)", text):
             raise ValueError("A WebVTT file must start with WEBVTT")
         for block in re.finditer(r"[^\r\n]+(?:\r?\n(?!\r?\n)[^\r\n]+)*", text):
             lines = list(re.finditer(r"[^\r\n]+", block.group()))
-            if self.format == "vtt" and re.match(r"^(?:WEBVTT|NOTE|STYLE|REGION)(?:\s|$)", lines[0].group()):
+            if self.format == "vtt" and re.match(r"^(?:\ufeff?WEBVTT|NOTE|STYLE|REGION)(?:\s|$)", lines[0].group()):
                 continue
             times = [i for i, line in enumerate(lines) if "-->" in line.group()]
             if not times:
                 raise ValueError("A subtitle cue is missing its timestamp")
             i = times[0]
-            if not re.match(r"(?:\d{2}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s+", lines[i].group()):
+            timing = _CUE_RANGE.fullmatch(lines[i].group())
+            if not timing:
                 raise ValueError("Invalid subtitle timestamp")
+            fields = timing.groups()
+            if _milliseconds(*fields[4:]) <= _milliseconds(*fields[:4]):
+                raise ValueError("Subtitle end must be after start")
             if i + 1 < len(lines):
                 start = block.start() + lines[i + 1].start()
                 end = block.start() + lines[-1].end()

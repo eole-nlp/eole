@@ -163,3 +163,21 @@ def test_close_releases_cyclic_weights_before_reloading():
         with TranslationPipeline(CHECKPOINT):
             pass
     assert layer() is None
+
+
+def test_bom_vtt_preserves_cue_settings_and_overlaps(engine):
+    source = "\ufeffWEBVTT\r\n\r\ncue1\r\n00:01.000 --> 00:03.000 align:start\r\nOne\r\n\r\n00:02.500 --> 00:04.000\r\nTwo\r\n"
+    with TranslationPipeline(CHECKPOINT) as pipeline:
+        engine.infer_list.return_value = (None, None, [["Un"], ["Deux"]])
+        result = pipeline.translate_document(source, format="vtt")
+        assert result.translation == source.replace("One", "Un").replace("Two", "Deux")
+
+
+@pytest.mark.parametrize(
+    "end", ["00:00:01,999", "00:00:02,000", "00:60:00,000", "00:00:60,000", "bad", "00:00:03,000x"]
+)
+def test_invalid_subtitle_rejected_before_inference(engine, end):
+    with TranslationPipeline(CHECKPOINT) as pipeline:
+        with pytest.raises(ValueError, match="timestamp|after start"):
+            pipeline.translate_document(f"1\n00:00:02,000 --> {end}\nHello\n", format="srt")
+        engine.infer_list.assert_not_called()
