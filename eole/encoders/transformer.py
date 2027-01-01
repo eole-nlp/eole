@@ -144,7 +144,17 @@ class TransformerEncoder(EncoderBase):
     def __init__(self, encoder_config, running_config=None):
         super().__init__()
 
+        self.layer_types = getattr(encoder_config, "layer_types", None)
+        window = getattr(encoder_config, "sliding_window", 0)
+        # T5Gemma 2 specifies a total width, T5Gemma specifies a radius.
+        if getattr(encoder_config, "centered_window", False):
+            self.left_window, self.right_window = (window - 1) // 2, window // 2
+        else:
+            self.left_window = self.right_window = window
         self.rope = build_rope(encoder_config)
+        self.rope_local = None
+        if self.layer_types and getattr(encoder_config.rope_config, "interleave_local", 0):
+            self.rope_local = build_rope(encoder_config, variant="local")
         self.transformer_layers = nn.ModuleList(
             [TransformerEncoderLayer(encoder_config, running_config) for _ in range(encoder_config.layers)]
         )
@@ -189,8 +199,15 @@ class TransformerEncoder(EncoderBase):
         attn_mask = ~pad_mask
 
         hidden_states = [emb] if return_hidden_states else None
-        for layer in self.transformer_layers:
-            emb = layer(emb, attn_mask, position_embeddings=position_embeddings)
+        local_mask = attn_mask
+        if self.layer_types and self.right_window and emb.size(1) > self.left_window + 1:
+            positions = torch.arange(emb.size(1), device=emb.device)
+            distance = positions[:, None] - positions
+            local_mask = attn_mask & (distance <= self.left_window) & (distance >= -self.right_window)
+        for index, layer in enumerate(self.transformer_layers):
+            local = self.layer_types and self.layer_types[index] == "sliding_attention"
+            positions = self.rope_local.cos_sin[: emb.size(1)] if local and self.rope_local else position_embeddings
+            emb = layer(emb, local_mask if local else attn_mask, position_embeddings=positions)
             if hidden_states is not None:
                 hidden_states.append(emb)
 

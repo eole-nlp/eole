@@ -393,6 +393,14 @@ class TransformerConfig(Config):
 
 # could eole.encoders.TransformerEncoder class inherit from this? (it seems not unfortunately)
 class TransformerEncoderConfig(TransformerConfig, EncoderConfig):
+    layer_types: list[Literal["sliding_attention", "full_attention"]] | None = Field(
+        default=None,
+        description="Attention pattern for each encoder layer in order, using sliding_attention or full_attention.",
+    )
+    centered_window: bool = Field(
+        default=False,
+        description="Use sliding_window as the full centered window width. The default uses it as a radius.",
+    )
     encoder_type: Literal["transformer"] = Field(
         default="transformer",
         description="Encoder layer type. Pins this config to the ``transformer`` encoder.",
@@ -405,6 +413,12 @@ class TransformerEncoderConfig(TransformerConfig, EncoderConfig):
         default=True,
         description="Apply final encoder LayerNorm after all layers.",
     )
+
+    @model_validator(mode="after")
+    def _validate_encoder_layer_types(self):
+        if self.layer_types is not None and len(self.layer_types) != self.layers:
+            raise ValueError("layer_types must contain one entry per encoder layer")
+        return self
 
 
 class DSparkConfig(Config):
@@ -518,6 +532,14 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
         default="causal",
         description="TransformerDecoder LM type (causal = classic, or prefix LM https://arxiv.org/pdf/2308.06912)",
     )
+    merged_attention: bool = Field(
+        default=False,
+        description="Attend to decoder and encoder keys together using shared projections and a single softmax.",
+    )
+    cross_attention_hidden_size: int | None = Field(
+        default=None,
+        description="Encoder width for cross-attention keys and values. Defaults to the decoder hidden size.",
+    )
     final_logit_softcap: float | None = Field(
         default=None,
         gt=0,
@@ -602,6 +624,11 @@ class TransformerDecoderConfig(TransformerConfig, DecoderConfig):
                 raise ValueError(f"ngram_embedding layer indices must be unique, got {layers}")
             if min(layers) < 0 or max(layers) >= self.layers:
                 raise ValueError(f"ngram_embedding layer indices must be in [0, {self.layers}), got {layers}")
+        if self.merged_attention:
+            if self.cross_attention_hidden_size not in (None, self.hidden_size):
+                raise ValueError("merged_attention requires cross_attention_hidden_size to match decoder hidden_size")
+            if self.indexed_attention is not None:
+                raise ValueError("merged_attention is incompatible with indexed_attention")
         if self.indexed_attention is not None:
             attention = self.indexed_attention
             if attention.token_budget < attention.group_size:
@@ -1082,6 +1109,7 @@ class BaseModelConfig(Config):
             and self.decoder is not None
             and self.encoder.data_type == "text"
             and self.encoder.hidden_size != self.decoder.hidden_size
+            and getattr(self.decoder, "cross_attention_hidden_size", None) != self.encoder.hidden_size
         ):
             raise ValueError("The encoder and decoder must have the same hidden size for seq2seq models.")
 

@@ -835,6 +835,69 @@ MODEL_OVERRIDES["Gemma4ForConditionalGeneration"] = {
     "config_from_hf": _gemma4_multimodal_config_from_hf,
 }
 
+_T5GEMMA_LAYER = {
+    **BASE_KEY_MAP["decoder"],
+    ".input_layernorm.": ".pre_self_attn_layernorm.",
+    ".post_attention_layernorm.": ".post_self_attn_layernorm.",
+    ".pre_feedforward_layernorm.": ".pre_feedforward_layernorm.",
+    ".post_feedforward_layernorm.": ".post_feedforward_layernorm.",
+}
+
+MODEL_OVERRIDES["T5GemmaForConditionalGeneration"] = {
+    "encoder_layer_prefix": "model.encoder.layers.",
+    "decoder_layer_prefix": "model.decoder.layers.",
+    "src_emb.embeddings.weight": "model.encoder.embed_tokens.weight",
+    "tgt_emb.embeddings.weight": "model.decoder.embed_tokens.weight",
+    "encoder.layer_norm.weight": "model.encoder.norm.weight",
+    "decoder.layer_norm.weight": "model.decoder.norm.weight",
+    "generator.weight": "lm_head.out_proj.weight",
+    "encoder": _T5GEMMA_LAYER,
+    "decoder": {
+        **_T5GEMMA_LAYER,
+        ".precontext_layernorm.": ".pre_cross_attn_layernorm.",
+        ".postcontext_layernorm.": ".post_cross_attn_layernorm.",
+        ".context_attn.linear_query.": ".cross_attn.q_proj.",
+        ".context_attn.linear_keys.": ".cross_attn.k_proj.",
+        ".context_attn.linear_values.": ".cross_attn.v_proj.",
+        ".context_attn.final_linear.": ".cross_attn.o_proj.",
+    },
+}
+
+_T5GEMMA2_LAYER = {
+    **_T5GEMMA_LAYER,
+    ".self_attn.q_norm.": ".self_attn.q_norm.",
+    ".self_attn.k_norm.": ".self_attn.k_norm.",
+}
+
+
+def _resolve_t5gemma2_keys(mappings, keys):
+    # Transformers moved the text encoder under text_model after the original release.
+    if "model.encoder.text_model.norm.weight" not in keys:
+        return mappings
+    return {
+        name: value.replace("model.encoder.", "model.encoder.text_model.") if isinstance(value, str) else value
+        for name, value in mappings.items()
+    }
+
+
+MODEL_OVERRIDES["T5Gemma2ForConditionalGeneration"] = {
+    "resolve_keys": _resolve_t5gemma2_keys,
+    "encoder_layer_prefix": "model.encoder.layers.",
+    "decoder_layer_prefix": "model.decoder.layers.",
+    "src_emb.embeddings.weight": "model.encoder.embed_tokens.weight",
+    "tgt_emb.embeddings.weight": "model.encoder.embed_tokens.weight",
+    "encoder.layer_norm.weight": "model.encoder.norm.weight",
+    "decoder.layer_norm.weight": "model.decoder.norm.weight",
+    "encoder": _T5GEMMA2_LAYER,
+    "decoder": _T5GEMMA2_LAYER,
+    "unsupported_weight_prefixes": {
+        "model.encoder.vision_tower.": "vision tower",
+        "model.encoder.multi_modal_projector.": "image projector",
+        "model.encoder.embed_tokens.eoi_embedding": "image boundary embedding",
+        "model.encoder.text_model.embed_tokens.eoi_embedding": "image boundary embedding",
+    },
+}
+
 MODEL_OVERRIDES["M2M100ForConditionalGeneration"] = {
     "decoder_layer_prefix": "model.decoder.layers.",
     "src_emb.embeddings.weight": "model.encoder.embed_tokens.weight",
@@ -2084,6 +2147,8 @@ LN_TABLE = defaultdict(
         "XLMRobertaXLForMaskedLM": "standard",
         "Gemma2ForCausalLM": "gemma-rms",
         "Gemma3ForCausalLM": "gemma-rms",
+        "T5GemmaForConditionalGeneration": "gemma-rms",
+        "T5Gemma2ForConditionalGeneration": "gemma-rms",
         "M2M100ForConditionalGeneration": "standard",
         "WhisperForConditionalGeneration": "standard",
         "Wav2Vec2ForCTC": "standard",
@@ -2110,6 +2175,8 @@ ACT_TABLE = defaultdict(
         "Gemma3ForConditionalGeneration": "gated-gelu-tanh",
         "Gemma4ForCausalLM": "gated-gelu-tanh",
         "Gemma4ForConditionalGeneration": "gated-gelu-tanh",
+        "T5GemmaForConditionalGeneration": "gated-gelu-tanh",
+        "T5Gemma2ForConditionalGeneration": "gated-gelu-tanh",
         "M2M100ForConditionalGeneration": "relu",
         "WhisperForConditionalGeneration": "gelu",
         "Wav2Vec2ForCTC": "gelu",
@@ -2126,6 +2193,8 @@ ARCH_TABLE = defaultdict(
         "Mistral3ForConditionalGeneration": VisionTransformerLMModelConfig,
         "Gemma3ForConditionalGeneration": VisionTransformerLMModelConfig,
         "Gemma4ForConditionalGeneration": VisionTransformerLMModelConfig,
+        "T5GemmaForConditionalGeneration": TransformerModelConfig,
+        "T5Gemma2ForConditionalGeneration": TransformerModelConfig,
         "M2M100ForConditionalGeneration": TransformerModelConfig,
         "WhisperForConditionalGeneration": WhisperModelConfig,
         "Wav2Vec2ForCTC": Wav2Vec2ModelConfig,

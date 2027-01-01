@@ -72,7 +72,7 @@ class MultiHeadedAttention(torch.nn.Module):
         is_decoder: bool, true if called by the Decoder layers
     """
 
-    def __init__(self, model_config, running_config=None, is_decoder: bool = True) -> None:
+    def __init__(self, model_config, running_config=None, is_decoder: bool = True, kv_size=None) -> None:
         super(MultiHeadedAttention, self).__init__()
         self.model_config = model_config
         self.fused_kvq = False
@@ -91,13 +91,13 @@ class MultiHeadedAttention(torch.nn.Module):
         ) % self.parallel_gpu == 0, "Model dimension must be divisible by the number of partitions"
         self.linear_keys = skip_init(
             nn.Linear,
-            in_features=model_config.hidden_size,
+            in_features=kv_size or model_config.hidden_size,
             out_features=self.dim_per_head * self.heads_kv // self.parallel_gpu,
             bias=model_config.add_key_bias if model_config.add_key_bias is not None else model_config.add_qkvbias,
         )
         self.linear_values = skip_init(
             nn.Linear,
-            in_features=model_config.hidden_size,
+            in_features=kv_size or model_config.hidden_size,
             out_features=self.dim_per_head * self.heads_kv // self.parallel_gpu,
             bias=model_config.add_qkvbias,
         )
@@ -166,7 +166,9 @@ class MultiHeadedAttention(torch.nn.Module):
             self.alibi = AlibiPositionalBias(self.heads)
 
         self.maybe_ckpt = checkpoint if "mha" in getattr(running_config, "use_ckpting", []) else lambda f, x: f(x)
-        if getattr(running_config, "self_attn_backend", "") == "flash":
+        if getattr(running_config, "self_attn_backend", "") == "flash" and not getattr(
+            model_config, "merged_attention", False
+        ):
             from eole.ops import _FLASH_ATTN_AVAILABLE, flash_attn_kvcache
 
             if _FLASH_ATTN_AVAILABLE:
@@ -249,6 +251,16 @@ class MultiHeadedAttention(torch.nn.Module):
         del self.linear_values
         del self.linear_query
         self.fused_kvq = True
+
+    def _prepare_source_kv(self, key, value):
+        """Source states receive no RoPE, so only pre-RoPE key normalization applies."""
+        key = bld_to_blhd(key, self.dim_per_head)
+        value = bld_to_blhd(value, self.dim_per_head)
+        if hasattr(self, "k_norm") and not self.qk_norm_post_rope:
+            key = self.k_norm(key)
+        if hasattr(self, "v_norm"):
+            value = self.v_norm(value)
+        return key, value
 
     def _prepare_inputs(
         self,
@@ -507,6 +519,7 @@ class SelfMHA(MultiHeadedAttention):
         self.position_encoding_type = model_config.position_encoding_type
         self.n_positions = model_config.n_positions
         super(SelfMHA, self).__init__(model_config, running_config, is_decoder)
+        self.source_kv = None
         self.indexer = None
         if getattr(model_config, "indexed_attention", None) is not None:
             from .indexed_attention import GroupedKeyIndexer
@@ -518,6 +531,15 @@ class SelfMHA(MultiHeadedAttention):
                 model_config.norm_eps,
                 self.rotary_interleave,
             )
+
+    def project_source(self, source):
+        """Merged attention shares K/V projections, but only target keys receive RoPE."""
+        if self.fused_kvq:
+            width = self.dim_per_head * self.heads_kv // self.parallel_gpu
+            key, value = self.linear_kvq(source)[..., : 2 * width].chunk(2, dim=-1)
+        else:
+            key, value = self.linear_keys(source), self.linear_values(source)
+        return self._prepare_source_kv(key, value)
 
     def _update_cache_w_inputs(
         self,
@@ -551,6 +573,8 @@ class SelfMHA(MultiHeadedAttention):
         cache_slice=None,
         pos_ids_2d=None,
         fixed_index_cache=False,
+        source=None,
+        source_mask=None,
     ) -> Tuple[Tensor, Tensor]:
 
         hidden = query
@@ -641,7 +665,17 @@ class SelfMHA(MultiHeadedAttention):
         elif attn_mask is not None:
             attn_mask = attn_mask[..., : key.size(1)]
 
-        return super()._compute_attention(
+        source_length = 0
+        if source is not None or self.source_kv is not None:
+            source_key, source_value = self.source_kv if self.source_kv is not None else self.project_source(source)
+            key = torch.cat((key, source_key), dim=1)
+            value = torch.cat((value, source_value), dim=1)
+            source_length = source_key.size(1)
+            shape = (query.size(0), 1, query.size(1), source_length)
+            visible = attn_mask.new_ones(shape) if source_mask is None else ~source_mask.expand(shape)
+            attn_mask = torch.cat((attn_mask.expand(*shape[:3], -1), visible), dim=-1)
+
+        output, weights = super()._compute_attention(
             key,
             value,
             query,
@@ -649,6 +683,9 @@ class SelfMHA(MultiHeadedAttention):
             return_attn=return_attn,
             cache_seqlens=cache_seqlens,
         )
+        if weights is not None and source_length:
+            weights = weights[..., -source_length:]
+        return output, weights
 
 
 class ContextMHA(MultiHeadedAttention):
@@ -659,17 +696,13 @@ class ContextMHA(MultiHeadedAttention):
     ) -> None:
         self.position_encoding_type = None
         self.n_positions = 0
-        super(ContextMHA, self).__init__(model_config, running_config, True)
+        super().__init__(model_config, running_config, True, getattr(model_config, "cross_attention_hidden_size", None))
 
     def _prefill_cache(self, enc_out: Tensor):
         # this is called once in Transformer Decoder _init_cache
         key = self.linear_keys(enc_out)
         value = self.linear_values(enc_out)
-        key = bld_to_blhd(key, self.dim_per_head)
-        value = bld_to_blhd(value, self.dim_per_head)
-        # Match _prepare_inputs, normalizing the memory just once before caching it.
-        self.kcache = self.k_norm(key) if hasattr(self, "k_norm") and not self.qk_norm_post_rope else key
-        self.vcache = self.v_norm(value) if hasattr(self, "v_norm") else value
+        self.kcache, self.vcache = self._prepare_source_kv(key, value)
 
     def _prepare_inputs_w_cache(self, query: Tensor) -> Tuple[Tensor, Tensor, Tensor]:
         query = bld_to_blhd(self.linear_query(query), self.dim_per_head)

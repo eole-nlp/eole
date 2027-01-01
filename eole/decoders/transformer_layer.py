@@ -100,13 +100,22 @@ class TransformerDecoderLayer(nn.Module):
                 attn_config,
                 running_config=running_config,
             )
-        if decoder_config.with_cross_attn:
+        self.merged_attention = getattr(decoder_config, "merged_attention", False)
+        if decoder_config.with_cross_attn and not self.merged_attention:
             self.precontext_layernorm = LayerNorm[decoder_config.layer_norm](
                 decoder_config.hidden_size, eps=decoder_config.norm_eps
             )
+            if self.ffn_layernorm:
+                self.postcontext_layernorm = LayerNorm[decoder_config.layer_norm](
+                    decoder_config.hidden_size, eps=decoder_config.norm_eps
+                )
             context_config = decoder_config
             if decoder_config.cross_attn_heads_kv is not None:
                 context_config = decoder_config.model_copy(update={"heads_kv": decoder_config.cross_attn_heads_kv})
+            if self.ffn_layernorm and layer_types and self.layer_type == "full_attention":
+                self.self_attn.window_size = (-1, -1)
+            elif self.ffn_layernorm and decoder_config.sliding_window:
+                self.self_attn.window_size = (decoder_config.sliding_window - 1, 0)
             self.context_attn = ContextMHA(context_config, running_config=running_config)
         else:
             self.context_attn = None
@@ -221,8 +230,19 @@ class TransformerDecoderLayer(nn.Module):
 
     def _forward_ffn_layernorm(self, layer_in, norm_layer_in, self_attn, attns, **kwargs):
         """Gemma style"""
-        kwargs.pop("return_attn", None)
         ff_in = layer_in + self.post_attention_layernorm(self_attn)
+        if self.context_attn is not None:
+            source = kwargs["enc_out"]
+            mask = kwargs.get("src_pad_mask")
+            context, attns = self.context_attn(
+                source,
+                source,
+                self.precontext_layernorm(ff_in),
+                attn_mask=None if mask is None else ~mask,
+                return_attn=kwargs.get("return_attn", False),
+                cache_seqlens=kwargs.get("cache_seqlens"),
+            )
+            ff_in = ff_in + self.dropout(self.postcontext_layernorm(context))
         ff_in2 = self.pre_feedforward_layernorm(ff_in)
         ff_in2 = self.mlp(ff_in2)
         layer_out = ff_in + self.post_feedforward_layernorm(ff_in2)
@@ -425,6 +445,11 @@ class TransformerDecoderLayer(nn.Module):
                 cache_seqlens=cache_seqlens,
                 cache_slice=cache_slice,
                 pos_ids_2d=pos_ids_2d,
+                **(
+                    {"source": kwargs.get("enc_out"), "source_mask": kwargs.get("src_pad_mask")}
+                    if self.merged_attention
+                    else {}
+                ),
                 **({"fixed_index_cache": True} if kwargs.get("fixed_index_cache") else {}),
             )
 
