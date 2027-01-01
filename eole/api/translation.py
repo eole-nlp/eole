@@ -1,6 +1,6 @@
 """Local translation using converted Eole text checkpoints."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 import math
 import os
@@ -9,6 +9,7 @@ from typing import Literal
 
 import torch
 
+from eole.api.document_batches import translate_batches
 from eole.api.execution import local_gpu_ranks
 from eole.config.run import PredictConfig, RerankingConfig
 from eole.constants import DefaultTokens
@@ -183,15 +184,51 @@ class TranslationPipeline:
         target_lang: str | None = None,
         glossary: dict[str, str] | None = None,
         estimate_quality: bool = False,
+        chunk_size: int = 200,
+        on_progress: Callable[[int, int], None] | None = None,
+        checkpoint_dir: str | Path | None = None,
     ) -> TranslatedDocument:
         """Translate paragraphs, JSON string values or subtitle cues, preserving their surrounding structure."""
         if format not in ("text", "markdown", "json", "srt", "vtt"):
             raise ValueError("Expected text, markdown, json, srt or vtt")
-        document = Document(text, format)
+        if self._engine is None:
+            raise RuntimeError("TranslationPipeline is closed")
+        document = Document(text, format, max_segments=None)
         sources = [segment.text for segment in document.segments]
-        results = self._translate_segments(sources, format, source_lang, target_lang, glossary, estimate_quality)
+        results = translate_batches(
+            sources,
+            lambda batch: self._translate_segments(batch, format, source_lang, target_lang, glossary, estimate_quality),
+            chunk_size=chunk_size,
+            on_progress=on_progress,
+            checkpoint_dir=checkpoint_dir,
+            identity=lambda: [
+                text,
+                format,
+                source_lang,
+                target_lang,
+                glossary,
+                estimate_quality,
+                self._document_config(),
+            ],
+        )
         document.outputs = {i: result.translation for i, result in enumerate(results)}
         return TranslatedDocument(document.render(), tuple(results))
+
+    def _document_config(self):
+        if self._engine is None:
+            raise RuntimeError("TranslationPipeline is closed")
+        config = self._config
+        return [
+            str(Path(config.model_path[0]).resolve()),
+            config.beam_size,
+            config.n_best,
+            config.max_length,
+            str(config.compute_dtype),
+            config.batch_size,
+            config.parallel_mode,
+            config.world_size,
+            self._quality.model_dump(mode="json") if self._quality else None,
+        ]
 
     def _translate_segments(self, texts, format, source_lang, target_lang, glossary, estimate_quality):
         if self._engine is None:
