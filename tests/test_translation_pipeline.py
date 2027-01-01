@@ -166,7 +166,10 @@ def test_close_releases_cyclic_weights_before_reloading():
 
 
 def test_bom_vtt_preserves_cue_settings_and_overlaps(engine):
-    source = "\ufeffWEBVTT\r\n\r\ncue1\r\n00:01.000 --> 00:03.000 align:start\r\nOne\r\n\r\n00:02.500 --> 00:04.000\r\nTwo\r\n"
+    source = (
+        "\ufeffWEBVTT\r\n\r\ncue1\r\n00:01.000 --> 00:03.000 align:start\r\nOne\r\n\r\n"
+        "00:02.500 --> 00:04.000\r\nTwo\r\n"
+    )
     with TranslationPipeline(CHECKPOINT) as pipeline:
         engine.infer_list.return_value = (None, None, [["Un"], ["Deux"]])
         result = pipeline.translate_document(source, format="vtt")
