@@ -1,5 +1,6 @@
 """OpenAI Chat Completions request types, conversion, and routes."""
 
+from contextlib import aclosing
 import json
 import time
 import uuid
@@ -42,11 +43,10 @@ class OpenAIMessage(BaseModel):
 
 
 class OpenAIChatRequest(BaseModel):
-    # Silently drop any OpenAI-compatible fields not explicitly declared here
-    # (e.g. top_k, response_format, seed) so that
-    # clients that send them don't receive a 422.
+    # Keep extra controls for strict continuous-mode validation. Ordinary
+    # chat continues to map only the fields it supports.
     model_config = ConfigDict(
-        extra="ignore",
+        extra="allow",
         json_schema_extra={
             "example": {
                 "model": "llama3-8b-instruct",
@@ -68,6 +68,7 @@ class OpenAIChatRequest(BaseModel):
     stream: Optional[bool] = False
     stop: Optional[Union[str, List[str]]] = None
     max_tokens: Optional[int] = None
+    max_completion_tokens: Optional[int] = None
     presence_penalty: Optional[float] = 0.0
     frequency_penalty: Optional[float] = 0.0
     logit_bias: Optional[dict] = None
@@ -353,6 +354,59 @@ def map_openai_to_eole_settings(openai_request: OpenAIChatRequest) -> dict:
     return settings
 
 
+def _finish_reason(stats):
+    return "length" if stats and not stats["stopped_on_eos"] else "stop"
+
+
+def _continuous_settings(model, request, settings):
+    if request.model_extra or request.tools or request.tool_choice or request.n != 1:
+        raise ValueError("Continuous chat supports one greedy text completion without tools or extra controls")
+    if request.presence_penalty or request.frequency_penalty or request.logit_bias:
+        raise ValueError("Continuous chat does not support penalties or logit bias")
+    if not request.messages or any(
+        msg.role == "tool" or msg.tool_calls or not isinstance(msg.content, str) for msg in request.messages
+    ):
+        raise ValueError("Continuous chat requires text messages")
+    if "top_p" not in request.model_fields_set:
+        settings.pop("top_p", None)
+    maximum, _ = model.get_model_limits()
+    if request.max_completion_tokens is not None:
+        if request.max_tokens is not None:
+            raise ValueError("Specify only one token limit")
+        settings["max_length"] = request.max_completion_tokens
+    if settings.setdefault("max_length", maximum) > maximum:
+        raise ValueError(f"Token limit exceeds server maximum ({maximum})")
+    model.engine.continuous.validate(settings)
+
+
+def _continuous_error(exc):
+    if str(exc) in ("Continuous serving request queue is full", "Continuous pending queue is full"):
+        return error_response("chat", 429, str(exc))
+    if isinstance(exc, ValueError):
+        return _openai_error(400, str(exc), code="invalid_request")
+    return error_response("chat", 503, "Continuous generation unavailable")
+
+
+class _AdmittedStream(StreamingResponse):
+    """Wait for scheduler admission before committing SSE headers."""
+
+    async def __call__(self, scope, receive, send):
+        async with aclosing(self.body_iterator) as events:
+            try:
+                first = await anext(events)
+            except (ValueError, RuntimeError) as exc:
+                await _continuous_error(exc)(scope, receive, send)
+                return
+
+            async def admitted():
+                yield first
+                async for event in events:
+                    yield event
+
+            self.body_iterator = admitted()
+            await super().__call__(scope, receive, send)
+
+
 def _openai_error(status_code, message, error_type="invalid_request_error", code=None):
     """Build the OpenAI-shaped error body the chat endpoint returns."""
     error = {"message": message, "type": error_type}
@@ -432,7 +486,7 @@ class OpenAIChatRoutes:
         for OpenAI or other LLM APIs.
         """
         try:
-            if request.n > 1:
+            if request.n is not None and request.n > 1:
                 return _openai_error(
                     400,
                     "Multiple completions (n > 1) not yet supported",
@@ -444,13 +498,19 @@ class OpenAIChatRoutes:
             if model_id not in self.server.models:
                 return _openai_error(404, f"Model '{model_id}' not found", code="model_not_found")
             await self.server.maybe_load_model(model_id)
+            model_obj = self.server.models[model_id]
+            continuous = getattr(getattr(model_obj, "engine", None), "continuous", None)
+            if continuous is not None:
+                try:
+                    _continuous_settings(model_obj, request, settings)
+                except ValueError as exc:
+                    return _continuous_error(exc)
             tools = request.tools or None
             tool_choice = request.tool_choice or None
             try:
                 messages, tools = _prepare_openai_tool_request(messages, tools, tool_choice)
             except ValueError as exc:
                 return _openai_error(400, str(exc), code="invalid_tool_choice")
-            model_obj = self.server.models[model_id]
             if request.stream:
                 return self._stream_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
             return await self._completion_response(model_obj, model_id, request, messages, settings, tools, tool_choice)
@@ -478,7 +538,8 @@ class OpenAIChatRoutes:
     def _stream_response(self, model_obj, model_id, request, messages, settings, tools, tool_choice):
         """Answer the request with an SSE stream of chat chunks."""
         chat_input = self._chat_input(model_obj, request, messages, tools, tool_choice)
-        return StreamingResponse(
+        response = _AdmittedStream if getattr(model_obj.engine, "continuous", None) is not None else StreamingResponse
+        return response(
             self._stream_events(model_obj, model_id, chat_input, settings, tools),
             media_type="text/event-stream",
             headers={
@@ -492,7 +553,9 @@ class OpenAIChatRoutes:
         completion_id = f"chatcmpl-{uuid.uuid4().hex[:8]}"
         created_ts = int(time.time())
         prompt_opens_thinking = _chat_prompt_opens_thinking(chat_input)
-        async with inference_stream(model_obj.engine, chat_input, settings) as chunks:
+        stats = {} if getattr(model_obj.engine, "continuous", None) is not None else None
+        async with inference_stream(model_obj.engine, chat_input, settings, generation_stats=stats) as chunks:
+            first = await anext(chunks, None) if stats is not None else None
             # First chunk: role announcement
             first_chunk = OpenAIStreamChunk(
                 id=completion_id,
@@ -510,6 +573,10 @@ class OpenAIChatRoutes:
             parser = _OpenAIStreamParser(parse_tools=bool(tools), thinking=prompt_opens_thinking)
             stream = _ChatStreamEncoder(completion_id, created_ts, model_id, tools)
             raw_chunks: list = []
+            if first is not None:
+                raw_chunks.append(first)
+                for event in stream.feed(parser.feed(first)):
+                    yield event
             async for item in chunks:
                 raw_chunks.append(item)
                 for event in stream.feed(parser.feed(item)):
@@ -528,7 +595,7 @@ class OpenAIChatRoutes:
                     OpenAIStreamChoice(
                         index=0,
                         delta=OpenAIStreamDelta(),
-                        finish_reason="tool_calls" if stream.emitted_tool_call else "stop",
+                        finish_reason="tool_calls" if stream.emitted_tool_call else _finish_reason(stats),
                     )
                 ],
             )
@@ -540,14 +607,20 @@ class OpenAIChatRoutes:
         """Answer the request with a single chat completion."""
         chat_input = self._chat_input(model_obj, request, messages, tools, tool_choice)
         prompt_opens_thinking = _chat_prompt_opens_thinking(chat_input)
-        scores, preds = await model_obj.infer_async(
-            inputs=chat_input,
-            settings=settings,
-            is_chat=False,
-        )
-        prompt_tokens = estimate_tokens(" ".join(_content_as_str(msg.content) for msg in request.messages))
-        completion_text = preds[0][0] if preds and preds[0] else ""
-        completion_tokens = estimate_tokens(completion_text)
+        stats = {}
+        if getattr(getattr(model_obj, "engine", None), "continuous", None) is not None:
+            prompt_tokens = model_obj.count_tokens(chat_input, is_chat_prompt=True)
+            try:
+                async with inference_stream(model_obj.engine, chat_input, settings, generation_stats=stats) as chunks:
+                    completion_text = "".join([chunk async for chunk in chunks])
+            except (RuntimeError, ValueError) as exc:
+                return _continuous_error(exc)
+            completion_tokens = stats["output_tokens"]
+        else:
+            _, preds = await model_obj.infer_async(inputs=chat_input, settings=settings, is_chat=False)
+            prompt_tokens = estimate_tokens(" ".join(_content_as_str(msg.content) for msg in request.messages))
+            completion_text = preds[0][0] if preds and preds[0] else ""
+            completion_tokens = estimate_tokens(completion_text)
         content, reasoning_content, response_tool_calls, finish_reason = _parse_openai_complete_response(
             completion_text, tools, thinking=prompt_opens_thinking
         )
@@ -568,7 +641,7 @@ class OpenAIChatRoutes:
                         reasoning_content=reasoning_content,
                         tool_calls=response_tool_calls or None,
                     ),
-                    finish_reason=finish_reason,
+                    finish_reason=_finish_reason(stats) if stats else finish_reason,
                 )
             ],
             usage=OpenAIUsage(

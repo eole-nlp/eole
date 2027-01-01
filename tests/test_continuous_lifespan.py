@@ -29,8 +29,6 @@ class ContinuousLifespanTests(unittest.TestCase):
             with TestClient(app) as client:
                 for path in (
                     "/infer",
-                    "/v1/chat/completions",
-                    "/openai/chat/completions",
                     "/v1/messages",
                     "/anthropic/v1/messages",
                     "/ui/chat",
@@ -39,6 +37,6 @@ class ContinuousLifespanTests(unittest.TestCase):
                     for stream in (False, True):
                         response = client.post(path, json={"model": "test", "stream": stream})
                         self.assertEqual(response.status_code, 409, path)
-                        self.assertEqual(response.json()["error"]["code"], "continuous_responses_only")
+                        self.assertEqual(response.json()["error"]["code"], "continuous_unsupported_route")
                 self.assertEqual(client.get("/health").status_code, 200)
         server.maybe_load_model.assert_not_awaited()

@@ -1,6 +1,6 @@
-# Continuous Responses serving
+# Continuous Responses and Chat Completions serving
 
-Serve multiple greedy text sessions through `/v1/responses` on one GPU with one
+Serve multiple greedy text sessions through `/v1/responses` or `/v1/chat/completions` on one GPU with one
 model. The [Codex recipe](../codex/README.md) covers client setup. The load tests
 here use synthetic tool calls and report serving performance. For complete Codex
 CLI sessions that edit files and run tests, see the
@@ -30,6 +30,38 @@ smoke test from a second terminal:
 python recipes/codex/smoke_test.py --base-url http://127.0.0.1:5019/v1 \
   --model qwen3.8-27B
 ```
+
+## Chat Completions
+
+Both Chat Completions routes share the Responses scheduler. Use string content,
+one completion and greedy defaults. Omit sampling options, tools, stop sequences,
+penalties and extra controls. Use either `max_tokens` or `max_completion_tokens`.
+Set `stream` to false for JSON. Unsupported options return HTTP 400 before streaming.
+
+```bash
+curl -N http://127.0.0.1:5019/v1/chat/completions -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.8-27B","messages":[{"role":"user","content":"Hello"}],"max_tokens":64,"stream":true}'
+```
+
+### Chat smoke measurements
+
+On an RTX 5090 with Qwen3.8-27B INT4, PyTorch 2.16.0+cu132 and the above
+configuration adjusted to eager execution (compiled false, EOLE_TORCH_COMPILE=0)
+and a 1,024-token context, four disconnected streams were followed by 24
+successful requests per concurrency level. Each client asked for a distinct
+three-digit number with thinking disabled and a 12-token limit. The loopback
+client checked the echoed number and final `[DONE]` marker.
+
+| Clients | Completed requests/s | p95 first content (ms) |
+|---:|---:|---:|
+| 1 | 3.63 | 167 |
+| 2 | 4.22 | 294 |
+| 4 | 4.61 | 649 |
+| 8 | 4.77 | 1,576 |
+
+Eight clients exceeded the four active slots. These short requests primarily
+exercise admission and slot reuse. Longer generations and compiled execution
+need separate measurements.
 
 ## Measure latency and throughput
 
@@ -404,7 +436,7 @@ readiness; failed capture fails preparation. Shutdown stops the worker, closes
 graphs and unloads the model. A worker failure fails affected streams and requires
 reload. Queued, prefilling and decoding cancellation retire/release capacity.
 
-Only greedy text Responses are supported. Sampling, penalties, images,
+Only greedy text generation is supported. Sampling, penalties, images,
 Non-recurrent MTP variants, tensor parallelism and general prediction/scoring are
 rejected. Use `temperature: 0` or greedy defaults. The server must contain one
 model and must not use `model_policy: single`, whose lease would serialize it.

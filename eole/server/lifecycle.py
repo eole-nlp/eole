@@ -28,8 +28,6 @@ class ModelLifecycleMiddleware:
         )
         generation_path = api_path in {
             "/infer",
-            "/openai/chat/completions",
-            "/v1/chat/completions",
             "/v1/messages",
         } or path.startswith("/ui/")
         if scope["type"] == "http" and scope.get("method") == "POST" and generation_path:
@@ -44,8 +42,8 @@ class ModelLifecycleMiddleware:
                     content={
                         "error": {
                             "type": "invalid_request_error",
-                            "code": "continuous_responses_only",
-                            "message": "This continuous-mode server supports generation through /v1/responses only",
+                            "code": "continuous_unsupported_route",
+                            "message": "Use Responses or Chat Completions for continuous serving",
                         }
                     },
                 )
