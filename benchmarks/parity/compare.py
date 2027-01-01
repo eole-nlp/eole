@@ -21,8 +21,10 @@ def finite(values):
 
 def compare_trace(reference, candidate):
     require_same(reference, candidate, ["inputs", "model", "limit", "torch", "gpu"])
-    if reference["mode"] != "greedy" or candidate["mode"] not in ("greedy", "mtp", "int8"):
+    if reference["mode"] != "greedy" or candidate["mode"] not in ("greedy", "mtp", "dflash2", "int8"):
         raise ValueError("Expected a greedy reference and a supported candidate")
+    if candidate["mode"] == "dflash2" and not candidate.get("drafter"):
+        raise ValueError("Missing DFlash2 checkpoint identity")
     if candidate["mode"] == "int8" and candidate["dense_int8"] < 1:
         raise ValueError("No INT8 projections")
     if not reference["results"]:
@@ -31,9 +33,9 @@ def compare_trace(reference, candidate):
     errors = []
     matches = drafted = accepted = prefix_ties = 0
     for i, (left, right) in enumerate(zip(reference["results"], candidate["results"], strict=True)):
-        if candidate["mode"] == "mtp":
+        if candidate["mode"] in ("mtp", "dflash2"):
             if right["drafted"] < 1 or not 0 <= right["accepted"] <= right["drafted"]:
-                raise ValueError("Missing or invalid MTP counters")
+                raise ValueError("Missing or invalid speculation counters")
             drafted += right["drafted"]
             accepted += right["accepted"]
         matches += left["text"] == right["text"]
@@ -75,6 +77,24 @@ def compare_trace(reference, candidate):
         result.update(
             draft_length=candidate["draft"], drafted=drafted, accepted=accepted, acceptance=accepted / drafted
         )
+    if "code" in reference or "code" in candidate:
+        ref, trial = reference["code"], candidate["code"]
+        if not ref or ref.keys() != trial.keys():
+            raise ValueError("Incompatible coding tasks")
+        result.update(
+            reference_passed=sum(ref.values()),
+            candidate_passed=sum(trial.values()),
+            regressions=[task for task in ref if ref[task] and not trial[task]],
+        )
+    if "tokens_s" in reference and "tokens_s" in candidate:
+        a, b = finite([reference["tokens_s"], candidate["tokens_s"]])
+        if min(a, b) <= 0:
+            raise ValueError("Expected positive throughput")
+        result.update(speedup=b / a, reference_tokens_s=a, candidate_tokens_s=b)
+    for key in ("stream", "peak_bytes"):
+        if reference.get(key) and candidate.get(key):
+            result["reference_" + key] = reference[key]
+            result["candidate_" + key] = candidate[key]
     if "chrf" in reference or "chrf" in candidate:
         a, b = finite([reference["chrf"], candidate["chrf"]])
         result.update(reference_chrf=a, candidate_chrf=b, delta_chrf=b - a)
