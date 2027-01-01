@@ -87,7 +87,9 @@ class _EoleMetricXBase(Scorer):
             texts_srcs = [""] * len(preds)
 
         model_dir = _resolve_model_dir(self.model_name)
-        model = self._load_model(model_dir)
+        model = getattr(self, "_cached_model", None)
+        if model is None:
+            model = self._load_model(model_dir)
         try:
             self._validate_family(model)
 
@@ -110,10 +112,14 @@ class _EoleMetricXBase(Scorer):
             rows = [{"input_ids": ids} for ids in input_ids]
 
             batch_size = max(1, int(getattr(self.config, "metricx_batch_size", 8)))
-            return predict_scores_with_oom_retry(model, rows, batch_size)
+            scores = predict_scores_with_oom_retry(model, rows, batch_size)
+            if getattr(self, "keep_model", False):
+                self._cached_model = model
+            return scores
         finally:
             del model
-            clear_gpu_cache()
+            if getattr(self, "_cached_model", None) is None:
+                clear_gpu_cache()
 
 
 @register_scorer(metric="EOLE-METRICX")

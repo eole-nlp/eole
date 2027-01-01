@@ -15,7 +15,7 @@ from eole.constants import DefaultTokens
 from eole.predict.engine import InferenceEnginePY
 from eole.models.hf_resolver import is_hf_model_id, resolve_preconverted_eole_hf_repo
 from eole.predict import GeneratorLM, Translator, get_infer_class
-from eole.predict.rerank import build_qe
+from eole.predict.rerank import TranslationCandidate, build_qe, rank_candidates
 from eole.predict.translation_utils import TranslationRequest, check_placeholders, translation_prompt
 from eole.data.chat_template import render_chat_template
 from eole.data.documents import Document
@@ -30,6 +30,7 @@ class TranslationResult:
     quality_score: float | None = None
     metric: str | None = None
     higher_is_better: bool | None = None
+    candidates: tuple[TranslationCandidate, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,10 @@ class TranslationPipeline:
         compute_dtype: str | None = None,
         batch_size: int = 1,
         beam_size: int = 1,
+        n_best: int | None = None,
+        rerank: bool = False,
+        quality_weight: float = 1.0,
+        keep_quality_model: bool = False,
         max_tokens: int = 512,
         quality_model: str | Path | None = None,
         quality_device: Literal["cpu", "cuda"] | None = None,
@@ -93,6 +98,16 @@ class TranslationPipeline:
             raise ValueError("parallel_mode must be data_parallel or tensor_parallel")
         if type(master_port) is not int or not 1 <= master_port <= 65535:
             raise ValueError("master_port must be between 1 and 65535")
+        if n_best is None:
+            n_best = beam_size if rerank else 1
+        if type(n_best) is not int or not 1 <= n_best <= beam_size:
+            raise ValueError("n_best must be between 1 and beam_size")
+        if rerank and (quality_model is None or n_best < 2):
+            raise ValueError("Reranking requires quality_model and at least two candidates")
+        if not rerank and (n_best != 1 or quality_weight != 1.0):
+            raise ValueError("Set rerank=True to select from multiple candidates or change quality_weight")
+        self._keep_quality_model = keep_quality_model
+        self._scorer = None
         ranks = local_gpu_ranks(devices) if devices is not None else ([0] if device == "cuda" else [])
         if parallel_mode == "tensor_parallel" and len(ranks) < 2:
             raise ValueError("tensor_parallel requires at least two visible GPUs")
@@ -111,6 +126,7 @@ class TranslationPipeline:
             quality_device = quality_device or device
             self._quality = RerankingConfig(
                 scorer=metric,
+                weight=quality_weight,
                 model_path=os.fspath(quality_model),
                 device=quality_device,
                 compute_dtype="fp32" if quality_device == "cpu" else "fp16",
@@ -130,7 +146,7 @@ class TranslationPipeline:
             batch_size=batch_size,
             batch_type="sents",
             beam_size=beam_size,
-            n_best=1,
+            n_best=n_best,
             top_k=1 if beam_size == 1 else 0,
             top_p=0.0,
             max_length=max_tokens,
@@ -152,8 +168,21 @@ class TranslationPipeline:
     def __exit__(self, *exc):
         self.close()
 
+    def release_quality_model(self):
+        """Drop the cached scorer and its weights without closing translation."""
+        self._scorer = None
+
+    def _quality_scorer(self):
+        if not self._keep_quality_model:
+            return build_qe(self._quality)
+        if self._scorer is None:
+            self._scorer = build_qe(self._quality)
+            self._scorer.keep_model = True
+        return self._scorer
+
     def close(self):
         """Stop the engine and release its model references."""
+        self.release_quality_model()
         if self._engine is not None:
             engine, self._engine = self._engine, None
             engine.terminate(release_weights=True)
@@ -237,21 +266,19 @@ class TranslationPipeline:
             if source_lang != "auto" or target_lang is not None or glossary:
                 raise ValueError("Fixed-direction models take raw text without language or glossary instructions")
             inputs = list(texts)
-        _, _, groups = self._engine.infer_list(inputs)
+        scores, _, groups = self._engine.infer_list(inputs)
         if self._engine.output_limit_reached:
             raise ValueError("Translation reached max_tokens. Increase the limit or split the source segments.")
-        if len(groups) != len(texts) or any(len(group) != 1 for group in groups):
+        if len(groups) != len(texts):
+            raise RuntimeError("Expected one translation group per input segment")
+        if self._config.n_best > 1:
+            return self._select(texts, groups, scores, format)
+        if any(len(group) != 1 for group in groups):
             raise RuntimeError("Expected one translation per input segment")
-        outputs = [group[0].replace(DefaultTokens.SEP, "\n").strip() for group in groups]
-        for i, (src, tgt) in enumerate(zip(texts, outputs)):
-            if not tgt:
-                raise ValueError(f"Empty translation in segment {i + 1}")
-            check_placeholders(src, tgt, i + 1)
-            if format in ("srt", "vtt") and (len(src.splitlines()) != len(tgt.splitlines()) or "-->" in tgt):
-                raise ValueError(f"Invalid translated subtitle in segment {i + 1}")
+        outputs = [_validated(src, group[0], format, i) for i, (src, group) in enumerate(zip(texts, groups), 1)]
         if not estimate_quality:
             return [TranslationResult(src, tgt) for src, tgt in zip(texts, outputs)]
-        scorer = build_qe(self._quality)
+        scorer = self._quality_scorer()
         scores = [float(s) for s in scorer.score_segments(outputs, None, list(texts))]
         if len(scores) != len(texts) or not all(map(math.isfinite, scores)):
             raise ValueError("Expected one finite quality score per input segment")
@@ -259,3 +286,42 @@ class TranslationPipeline:
             TranslationResult(src, tgt, score, self._quality.scorer, scorer.higher_is_better)
             for src, tgt, score in zip(texts, outputs, scores)
         ]
+
+    def _select(self, texts, groups, scores, format):
+        predictions, generation, ranks = [], [], []
+        if scores is None or len(scores) != len(groups):
+            raise RuntimeError("Missing beam scores")
+        for i, (src, group, values) in enumerate(zip(texts, groups, scores), 1):
+            if len(group) != len(values) or len(group) != self._config.n_best:
+                raise RuntimeError(f"Unexpected beam count in segment {i}")
+            valid, weights, positions = [], [], []
+            for rank, (text, value) in enumerate(zip(group, values), 1):
+                try:
+                    valid.append(_validated(src, text, format, i))
+                except ValueError:
+                    continue
+                weights.append(value)
+                positions.append(rank)
+            if not valid:
+                raise ValueError(f"No valid translation candidates in segment {i}")
+            predictions.append(valid)
+            generation.append(weights)
+            ranks.append(positions)
+        scorer = self._quality_scorer()
+        ranked = rank_candidates(texts, generation, predictions, self._quality, scorer, ranks=ranks)
+        return [
+            TranslationResult(
+                src, rows[0].text, rows[0].quality_score, self._quality.scorer, scorer.higher_is_better, tuple(rows)
+            )
+            for src, rows in zip(texts, ranked)
+        ]
+
+
+def _validated(src, text, format, index):
+    tgt = text.replace(DefaultTokens.SEP, "\n").strip()
+    if not tgt:
+        raise ValueError(f"Empty translation in segment {index}")
+    check_placeholders(src, tgt, index)
+    if format in ("srt", "vtt") and (len(src.splitlines()) != len(tgt.splitlines()) or "-->" in tgt):
+        raise ValueError(f"Invalid translated subtitle in segment {index}")
+    return tgt
