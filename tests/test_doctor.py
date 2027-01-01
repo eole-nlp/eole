@@ -1,5 +1,6 @@
 """Exercise the doctor report without requiring a GPU or an installed wheel."""
 
+import httpx
 import pytest
 import torch
 
@@ -54,15 +55,16 @@ def test_gpu_without_kernels_names_the_fix(monkeypatch):
     assert problems, "a visible GPU without the kernels must be reported"
     text = "\n".join(lines)
     assert "device 0: H100 (sm_90)" in text
-    assert doctor.fix_line("0.7.1") in text
+    assert "eole doctor --check-wheels" in text
     assert "will not run" in "\n".join(problems)
 
 
-def test_fix_line_carries_the_availability_caveat(monkeypatch):
+def test_default_does_not_query_github_or_guess_wheel(monkeypatch):
     _gpu(monkeypatch)
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: pytest.fail("unexpected network call"))
     lines, _ = doctor.collect_report()
     text = "\n".join(lines)
-    assert "Wheels exist only for the combinations a release lists" in text
+    assert "releases/download" not in text
     assert "build the extension from source" in text
 
 
@@ -99,8 +101,7 @@ def test_gpu_with_a_broken_variant_wheel_prints_the_reinstall(monkeypatch):
     assert problems
     assert "does not load" in "\n".join(problems)
     text = "\n".join(lines)
-    assert "Restore the prebuilt kernels" in text
-    assert doctor.fix_line("0.7.1", force_reinstall=True) in text
+    assert "--check-wheels" in text
 
 
 def test_source_checkout_without_kernels_points_at_the_build(monkeypatch):
@@ -134,23 +135,47 @@ def test_optional_backends_report_load_failures(monkeypatch):
     assert "definitely_not_installed: missing (pip install pkg)" in text
 
 
-def test_fix_line_derives_the_variant_from_the_installed_torch(monkeypatch):
-    _cpu(monkeypatch)
-    monkeypatch.setattr(torch.version, "cuda", "13.2")
-    monkeypatch.setattr(torch, "__version__", "2.15.0+cu132")
-    assert doctor.fix_line("0.7.1") == (
-        "index=$(mktemp --suffix=.html) && "
-        'curl -fsSL https://github.com/eole-nlp/eole/releases/download/0.7.1/wheel-index.html -o "$index" && '
-        'python -m pip install "eole[all]==0.7.1+cu132torch215" --find-links "$index"'
-    )
-    monkeypatch.setattr(torch, "__version__", "2.14.1")
-    assert "+cu132torch214" in doctor.fix_line("0.7.1")
+@pytest.mark.parametrize("torch_minor", [15, 16])
+def test_check_wheels_matches_uploaded_asset(monkeypatch, torch_minor):
+    _gpu(monkeypatch)
+    monkeypatch.setattr(torch, "__version__", f"2.{torch_minor}.0+cu132")
+    tag = "cp312-cp312-linux_x86_64"
+    monkeypatch.setattr(doctor, "sys_tags", lambda: [tag])
+    version = f"0.7.5+cu132torch2{torch_minor}"
+    filename = f"eole-{version}-{tag}.whl"
+    assets = [{"name": filename, "state": "uploaded"}]
+
+    def get(url, timeout):
+        assert url == doctor.RELEASE_API + "0.7.5" and timeout > 0
+        return httpx.Response(200, request=httpx.Request("GET", url), json={"assets": assets})
+
+    monkeypatch.setattr(httpx, "get", get)
+    assert filename.replace("+", "%2B") in doctor.wheel_advice("0.7.5")
+    assets[0]["digest"] = "sha256:" + "f" * 64
+    command = doctor.wheel_advice(version)
+    assert "--force-reinstall --no-deps" in command
+    assert "#sha256=" + "f" * 64 in command
+    for wrong in ("torch299", "cp311", "aarch64", "cu131", "0.7.4"):
+        prefix = {"cp311": "cp312", "aarch64": "x86_64", "cu131": "cu132", "0.7.4": "0.7.5"}.get(
+            wrong, f"torch2{torch_minor}"
+        )
+        assets[0]["name"] = filename.replace(prefix, wrong)
+        assert "No compatible" in doctor.wheel_advice("0.7.5")
+    assets[0].update(name=filename, state="starter")
+    assert "No compatible" in doctor.wheel_advice("0.7.5")
 
 
-def test_fix_line_returns_none_without_a_cuda_build(monkeypatch):
-    _cpu(monkeypatch)
+def test_check_wheels_unavailable(monkeypatch):
+    _gpu(monkeypatch)
+
+    def offline(*args, **kwargs):
+        raise httpx.TimeoutException("timeout")
+
+    monkeypatch.setattr(httpx, "get", offline)
+    lines, problems = doctor.collect_report(check_wheels=True)
+    assert problems and "Could not verify" in "\n".join(lines)
     monkeypatch.setattr(torch.version, "cuda", None)
-    assert doctor.fix_line("0.7.1") is None
+    assert "Cannot identify" in doctor.wheel_advice("0.7.5")
 
 
 def _run(monkeypatch, require):
@@ -158,6 +183,7 @@ def _run(monkeypatch, require):
         pass
 
     args = Args()
+    args.check_wheels = False
     args.require = require
     doctor.Doctor.run(args)
 

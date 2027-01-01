@@ -28,8 +28,18 @@ jobs:
       source_ref: ${{ github.sha }}
       reuse_ops: true
       validate_gpu: ${{ vars.EOLE_GPU_CI == 'true' }}
+  cuda-wheels-216:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/build_wheels.yml
+    with:
+      source_ref: ${{ github.sha }}
+      torch_version: "2.16.0"
+      reuse_ops: true
+      validate_gpu: ${{ vars.EOLE_GPU_CI == 'true' }}
   check-wheels:
-    needs: [cuda-wheels, post-training]
+    needs: [cuda-wheels, cuda-wheels-216, post-training]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -38,6 +48,7 @@ jobs:
           GPU_REQUIRED: ${{ vars.EOLE_GPU_CI == 'true' }}
           DISTRIBUTED_REQUIRED: ${{ vars.EOLE_DISTRIBUTED_CI == 'true' }}
           GPU_VALIDATED: ${{ needs.cuda-wheels.outputs.validated }}
+          GPU_VALIDATED_216: ${{ needs.cuda-wheels-216.outputs.validated }}
         run: |
           {
             echo "Post-training CPU and Gemma 3 passed."
@@ -48,8 +59,8 @@ jobs:
             echo "::warning::Distributed GPU checks skipped because EOLE_DISTRIBUTED_CI is disabled."
           fi
           if [[ "$GPU_REQUIRED" != "true" ]]; then
-            echo "::warning::CUDA wheel build and verification passed. GPU smoke test skipped because EOLE_GPU_CI is disabled."
-          elif [[ "$GPU_VALIDATED" != "true" ]]; then
+            echo "::warning::Both CUDA wheels built and verified. GPU smoke test skipped because EOLE_GPU_CI is disabled."
+          elif [[ "$GPU_VALIDATED" != "true" || "$GPU_VALIDATED_216" != "true" ]]; then
             echo "::error::GPU validation was required but did not pass."
             exit 1
           fi

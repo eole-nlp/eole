@@ -25,9 +25,13 @@ permissions:
 
 jobs:
   dev-wheel:
+    strategy:
+      matrix:
+        torch: ["2.15.0", "2.16.0"]
     uses: ./.github/workflows/build_wheels.yml
     with:
       source_ref: main
+      torch_version: ${{ matrix.torch }}
       validate_gpu: ${{ vars.EOLE_GPU_CI == 'true' }}
 
   torch-range:

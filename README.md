@@ -269,10 +269,14 @@ the quantized routes: Marlin INT4 checkpoints, runtime INT8 quantization,
 W8A8 dense quantization, and FP8 Marlin. Build it from source (next) or use
 the Docker image.
 
-Starting with the 0.7.1 release, each release also publishes a prebuilt
-CUDA wheel carrying the extension for the Docker default combination
-(PyTorch 2.15.0, CUDA 13.2, Python 3.12) and the architectures of the Docker
-build. On Linux x86-64, download the index first because GitHub serves
+Prebuilt CUDA wheels target Linux x86-64 and CPython 3.12. The release
+workflow builds separate CUDA 13.2 wheels for PyTorch 2.15 and 2.16.
+Availability varies by release. Run `eole doctor --check-wheels` to query
+GitHub for an exact match to your installed Eole, Python, platform, PyTorch
+and CUDA build. The default `eole doctor` runs offline.
+
+For example, to install the 0.7.5 wheel for PyTorch 2.15 and CUDA 13.2,
+download the index first because GitHub serves
 release assets as binary downloads and pip requires HTML for a remote index.
 
 ```bash

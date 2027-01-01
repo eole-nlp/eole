@@ -102,9 +102,12 @@ It does not check the position of the data iterator after resume.
 
 Run [the release workflow](.github/workflows/release.yml) manually on the candidate
 branch. Only a published release triggers uploads to PyPI, deployment of docs and
-attachment of wheels to the release. The CUDA wheel must always pass metadata and
-architecture checks. With `EOLE_GPU_CI=true`, its installed GPU smoke test must
-also pass. Otherwise the workflow emits a warning and skips the GPU test.
+attachment of wheels to the release. Both CUDA wheels (PyTorch 2.15 and 2.16) must pass metadata and
+architecture checks. With `EOLE_GPU_CI=true`, each installed GPU smoke test must
+also pass. Otherwise the workflow emits a warning and skips the GPU tests.
+Each build uses its matching published CUDA 13.2 base image for PyTorch 2.15
+or 2.16. The workflow pins the image digest for native cache lookup and checks
+the PyTorch and CUDA versions before compiling or reusing the extension.
 
 Each release packages the current Python sources. To save compilation time,
 the workflow can copy `eole._ops` from a successful release in this repository
