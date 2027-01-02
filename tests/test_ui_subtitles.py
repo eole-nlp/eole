@@ -120,3 +120,31 @@ def test_media_import_isolates_deployment_secrets(client, monkeypatch):
     env = child.call_args.kwargs["env"]
     assert "EOLE_PASSWORD" not in env and "HF_TOKEN" not in env
     assert "PATH" in env
+
+
+@pytest.mark.parametrize("available_at, expected", [(106, [6]), (99, []), (None, [])])
+def test_youtube_waits_for_media_availability(monkeypatch, available_at, expected):
+    import sys
+    from io import BytesIO
+    from unittest.mock import MagicMock
+
+    client = MagicMock()
+    client.extract_info.return_value = {"url": "https://example.org/video", "available_at": available_at}
+    module = MagicMock()
+    module.YoutubeDL.return_value.__enter__.return_value = client
+    monkeypatch.setitem(sys.modules, "yt_dlp", module)
+    waits = []
+    monkeypatch.setattr(media_fetch, "time", SimpleNamespace(time=lambda: 100.5, sleep=waits.append))
+    opener = MagicMock()
+
+    def open_media(request, timeout):
+        assert waits == expected
+        response = BytesIO(b"media")
+        response.headers = SimpleNamespace(get_content_type=lambda: "video/mp4")
+        return response
+
+    opener.open.side_effect = open_media
+    monkeypatch.setattr(media_fetch, "build_opener", lambda *args: opener)
+    output = BytesIO()
+    media_fetch.fetch("https://www.youtube.com/live/example", output)
+    assert output.getvalue() == b"media"

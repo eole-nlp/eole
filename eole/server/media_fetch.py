@@ -3,6 +3,7 @@
 import ipaddress
 import socket
 import sys
+import time
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
@@ -59,6 +60,10 @@ def fetch(url, output):
             url = info["url"]
             validate(url)
             headers = info.get("http_headers", {})
+            # We stream the file ourselves, so honor the delay normally applied by yt-dlp.
+            delay = (info.get("available_at") or 0) - int(time.time())
+            if delay > 0:
+                time.sleep(delay)
     opener = build_opener(ProxyHandler({}), MediaRedirect())
     with opener.open(Request(url, headers=headers), timeout=30) as response:
         if response.headers.get_content_type().startswith("text/"):
