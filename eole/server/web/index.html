@@ -10,6 +10,8 @@
     <script src="/ui/assets/dictation.js?v=dictation" defer></script>
     <script src="/ui/assets/benchmark.js" defer></script>
     <script src="/ui/assets/app.js?v=dictation" defer></script>
+    <link rel="stylesheet" href="/ui/assets/subtitles.css" />
+    <script src="/ui/assets/subtitles.js" defer></script>
     <script src="/ui/assets/translator.js?v=dictation" defer></script>
     <script src="/ui/assets/knowledge.js" defer></script>
     <link rel="stylesheet" href="/ui/assets/knowledge.css" />
@@ -43,6 +45,8 @@
           <span>◌</span> Chat</button
         ><button class="nav-item" data-view="translate">
           <span>⇄</span> Translate</button
+        ><button class="nav-item" data-view="subtitles">
+          <span>▣</span> Subtitles</button
         ><button class="nav-item" data-view="ocr">
           <span>▤</span> Documents (OCR)</button
         ><button class="nav-item" data-view="knowledge">
@@ -391,6 +395,62 @@
                 >Conversations are saved in this browser.</span
               ><span id="run-state">Ready when you are</span>
             </div>
+          </div>
+        </section>
+        <section id="view-subtitles" class="view" hidden>
+          <div class="sub-card">
+            <h2>Generate subtitles</h2>
+            <p>
+              Choose an audio or video file up to 1 GiB and four hours, or
+              import a public media link.
+            </p>
+            <div class="sub-line">
+              <label
+                >Local media<input
+                  id="sub-file"
+                  type="file"
+                  accept="audio/*,video/*"
+              /></label>
+              <label
+                >Direct media or YouTube URL<input
+                  id="sub-url"
+                  type="url"
+                  placeholder="https://…"
+              /></label>
+            </div>
+            <div class="sub-line">
+              <label>Speech model<select id="sub-model"></select></label>
+              <label
+                >Spoken language<input
+                  id="sub-lang"
+                  placeholder="Model default or code, e.g. en"
+              /></label>
+              <label
+                >Voice detection<select id="sub-vad">
+                  <option value="none">Off</option>
+                  <option value="chunk_skip">Skip silence</option>
+                  <option value="segment">Segment</option>
+                </select></label
+              >
+              <label
+                ><input id="sub-words" type="checkbox" /> Word timings</label
+              >
+            </div>
+            <div class="sub-actions">
+              <button class="primary-button" id="sub-go">
+                Generate subtitles
+              </button>
+              <button id="sub-stop" hidden>Cancel</button
+              ><span id="sub-status" role="status"></span>
+            </div>
+          </div>
+          <div id="sub-results" class="sub-card" hidden>
+            <div class="sub-actions">
+              <strong>Original</strong><button id="sub-srt">Save SRT</button
+              ><button id="sub-vtt">Save VTT</button
+              ><button id="sub-json">Transcript JSON</button>
+            </div>
+            <pre id="sub-text" dir="auto"></pre>
           </div>
         </section>
         <section id="view-translate" class="view translation-view" hidden>

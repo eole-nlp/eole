@@ -535,3 +535,22 @@ RunPod images built from this source download and SHA256-verify the pinned
 DFlash2 drafter during preparation. INT4 and BF16 targets share one copy on the
 volume, and the selector is available after startup. Older images require manual
 provisioning or rebuilding; local Docker still uses the checkpoint you provide.
+
+## Video subtitles
+
+Install FFmpeg on the server and configure a 16 kHz audio checkpoint with
+`config: {data_type: audio, beam_size: 1, top_k: 1}`. Open **Subtitles**, choose
+the model and upload a video or recording. Set a spoken language code if the
+model requires one. Word timings and voice detection require model support and
+a configured detector for VAD. Download the original SRT, WebVTT or transcript JSON.
+
+Uploads are bounded to 1 GiB and four hours. The server decodes the first audio
+track in temporary storage and transcribes five-minute windows. Speech crossing
+a window boundary can be split. Cancellation takes effect between windows.
+
+Only on trusted local deployments, set `EOLE_MEDIA_URLS=1` before startup for
+direct public HTTP(S) links. Install `yt-dlp` in the server Python environment
+for public YouTube videos. Use a current release and its required JS runtime.
+Import requires a downloadable single stream. Live streams, playlists, pages
+requiring login and DRM are unsupported. Downloads pass through the browser,
+then use the same upload path. Restrict outbound access on shared networks.

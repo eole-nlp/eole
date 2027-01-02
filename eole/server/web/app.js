@@ -70,6 +70,7 @@ function switchView(view) {
   $("view-title").textContent = {
     chat: "Chat",
     translate: "Translate",
+    subtitles: "Subtitles",
     ocr: "Documents (OCR)",
     knowledge: "Knowledge (RAG)",
     monitor: "Monitor",
