@@ -597,3 +597,25 @@ glossary and outputs in `EOLE_SUBTITLE_DIR` (default `~/.cache/eole/subtitles`)
 until you delete the job. The browser remembers job IDs. Anyone with workspace
 access and the job URL can retrieve the results. Use private storage and keep
 model IDs consistent across restarts. The media itself is not retained there.
+
+### Review subtitles with the player
+
+Click a cue time to seek. Playback highlights the current cue. Edit original
+text and start/end seconds before translating. **Reflow cues** uses word
+timings where possible and estimates other boundaries. Set width, speed and
+duration limits under **Readability and timing**. Review any remaining Short,
+Long, Fast and Line length warnings manually. Export original changes or
+start a new job before leaving the page.
+
+Enable **Use neighboring cues** to include the preceding and following source
+cue as context. The model translates one cue per prompt. Failed validation
+retries the batch one cue at a time without context. Review the translation
+for meaning and consistency even when the structure checks pass.
+
+Select a completed language and choose **Review track**. Compare the saved
+source with the translation, edit text, then choose **Save translation to ZIP**
+before downloading the archive. Translation edits preserve cue times. An
+individual SRT or VTT download includes the current editor changes.
+
+After a reload, reconnect the original file for playback. A browser might not
+support all codecs FFmpeg can decode. Some YouTube imports provide only audio.

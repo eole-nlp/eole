@@ -540,7 +540,7 @@
   border: 0;
   background: transparent;
 }
-/* Five workspace destinations must fit alongside the mobile brand/actions. */
+/* Allow mobile navigation to scroll alongside the brand and history actions. */
 @media (max-width: 700px) {
   .sidebar {
     gap: 5px;
@@ -548,9 +548,12 @@
     padding-right: 8px;
   }
   .sidebar nav {
-    flex-shrink: 0;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: thin;
   }
   .sidebar .nav-item {
+    flex-shrink: 0;
     width: 30px;
     padding: 5px;
     gap: 0;

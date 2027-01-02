@@ -156,12 +156,20 @@ def register_subtitles(app, server, workspace):
                             (segments, data["segments"] if words else data),
                             (timings, data["words"] if words else []),
                         ):
+                            boundary = min(start + step, len(samples)) / rate
                             for cue in items:
+                                begin = start / rate + cue["start"]
+                                end = min(start / rate + cue["end"], boundary)
+                                if round(begin * 1000) >= round(end * 1000):
+                                    # A recognizer can emit trailing text against padded silence.
+                                    if target and cue["text"].strip():
+                                        target[-1]["text"] += " " + cue["text"].strip()
+                                    continue
                                 target.append(
                                     dict(
                                         text=cue["text"],
-                                        start=cue["start"] + start / rate,
-                                        end=cue["end"] + start / rate,
+                                        start=begin,
+                                        end=end,
                                     )
                                 )
                     render_subtitles(segments, "srt")

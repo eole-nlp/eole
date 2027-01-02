@@ -1,7 +1,7 @@
 "use strict";
 (() => {
   const $ = (name) => document.getElementById("sub-" + name);
-  let media, transcript, controller;
+  let transcript, controller;
   let speechModels = [];
   function resetTimings() {
     const selected = speechModels.find((m) => m.id === $("model").value);
@@ -17,7 +17,8 @@
   const selected = () =>
     Array.from($("targets").querySelectorAll(":checked"), (c) => c.value);
   function count() {
-    $("count").textContent = selected().length + " targets";
+    $("count").textContent =
+      selected().length + (selected().length === 1 ? " target" : " targets");
     $("translate").disabled = !transcript || !selected().length;
   }
   function languages() {
@@ -113,12 +114,22 @@
       $("jobstate").textContent = [
         state.status,
         state.current,
-        state.done.length + " languages complete",
-        (state.count || 0) + " / " + (state.total || 0) + " cues",
+        state.done.length +
+          (state.done.length === 1
+            ? " language complete"
+            : " languages complete"),
+        (state.count || 0) +
+          " / " +
+          (state.total || 0) +
+          (state.total === 1 ? " cue" : " cues"),
         ...Object.entries(state.errors).map(([l, e]) => l + " — " + e),
       ]
         .filter(Boolean)
         .join(" · ");
+      const language = $("track").value;
+      $("track").replaceChildren(...state.done.map((l) => new Option(l, l)));
+      if (state.done.includes(language)) $("track").value = language;
+      $("open").disabled = !state.done.length;
       $("zip").disabled = !state.done.length;
       $("resume").hidden = active || state.status === "complete";
       $("pause").hidden = !active;
@@ -130,6 +141,7 @@
   }
   $("history").onchange = refresh;
   $("translate").onclick = async () => {
+    if (!valid(transcript.segments)) return;
     $("translate").disabled = true;
     try {
       const glossary = $("glossary")
@@ -145,6 +157,7 @@
         targets: selected(),
         segments: transcript.segments,
         glossary,
+        use_context: $("context").checked,
         batch_size: Number($("batch").value),
       };
       const { id } = await (
@@ -162,7 +175,8 @@
         label: [
           spec.model,
           new Date().toLocaleString(),
-          spec.targets.length + " targets",
+          spec.targets.length +
+            (spec.targets.length === 1 ? " target" : " targets"),
         ].join(" · "),
       });
       localStorage.setItem("eole.sub.jobs", JSON.stringify(jobs));
@@ -266,23 +280,289 @@
           [
             i + 1,
             timestamp(c.start, format) + " --> " + timestamp(c.end, format),
-            EoleUI.subtitleText(c.text.trim().replace(/\s+/g, " "), format),
+            EoleUI.subtitleText(
+              c.text
+                .split(/\r?\n/)
+                .map((x) => x.trim())
+                .filter(Boolean)
+                .join("\n"),
+              format,
+            ),
           ].join("\n"),
         )
         .join("\n\n") +
       "\n"
     );
   }
+  let track,
+    dirty = false,
+    active = -1;
+  const player = $("player");
+  const current = () => track?.cues || transcript.segments;
+  const limits = () => ({
+    width: +$("width").value,
+    minimum: +$("min").value,
+    maximum: +$("max").value,
+    speed: +$("speed").value,
+  });
+  const notice = (message) => ($("notice").textContent = message);
+  function valid(cues) {
+    let last = 0;
+    for (const { text, start, end } of cues) {
+      if (
+        !text.trim() ||
+        !Number.isFinite(start + end) ||
+        start < last ||
+        Math.round(start * 1000) >= Math.round(end * 1000) ||
+        end > 14400
+      ) {
+        notice("Check blank text, overlapping cues and start/end times.");
+        return false;
+      }
+      last = end;
+    }
+    return true;
+  }
+  function attach(file, original = null) {
+    player.onloadedmetadata = () => {
+      // Container duration can be shorter than the decoded samples (AAC padding).
+      if (
+        original &&
+        transcript === original &&
+        !track &&
+        Number.isFinite(player.duration)
+      ) {
+        const last = original.segments.at(-1);
+        const duration = Math.floor(player.duration * 1000) / 1000;
+        if (last.start < duration && last.end > duration) {
+          last.end = duration;
+          display();
+        }
+      }
+      if (!player.videoWidth)
+        notice("Audio preview. Reconnect a local video for pictures.");
+    };
+    if (player.src) URL.revokeObjectURL(player.src);
+    player.src = URL.createObjectURL(file);
+    player.onerror = () =>
+      notice("Preview unavailable. Reconnect a browser-compatible recording.");
+  }
+  $("reconnect").onchange = () => {
+    const file = $("reconnect").files[0];
+    if (file) attach(file);
+  };
+  function sync() {
+    const cues = current(),
+      t = player.currentTime;
+    let lo = 0,
+      hi = cues.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (cues[mid].start <= t) lo = mid + 1;
+      else hi = mid;
+    }
+    const index = lo && cues[lo - 1].end > t ? lo - 1 : -1;
+    $("caption").textContent = cues[index]?.text || "";
+    if (index === active) return;
+    const rows = $("rows");
+    rows.children[active]?.classList.remove("active");
+    active = index;
+    const row = rows.children[index];
+    if (row) {
+      row.classList.add("active");
+      if (!rows.contains(document.activeElement)) {
+        const delta =
+          row.getBoundingClientRect().top - rows.getBoundingClientRect().top;
+        if (delta < 0 || delta + row.offsetHeight > rows.clientHeight)
+          rows.scrollTop += delta - 20;
+      }
+    }
+  }
+  player.ontimeupdate = () => {
+    if (track || transcript) sync();
+  };
+  window.addEventListener("beforeunload", (event) => {
+    if (dirty) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+  function display() {
+    $("results").hidden = false;
+    $("original").hidden = !track || !transcript;
+    $("commit").hidden = !track;
+    $("title").textContent = track
+      ? track.language + " subtitles"
+      : "Original subtitles";
+    $("hint").textContent = track
+      ? "Edit the translation beside the saved original. Save to update the ZIP."
+      : "Edit text or times before starting a new translation job.";
+    const cues = current();
+    active = -1;
+    const fragment = document.createDocumentFragment();
+    cues.forEach((cue, i) => {
+      const row = document.createElement("div");
+      row.className = "sub-cue";
+      const header = document.createElement("header"),
+        seek = document.createElement("button"),
+        warning = document.createElement("small");
+      const update = () => {
+        seek.textContent = timestamp(cue.start, "vtt");
+        warning.textContent = EoleCues.warnings(cue, limits()).join(" · ");
+      };
+      seek.onclick = () => {
+        if (player.src) player.currentTime = cue.start;
+        sync();
+      };
+      header.append(seek);
+      if (!track)
+        for (const prop of ["start", "end"]) {
+          const field = document.createElement("input");
+          field.type = "number";
+          field.step = ".001";
+          field.min = 0;
+          field.value = cue[prop];
+          field.setAttribute("aria-label", prop + " seconds");
+          field.onchange = () => {
+            const old = cue[prop];
+            cue[prop] = field.valueAsNumber;
+            if (!valid(cues)) {
+              cue[prop] = old;
+              field.value = old;
+              return;
+            }
+            update();
+            sync();
+            notice("Timing updated for new jobs.");
+          };
+          header.append(field);
+        }
+      header.append(warning);
+      update();
+      const pair = document.createElement("div");
+      pair.className = "sub-pair";
+      for (const original of track ? [true, false] : [false]) {
+        const label = document.createElement("label");
+        label.textContent = original || !track ? "Original" : track.language;
+        const field = document.createElement("textarea");
+        field.dir = "auto";
+        field.readOnly = original;
+        field.value = original ? track.source[i].text : cue.text;
+        field.oninput = () => {
+          cue.text = field.value;
+          dirty = !!track;
+          notice(
+            track ? "Unsaved translation" : "Original updated for new jobs.",
+          );
+          update();
+          sync();
+        };
+        label.append(field);
+        pair.append(label);
+      }
+      row.append(header, pair);
+      fragment.append(row);
+    });
+    $("rows").replaceChildren(fragment);
+    sync();
+  }
+  const canLeave = () =>
+    !dirty || confirm("Discard unsaved translation edits?");
+  $("original").onclick = () => {
+    if (canLeave()) {
+      track = null;
+      dirty = false;
+      notice("");
+      display();
+    }
+  };
+  $("open").onclick = async () => {
+    if (!canLeave()) return;
+    const language = $("track").value,
+      path = url() + "/track?language=" + encodeURIComponent(language);
+    try {
+      const data = await (await checked(await fetch(path))).json();
+      track = {
+        path,
+        language,
+        source: data.segments,
+        cues: data.segments.map((c, i) => ({
+          ...c,
+          text: data.translations[i],
+        })),
+      };
+      dirty = false;
+      notice("");
+      display();
+      $("results").scrollIntoView({ block: "start" });
+    } catch (e) {
+      report(e);
+    }
+  };
+  $("commit").onclick = async () => {
+    if (!valid(track.cues)) return;
+    const snapshot = track,
+      text = JSON.stringify(track.cues.map((c) => c.text));
+    try {
+      await checked(
+        await fetch(track.path, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: text,
+        }),
+      );
+      if (
+        track === snapshot &&
+        text === JSON.stringify(track.cues.map((c) => c.text))
+      ) {
+        dirty = false;
+        notice("Translation saved.");
+      }
+    } catch (e) {
+      notice(e.message);
+    }
+  };
+  $("wrap").onclick = () => {
+    const opts = limits();
+    if (
+      opts.minimum >= opts.maximum ||
+      Array.from($("results").querySelectorAll("details input")).some(
+        (el) => !el.value || !el.checkValidity(),
+      )
+    )
+      return notice("Check the readability limits.");
+    if (!valid(current())) return;
+    if (track) {
+      for (const cue of track.cues)
+        cue.text = EoleCues.lines(cue.text, opts.width).join("\n");
+      dirty = true;
+      notice("Review flagged lines and save the translation.");
+    } else {
+      transcript.segments = EoleCues.segment(
+        transcript.segments,
+        transcript.words,
+        opts,
+      );
+      notice("Review estimated times before translating.");
+    }
+    display();
+  };
   for (const fmt of ["srt", "vtt", "json"])
-    $(fmt).onclick = () =>
+    $(fmt).onclick = () => {
+      if (!valid(current())) return;
       save(
         new Blob([
           fmt === "json"
-            ? JSON.stringify(transcript)
-            : render(transcript.segments, fmt),
+            ? JSON.stringify(
+                track
+                  ? { segments: track.cues, language: track.language }
+                  : transcript,
+              )
+            : render(current(), fmt),
         ]),
-        "original." + fmt,
+        (track?.language || "original") + "." + fmt,
       );
+    };
   $("file").onchange = () => {
     $("url").value = "";
   };
@@ -291,6 +571,7 @@
   };
   $("stop").onclick = () => controller?.abort();
   $("go").onclick = async () => {
+    if (!canLeave()) return;
     controller = new AbortController();
     const signal = controller.signal;
     $("go").disabled = true;
@@ -327,10 +608,14 @@
         }),
       );
       transcript = await response.json();
-      media = input;
+      track = null;
+      dirty = false;
+      attach(input, transcript);
+      notice("");
+      display();
       count();
       $("message").textContent = "";
-      $("text").textContent = render(transcript.segments, "srt");
+
       $("results").hidden = false;
       $("status").textContent =
         transcript.segments.length +

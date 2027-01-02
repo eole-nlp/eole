@@ -34,6 +34,7 @@ class TranslationJob(BaseModel):
     targets: list[str] = Field(min_length=1, max_length=128)
     segments: list[Cue] = Field(min_length=1, max_length=20000)
     glossary: list[Term] = Field(default_factory=list, max_length=100)
+    use_context: bool = False
     batch_size: int = Field(default=8, ge=1, le=64)
 
 
@@ -65,7 +66,7 @@ def archive(folder, job, done):
                     cues = translated(job, read(folder / f"{index}.json"))
                     name = "translations/" + LANGUAGE_CODES.get(target, f"target-{index}")
                 for fmt in ("srt", "vtt"):
-                    bundle.writestr(f"{name}.{fmt}", render_subtitles(cues, fmt))
+                    bundle.writestr(f"{name}.{fmt}", render_subtitles(cues, fmt, preserve_lines=True))
     return FileResponse(output.name, filename="subtitles.zip", background=BackgroundTask(os.unlink, output.name))
 
 
@@ -86,13 +87,22 @@ def validate(server, job):
     return model
 
 
-async def batch(model, job, target, indices):
+async def batch(model, job, target, indices, *, contextual=False):
     limit, context = model.get_model_limits()
     request = TranslationRequest(
         model=job.model, text=job.segments[indices[0]].text, source=job.source, target=target, glossary=job.glossary
     )
     prompts = []
     for i in indices:
+        if contextual:
+            neighbors = []
+            if i:
+                neighbors.append("Previous cue: " + job.segments[i - 1].text[:1000])
+            if i + 1 < len(job.segments):
+                neighbors.append("Next cue: " + job.segments[i + 1].text[:1000])
+            if neighbors:
+                neighbors.append("Use these cues for context only. Translate only the requested text.")
+            request.context = "\n".join(neighbors)
         prompt = translation_prompt(request, job.segments[i].text)
         prompt = model.apply_chat_template([dict(role="user", content=prompt)])
         if context and model.count_tokens(prompt, is_chat_prompt=True) > context:
@@ -184,7 +194,18 @@ class SubtitleJobs:
                                 await self.workspace.prepare(job.model, model, row, speculation="off")
                                 row["status"] = "translating"
                                 indices = order[start : start + job.batch_size]
-                                texts = await batch(model, job, target, indices)
+                                try:
+                                    texts = await batch(model, job, target, indices, contextual=job.use_context)
+                                except ValueError:
+                                    if not job.use_context:
+                                        raise
+                                    # Retry invalid contextual output independently without neighbors.
+                                    texts = []
+                                    for i in indices:
+                                        if stop.is_set() or row["cancel"].is_set():
+                                            state["status"] = "paused"
+                                            return
+                                        texts.extend(await batch(model, job, target, [i]))
                             for i, text in zip(indices, texts, strict=True):
                                 values[i] = text
                             await asyncio.to_thread(write, dest, values)
@@ -246,3 +267,23 @@ def register_jobs(app, server, workspace):
         folder = jobs.folder(key)
         job = TranslationJob(**read(folder / "job.json"))
         return await asyncio.to_thread(archive, folder, job, (await status(key))["done"])
+
+    def track(key, language):
+        folder = jobs.folder(key)
+        job = TranslationJob(**read(folder / "job.json"))
+        if language not in job.targets or language not in read(folder / "status.json")["done"]:
+            raise HTTPException(404, "Track is not complete.")
+        return job, folder / f"{job.targets.index(language)}.json"
+
+    @app.get(base + "/{key}/track")
+    async def get_track(key: str, language: str):
+        job, dest = track(key, language)
+        return dict(segments=job.segments, translations=read(dest), source=job.source)
+
+    @app.put(base + "/{key}/track")
+    async def save_track(key: str, language: str, texts: list[str]):
+        job, dest = track(key, language)
+        if len(texts) != len(job.segments) or any(not t.strip() or len(t) > 4000 for t in texts):
+            raise HTTPException(422, "Supply a nonempty translation for every original cue.")
+        write(dest, texts)
+        return Response(status_code=204)

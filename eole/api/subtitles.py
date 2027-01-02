@@ -58,9 +58,9 @@ def translate_subtitles(
     return _render(times, [row.translation for row in results], format)
 
 
-def render_subtitles(segments, format):
+def render_subtitles(segments, format, *, preserve_lines=False):
     sources, times = _cue_data(segments, format)
-    return _render(times, sources, format)
+    return _render(times, sources, format, preserve_lines=preserve_lines)
 
 
 def _cue_data(transcript, format):
@@ -89,10 +89,11 @@ def _cue_data(transcript, format):
     return sources, times
 
 
-def _render(times, texts, format):
+def _render(times, texts, format, *, preserve_lines=False):
     cues = ["WEBVTT"] if format == "vtt" else []
     for i, (time_range, value) in enumerate(zip(times, texts, strict=True), 1):
         # Keep plain text from injecting cue separators, arrows or markup.
-        text = escape(" ".join(value.split()), quote=False)
+        lines = value.splitlines() if preserve_lines else [value]
+        text = "\n".join(escape(" ".join(line.split()), quote=False) for line in lines if line.strip())
         cues.append(f"{i}\n{time_range}\n{text}")
     return "\n\n".join(cues) + "\n"
