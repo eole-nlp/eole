@@ -71,6 +71,18 @@ class TestRunPodGateway(unittest.TestCase):
                     self.assertIn("Bearer", response.headers["www-authenticate"])
         self.assertFalse(self.requests)
 
+    def test_media_requires_authentication_and_preserves_upload_and_url(self):
+        self.state["stage"] = "ready"
+        for path in ["/ui/subtitles/import", "/ui/subtitles/transcribe", "/ui/subtitles/jobs"]:
+            self.assertEqual(self.client.post(path, auth=None).status_code, 401)
+        self.assertFalse(self.requests)
+        url = "https://example.org/media.mp4"
+        self.client.post("/ui/subtitles/import", headers={"x-media-url": url})
+        self.assertEqual(self.requests[-1][0].headers["x-media-url"], url)
+        self.client.post("/ui/subtitles/transcribe?model=cohere-transcribe-nano", content=b"media")
+        self.assertEqual(self.requests[-1][1], b"media")
+        self.assertEqual(self.requests[-1][0].url.params["model"], "cohere-transcribe-nano")
+
     def test_missing_or_unresolved_password_is_rejected(self):
         for password in ["", "short", "{{ RUNPOD_SECRET_eole_password }}"]:
             with self.assertRaises(ValueError):
@@ -208,6 +220,8 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
         (path / "config.json").write_text(json.dumps({"tokenizer": str(path / "tokenizer.json")}))
         (path / "tokenizer.json").write_text("{}")
         (path / "model.00.safetensors").touch()
+        (path / "alignment_tokenizer").mkdir(exist_ok=True)
+        (path / "alignment_tokenizer/tokenizer.json").write_text("{}")
 
     def test_mountinfo_recognizes_bind_mounts_escaped_paths_and_nested_mounts(self):
         mounts = """1 0 0:1 / / rw - overlay overlay rw
@@ -250,8 +264,8 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
     def test_completed_models_reduce_storage_requirement_after_restart(self):
         with patch.dict("os.environ", {"EOLE_QWEN_VARIANT": "both"}, clear=True):
             cold = preparation_space(self.root)
-            self.assertGreater(cold, 95 * 1024**3)
-            self.assertLess(cold, 105 * 1024**3)
+            self.assertGreater(cold, 105 * 1024**3)
+            self.assertLess(cold, 114 * 1024**3)
             self.assertLess(cold, 250 * 10**9)
             for role, model_id in [*QWEN_MODELS.items(), *WORKSPACE_MODELS.items()]:
                 _, identity = model_options(model_id, role)
@@ -284,7 +298,7 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.deployment.drafter(), path)
         self.assertEqual(len(calls), 2)
         source = Path(__file__).resolve().parents[1]
-        models = {role: self.root / role for role in ["int4", "bf16", "translate", "ocr"]}
+        models = {role: self.root / role for role in [*QWEN_MODELS, *WORKSPACE_MODELS]}
         models["dflash2"] = path
         with patch.dict("os.environ", {"EOLE_QWEN_VARIANT": "both"}):
             settings = workspace_settings(source, models)
@@ -451,7 +465,7 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((self.root / "eole" / "_ops.test.so").read_bytes(), b"bundled")
 
     def test_workspace_routes_models_and_enforces_single_resident_model(self):
-        models = {role: self.root / role for role in ["int4", "bf16", "translate", "ocr"]}
+        models = {role: self.root / role for role in [*QWEN_MODELS, *WORKSPACE_MODELS]}
         source = Path(__file__).resolve().parents[1]
         for choice, ids in [
             ("int4", ["qwen3.8-27B"]),
@@ -463,7 +477,7 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(settings["model_policy"], "single")
             self.assertEqual(
                 [m["id"] for m in settings["models"]],
-                ids + ["hy-mt2-7b", "deepseek-ocr"],
+                ids + ["hy-mt3-1.8b", "hy-mt2-7b", "deepseek-ocr", "cohere-transcribe-nano"],
             )
             self.assertEqual([m["id"] for m in settings["models"] if m["preload"]], [ids[0]])
             self.assertTrue(all(m["warmup"] for m in settings["models"][: len(ids)]))
@@ -475,7 +489,12 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("dflash2_model", entry["config"])
             self.assertEqual(settings["workspace"]["models"]["chat"], ids[0])
             self.assertEqual(settings["workspace"]["models"]["ocr"], "deepseek-ocr")
-            self.assertEqual(settings["workspace"]["models"]["translate"], "hy-mt2-7b")
+            self.assertEqual(settings["workspace"]["models"]["translate"], "hy-mt3-1.8b")
+            self.assertEqual(settings["workspace"]["models"]["audio"], "cohere-transcribe-nano")
+            entries = {m["id"]: m for m in settings["models"]}
+            self.assertEqual(entries["cohere-transcribe-nano"]["path"], str(models["audio"]))
+            self.assertEqual(entries["cohere-transcribe-nano"]["config"]["data_type"], "audio")
+            self.assertEqual(entries["hy-mt3-1.8b"]["path"], str(models["mt3"]))
             self.assertNotIn("${", json.dumps(settings))
         with patch.dict("os.environ", {"EOLE_QWEN_VARIANT": "unknown"}):
             with self.assertRaises(ValueError):
@@ -486,6 +505,8 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
 
         async def command(*args):
             calls.append(args)
+            if args[2] == "eole.bin.main":
+                self.checkpoint(Path(args[-2]))
             if args[2] == "download":
                 self.checkpoint(Path(args[-1]))
 
@@ -500,15 +521,45 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(identity["revision"], MODEL_CATALOG[role]["revision"])
                 self.assertTrue((model / "tokenizer.json").is_file())
                 self.assertEqual(await self.deployment.model(model_id, role), model)
-            self.assertEqual(len(set(checkpoints)), 4)
-            self.assertEqual(len(calls), 8)
+            self.assertEqual(len(set(checkpoints)), 6)
+            self.assertEqual(len(calls), 13)
+            self.assertEqual(calls[-1][2:5], ("eole.bin.main", "convert", "HF"))
+            self.assertEqual(calls[-1][-1], "--check-tensors")
+            self.assertFalse(list(self.root.rglob("*.source")))
+
+    async def test_nano_requires_native_word_timing_assets(self):
+        path = self.root / "nano"
+        self.checkpoint(path)
+        with patch.dict("os.environ", {"EOLE_AUDIO_MODEL_PATH": str(path)}, clear=True):
+            self.assertEqual(await self.deployment.model(WORKSPACE_MODELS["audio"], "audio"), path)
+            (path / "alignment_tokenizer/tokenizer.json").unlink()
+            with self.assertRaisesRegex(ValueError, "alignment"):
+                await self.deployment.model(WORKSPACE_MODELS["audio"], "audio")
+
+    async def test_failed_conversion_keeps_verified_source_without_activating_model(self):
+        async def command(*args):
+            if args[2] == "download":
+                self.checkpoint(Path(args[-1]))
+            if args[2] == "eole.bin.main":
+                raise RuntimeError("conversion failed")
+
+        self.deployment.command = command
+        with self.assertRaisesRegex(RuntimeError, "conversion failed"):
+            await self.deployment.model(WORKSPACE_MODELS["mt3"], "mt3")
+        self.assertTrue(list(self.root.rglob("*.source")))
+        self.assertFalse(list(self.root.rglob("deployment.json")))
 
     def test_catalog_pins_all_models_and_release_template_packages_them(self):
-        self.assertEqual(set(MODEL_CATALOG), {"int4", "bf16", "translate", "ocr"})
-        for model in MODEL_CATALOG.values():
-            self.assertTrue(model["repo"].startswith("eole-nlp/"))
+        self.assertEqual(set(MODEL_CATALOG), {"int4", "bf16", "translate", "ocr", "mt3", "audio"})
+        for role, model in MODEL_CATALOG.items():
+            if role == "mt3":
+                self.assertEqual(model["repo"], "tencent/Hy-MT3-1.8B")
+            else:
+                self.assertTrue(model["repo"].startswith("eole-nlp/"))
+            if "files" in model:
+                self.assertEqual(sum(f["size"] for f in model["files"].values()), model["size_bytes"])
             self.assertRegex(model["revision"], r"^[0-9a-f]{40}$")
-            self.assertGreater(model["size_bytes"], 1024**3)
+            self.assertGreater(model["size_bytes"], 800 * 1024**2 if role == "audio" else 1024**3)
         recipe = Path(__file__).resolve().parents[1] / "recipes/runpod"
         template = json.loads((recipe / "template.json").read_text())
         from eole import __version__
@@ -522,6 +573,7 @@ class TestRunPodPreparation(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(spec["isPublic"])
         self.assertFalse(spec["isServerless"])
         self.assertEqual(spec["ports"], ["5000/http"])
+        self.assertEqual(spec["env"]["EOLE_MEDIA_URLS"], "1")
         self.assertEqual(spec["env"]["EOLE_PASSWORD"], "{{ RUNPOD_SECRET_eole_password }}")
         self.assertNotIn("5001", json.dumps(spec))
         with self.assertRaises(ValueError):

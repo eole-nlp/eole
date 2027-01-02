@@ -16,10 +16,10 @@ from eole.server.media_fetch import LIMIT
 from eole.server.model import is_audio_model, require_model
 
 
-async def run_child(command, timeout, data=None, output=asyncio.subprocess.DEVNULL):
+async def run_child(command, timeout, data=None, output=asyncio.subprocess.DEVNULL, *, env=None):
     try:
         process = await asyncio.create_subprocess_exec(
-            *command, stdin=asyncio.subprocess.PIPE, stdout=output, stderr=asyncio.subprocess.DEVNULL
+            *command, stdin=asyncio.subprocess.PIPE, stdout=output, stderr=asyncio.subprocess.DEVNULL, env=env
         )
     except FileNotFoundError as exc:
         raise HTTPException(503, "Install FFmpeg on the workspace host.") from exc
@@ -37,14 +37,22 @@ async def run_child(command, timeout, data=None, output=asyncio.subprocess.DEVNU
 
 async def remote(request: Request):
     if os.getenv("EOLE_MEDIA_URLS") != "1":
-        raise HTTPException(403, "Set EOLE_MEDIA_URLS=1 on a trusted local workspace to import URLs.")
+        raise HTTPException(403, "Set EOLE_MEDIA_URLS=1 on a trusted workspace to import URLs.")
     url = request.headers.get("x-media-url", "")
     folder = TemporaryDirectory()
     path = Path(folder.name) / "media"
     try:
+        # Do not pass gateway credentials, cloud secrets or Hub tokens to URL extractors.
+        allowed = ("PATH", "LD_LIBRARY_PATH", "SSL_CERT_FILE", "SSL_CERT_DIR", "SYSTEMROOT", "LANG")
+        env = {name: os.environ[name] for name in allowed if name in os.environ}
+        env["HOME"] = folder.name
         with path.open("wb") as stream:
             await run_child(
-                [sys.executable, "-I", str(Path(__file__).with_name("media_fetch.py"))], 600, url.encode(), stream
+                [sys.executable, "-I", str(Path(__file__).with_name("media_fetch.py"))],
+                600,
+                url.encode(),
+                stream,
+                env=env,
             )
         return FileResponse(path, media_type="application/octet-stream", background=BackgroundTask(folder.cleanup))
     except BaseException:
