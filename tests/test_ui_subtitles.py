@@ -107,3 +107,16 @@ def test_native_sample_rate_and_word_timing_override():
         path = "/ui/subtitles/transcribe?model=speech"
         assert session.post(path, content=audio).json()["words"] == [cue]
         assert session.post(path + "&words=false", content=audio).json()["words"] == []
+
+
+def test_media_import_isolates_deployment_secrets(client, monkeypatch):
+    monkeypatch.setenv("EOLE_MEDIA_URLS", "1")
+    monkeypatch.setenv("EOLE_PASSWORD", "private")
+    monkeypatch.setenv("HF_TOKEN", "private")
+    child = AsyncMock()
+    monkeypatch.setattr(ui_subtitles, "run_child", child)
+    response = client.post("/ui/subtitles/import", headers={"x-media-url": "https://example.org/clip"})
+    assert response.status_code == 200
+    env = child.call_args.kwargs["env"]
+    assert "EOLE_PASSWORD" not in env and "HF_TOKEN" not in env
+    assert "PATH" in env

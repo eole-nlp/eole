@@ -17,7 +17,7 @@ your browser and comes with the Eole server.
 ## On RunPod
 
 The [RunPod quickstart](../../../recipes/runpod/README.md#get-started) sets up
-the authenticated workspace for chat, translation, and OCR. It walks through the
+the authenticated workspace for chat, transcription, subtitle translation and OCR. It walks through the
 password secret and the 250 GB model volume before you launch the template.
 
 ## What to try
@@ -25,6 +25,7 @@ password secret and the 250 GB model volume before you launch the template.
 | Task | Guide |
 | --- | --- |
 | Chat with an image, or compare inference speed on your hardware | [Chat and benchmarking](../../../recipes/ui/README.md#workspace-features) |
+| Generate and review video subtitles | [Subtitle workspace](../../../recipes/ui/README.md#video-subtitles) |
 | Translate documents or subtitles with your own terminology | [Hy-MT2 translation workspace](../../../recipes/translation/README.md) |
 | Turn PDFs and scans into Markdown | [Documents and OCR](../../../recipes/ui/README.md#documents-pdf-and-image-ocr) |
 | Ask questions over a document collection | [Knowledge and RAG](../../../recipes/rag/README.md) |

@@ -1,7 +1,7 @@
 # Eole on RunPod
 
 Run the Eole workspace in your browser on a rented GPU. The deployment prepares
-**Qwen Chat, Hy-MT2 translation and DeepSeek-OCR documents** automatically.
+**Qwen Chat, multilingual subtitles, translation and DeepSeek-OCR documents** automatically.
 You do not need to install Eole, download models or run terminal commands.
 
 [![Deploy on RunPod](https://img.shields.io/badge/RunPod-Deploy%20Eole-673AB7?style=for-the-badge)](https://console.runpod.io/deploy?template=e9e19ozt9c&type=gpu)
@@ -12,9 +12,10 @@ that volume; it does not attach it automatically. The 60 GB container disk alone
 is not sufficient. Private cloud validation has passed INT4/BF16 Chat,
 translation, PDF OCR and automatic model switching with an attached volume.
 
-This recipe targets **`eole-runpod:0.7.5`**, with prebuilt Eole CUDA ops and
-pre-converted models from the public [eole-nlp organization](https://huggingface.co/eole-nlp).
-No HF token is required for these four checkpoints; no model conversion runs on the Pod.
+**Deployment status.** The subtitle workflow below requires a wrapper and full
+Eole image built from this revision. The published 0.7.5 image predates it.
+The new launcher downloads pinned public models, verifies their checksums and
+converts Hy-MT3 once. No Hub token is required for these models.
 Maintainers must first build a full Eole image containing those ops, publish the
 RunPod wrapper, and update the existing public template before the button uses it; see the [publishing steps](MAINTAINERS.md#publish-a-release).
 
@@ -41,8 +42,7 @@ RunPod wrapper, and update the existing public template before the button uses i
    revision, Qwen loads and warms inference before the workspace opens. Its first
    startup warms the configured decoding mode, normally DFlash2 with the INT8
    drafter. Restarts can reuse a compatible verifier from the volume.
-   Translation and OCR still load and warm
-   on first use. First preparation can take several minutes.
+   Speech, translation and OCR load on first use. First preparation can take several minutes.
 5. **Clean up when finished.** For a disposable test, choose **Terminate** in
    RunPod to delete the Pod and its attached Volume disk and end their charges.
    Save any outputs you want first. Choose **Stop** only if you intend to resume:
@@ -57,7 +57,8 @@ cost; it cannot skip those steps.
 | Workspace | Prepared model / behavior |
 |---|---|
 | Chat | [Qwen3.8-27B INT4](https://huggingface.co/eole-nlp/Qwen3.8-27B-INT4-eole); text and image conversations |
-| Translate | [Hy-MT2-7B](https://huggingface.co/eole-nlp/Hy-MT2-7B-eole); dedicated translation workflow |
+| Subtitles | [Cohere Transcribe 2 Nano](https://huggingface.co/eole-nlp/cohere-transcribe-2.0-nano-eole) with word timings, video preview, translation and ZIP export |
+| Translate | [Hy-MT3-1.8B](https://huggingface.co/tencent/Hy-MT3-1.8B) by default, plus [Hy-MT2-7B](https://huggingface.co/eole-nlp/Hy-MT2-7B-eole); dedicated translation workflow |
 | Documents (OCR) | [DeepSeek-OCR](https://huggingface.co/eole-nlp/DeepSeek-OCR-eole); upload PDFs/images and extract Markdown |
 | Knowledge (RAG) | Qwen answers questions using your documents; the embedding model downloads on first use |
 | Benchmark | Measure generation speed after warmup |
@@ -114,10 +115,31 @@ For the default deployment, change nothing. To try the
 | `bf16` | Original Qwen3.8-27B in BF16 | 80 GB minimum; 96 GB recommended |
 | `both` | Both models, selectable in Chat | 80 GB minimum; 96 GB recommended |
 
-Translation and OCR are included with every choice. Keep the **250 GB volume**.
-The original BF16 model has a larger download. Pre-converted checkpoints avoid
-conversion and its extra host RAM and disk requirements. For either option, use an **x86-64 host** and a driver
+Speech, both translation models and OCR are included with every choice. Keep the **250 GB volume**.
+The original BF16 model has a larger download. For either option, use an **x86-64 host** and a driver
 supporting **CUDA 13.2**; this image does not support Grace/ARM hosts.
+
+## Generate and translate subtitles
+
+1. Open **Subtitles** and upload an audio or video file. The authenticated template
+   also enables public HTTP(S) media and YouTube links. Set `EOLE_MEDIA_URLS=0`
+   for uploads only. Only enable links for trusted users with restricted outbound
+   network access. The importer rejects private network destinations. Some sites
+   block cloud IPs or supply audio only. Proxy limits may be lower than the
+   workspace limits of 1 GiB and four hours.
+2. Select **Generate subtitles**. Nano also serves dictation in Chat and Translate.
+   Review the timed cues and choose the spoken language in the translation settings
+   to exclude it from **Select all**.
+3. Translate with Hy-MT3 (102 languages and variants) or Hy-MT2 (38). The server
+   switches models on demand. Download completed tracks as a ZIP or edit one track
+   at a time. See the [editor guide](../ui/README.md#review-subtitles-with-the-player).
+
+Keep the same volume mounted at `/workspace`. Subtitle jobs, including transcript,
+glossary and translations, persist under `/workspace/eole/subtitles`. Use the same
+browser and origin to find saved job IDs. After a restart, sign in again and
+resume unfinished jobs. Reconnect the original media for playback. The workspace
+does not archive the video. Delete sensitive jobs after exporting. Use one Pod
+per deployment directory, including on a network volume.
 
 ## Open it from another computer
 

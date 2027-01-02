@@ -28,7 +28,7 @@ MODEL_CATALOG = json.loads((Path(__file__).resolve().parent / "models.json").rea
 MODEL_ID = MODEL_CATALOG["int4"]["repo"]
 RECIPE = Path(__file__).resolve().parent
 QWEN_MODELS = {role: MODEL_CATALOG[role]["repo"] for role in ("int4", "bf16")}
-WORKSPACE_MODELS = {role: MODEL_CATALOG[role]["repo"] for role in ("translate", "ocr")}
+WORKSPACE_MODELS = {role: MODEL_CATALOG[role]["repo"] for role in ("translate", "ocr", "audio", "mt3")}
 GIB = 1024**3
 STORAGE_HELP = "In RunPod deployment, choose Add volume → Volume disk, set 250 GB and mount it at /workspace."
 
@@ -57,13 +57,19 @@ def model_options(model_id, role):
         "bf16": "EOLE_BF16_MODEL",
         "translate": "EOLE_TRANSLATION_MODEL",
         "ocr": "EOLE_OCR_MODEL",
+        "audio": "EOLE_AUDIO_MODEL",
+        "mt3": "EOLE_MT3_MODEL",
     }[role]
     if role == "bf16" and qwen_variants() == ["bf16"]:
         prefix = "EOLE_MODEL"
     revision = os.environ.get(prefix + "_REVISION", MODEL_CATALOG[role]["revision"])
+    if "files" in MODEL_CATALOG[role] and revision != MODEL_CATALOG[role]["revision"]:
+        raise ValueError(f"{role} requires the catalog revision matching its pinned checksums")
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError(prefix + "_REVISION must be a full Hub commit SHA")
     identity = {"model": model_id, "revision": revision, "format": "eole"}
+    if role == "mt3":
+        identity["conversion"] = "hf-checked-v1"
     return os.environ.get(prefix + "_PATH"), identity
 
 
@@ -74,19 +80,19 @@ def checkpoint_path(root, identity):
 
 def completed_checkpoint(model, identity):
     marker = model / "deployment.json"
-    return marker.is_file() and valid_model(model) and json.loads(marker.read_text()) == identity
+    return marker.is_file() and valid_model(model, identity) and json.loads(marker.read_text()) == identity
 
 
 def preparation_space(root):
-    # Download directly into the final filesystem: no upstream weight cache or
-    # conversion output duplicates. Existing/partial files already consume disk;
+    # Hy-MT3 needs space for both source and output during conversion.
+    # Existing/partial files already consume disk;
     # conservatively reserve a complete missing checkpoint plus cache headroom.
     needed = 8 * GIB
     selected = [(v, QWEN_MODELS[v]) for v in qwen_variants()] + list(WORKSPACE_MODELS.items())
     for role, model_id in selected:
         explicit, identity = model_options(model_id, role)
         if not explicit and not completed_checkpoint(checkpoint_path(root, identity), identity):
-            needed += MODEL_CATALOG[role]["size_bytes"]
+            needed += MODEL_CATALOG[role]["size_bytes"] * (2 if role == "mt3" else 1)
     if not completed_drafter(drafter_path(root)):
         needed += sum(file["size"] for file in DFLASH2["files"].values())
     return needed
@@ -118,9 +124,8 @@ def qwen_variants():
 def workspace_settings(source, models):
     settings = yaml.safe_load((source / "recipes/ui/serve-showcase.yaml").read_text())
     settings["models_root"] = str(next(iter(models.values())).parent)
-    # The local showcase also includes speech. Keep this deployment on its provisioned models.
     roles = settings["workspace"]["models"]
-    roles.pop("audio", None)
+    subtitles = yaml.safe_load((source / "recipes/ui/serve-subtitles.yaml").read_text())
     by_id = {entry["id"]: entry for entry in settings["models"]}
     qwen, translation, ocr = (by_id[roles[role]] for role in ("chat", "translate", "ocr"))
     entries = []
@@ -133,7 +138,12 @@ def workspace_settings(source, models):
         entries.append(entry)
     translation["path"] = str(models["translate"])
     ocr["path"] = str(models["ocr"])
-    settings["models"] = [*entries, translation, ocr]
+    audio = by_id[roles["audio"]]
+    audio.update(path=str(models["audio"]), preload=False)
+    mt3 = next(m for m in subtitles["models"] if m["id"] == subtitles["workspace"]["models"]["translate"])
+    mt3.update(path=str(models["mt3"]), preload=False)
+    roles["translate"] = mt3["id"]
+    settings["models"] = [*entries, mt3, translation, ocr, audio]
     # Prepare only the default chat model; other models still load on selection.
     # Keeping this engine alive reuses the just-compiled verifier immediately.
     entries[0]["preload"] = True
@@ -143,7 +153,9 @@ def workspace_settings(source, models):
     return settings
 
 
-def valid_model(path):
+def valid_model(path, identity):
+    if identity["model"] == WORKSPACE_MODELS["audio"] and not (path / "alignment_tokenizer/tokenizer.json").is_file():
+        return False
     return (
         (path / "config.json").is_file()
         and (path / "tokenizer.json").is_file()
@@ -282,8 +294,8 @@ for i in range(torch.cuda.device_count()):
         explicit, identity = model_options(model_id, role)
         if explicit:
             model = Path(explicit).resolve()
-            if not valid_model(model):
-                raise ValueError("Existing model path must contain a converted checkpoint and tokenizer")
+            if not valid_model(model, identity):
+                raise ValueError("Expected a converted checkpoint and tokenizer (including alignment for Nano)")
             return model
         model = checkpoint_path(self.root, identity)
         if completed_checkpoint(model, identity):
@@ -292,16 +304,33 @@ for i in range(torch.cuda.device_count()):
         staging = model.with_name(model.name + ".partial")
         staging.mkdir(parents=True, exist_ok=True)
         helper = RECIPE / "checkpoints.py"
-        self.stage("download", f"Downloading pre-converted {model_id}. The first download can take several minutes…")
-        await self.command(sys.executable, helper, "download", model_id, identity["revision"], staging)
+        source = staging.with_suffix(".source") if role == "mt3" else staging
+        self.stage("download", f"Downloading {model_id}. The first download can take several minutes…")
+        await self.command(sys.executable, helper, "download", model_id, identity["revision"], source)
         self.stage("verify", f"Verifying downloaded files for {model_id}…")
-        await self.command(sys.executable, helper, "verify", model_id, identity["revision"], staging)
-        if not valid_model(staging):
+        await self.command(sys.executable, helper, "verify", model_id, identity["revision"], source)
+        if role == "mt3":
+            self.stage("verify", "Converting Hy-MT3 and checking output tensors…")
+            await self.command(
+                sys.executable,
+                "-m",
+                "eole.bin.main",
+                "convert",
+                "HF",
+                "--model_dir",
+                source,
+                "--output",
+                staging,
+                "--check-tensors",
+            )
+        if not valid_model(staging, identity):
             raise RuntimeError("Downloaded checkpoint is incomplete; see the private Pod logs")
         (staging / "deployment.json").write_text(json.dumps(identity))
         if model.exists():
             raise RuntimeError("An incomplete destination exists; preserve/remove it manually before retrying")
         staging.rename(model)
+        if source != staging:
+            shutil.rmtree(source)
         return model
 
     async def drafter(self):
@@ -380,6 +409,7 @@ def main():
     logging.basicConfig(level=logging.INFO)
     root = Path(os.environ.get("EOLE_DEPLOY_DIR", "/workspace/eole"))
     source = Path(os.environ.get("EOLE_SOURCE_DIR", "/eole"))
+    os.environ["EOLE_SUBTITLE_DIR"] = str(root / "subtitles")
     os.environ.setdefault("HF_HOME", str(root / "huggingface"))
     os.environ.setdefault("TORCHINDUCTOR_CACHE_DIR", str(root / "inductor"))
     os.environ.setdefault("TRITON_CACHE_DIR", str(root / "triton"))

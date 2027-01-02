@@ -11,6 +11,24 @@ from recipes.runpod.checkpoints import DFLASH2, download, main, manifest_files, 
 
 
 class TestCheckpointDownload(unittest.TestCase):
+    def test_subtitle_assets_use_exact_pins_and_preserve_alignment_tokenizer(self):
+        from recipes.runpod.launch import MODEL_CATALOG
+
+        for role in ("audio", "mt3"):
+            model = MODEL_CATALOG[role]
+            argv = ["checkpoints", "download", model["repo"], model["revision"], str(self.root)]
+            with patch("sys.argv", argv), patch("recipes.runpod.checkpoints.snapshot_download") as download_snapshot:
+                main()
+                kwargs = download_snapshot.call_args.kwargs
+                self.assertEqual(kwargs["revision"], model["revision"])
+                self.assertEqual(set(kwargs["allow_patterns"]), set(model["files"]))
+                if role == "audio":
+                    self.assertIn("alignment_tokenizer/tokenizer.json", kwargs["allow_patterns"])
+                argv[3] = "f" * 40
+                with self.assertRaisesRegex(ValueError, "pinned"):
+                    main()
+                download_snapshot.assert_called_once()
+
     def test_drafter_download_uses_pinned_files_without_target_manifest(self):
         with patch("sys.argv", ["checkpoints", "download-drafter", DFLASH2["repo"], DFLASH2["revision"], "/tmp/draft"]):
             with patch("recipes.runpod.checkpoints.snapshot_download") as snapshot:

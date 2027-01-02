@@ -1,4 +1,4 @@
-"""Download pinned, pre-converted Eole models without a second weight cache."""
+"""Download pinned workspace models without a second weight cache."""
 
 import argparse
 import hashlib
@@ -70,7 +70,20 @@ def main():
     parser.add_argument("revision")
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
-    if args.action.endswith("-drafter"):
+    # Nano has a nested alignment tokenizer and Hy-MT3 ships as a Transformers
+    # snapshot. Neither has a Hub model-manifest.json. Use only our bundled pins.
+    catalog = json.loads(Path(__file__).with_name("models.json").read_text())
+    pinned = next((m for m in catalog.values() if m["repo"] == args.repo and "files" in m), None)
+    if pinned and args.action in ("download", "verify"):
+        if args.revision != pinned["revision"]:
+            raise ValueError("Revision does not match the pinned workspace files")
+        if args.action == "download":
+            snapshot_download(
+                args.repo, revision=args.revision, local_dir=args.destination, allow_patterns=list(pinned["files"])
+            )
+        else:
+            verify_files(args.destination, pinned["files"])
+    elif args.action.endswith("-drafter"):
         if (args.repo, args.revision) != (DFLASH2["repo"], DFLASH2["revision"]):
             raise ValueError("Drafter must match the pinned deployment checkpoint")
         if args.action == "download-drafter":

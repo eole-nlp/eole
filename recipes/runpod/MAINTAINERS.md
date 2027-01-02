@@ -90,9 +90,9 @@ See [RunPod's storage configuration step](https://docs.runpod.io/get-started#con
 The launcher validates Linux mount information before compiling kernels or
 fetching models. It rejects the root filesystem and volatile mounts, including
 cache paths pointed outside persistent storage. Space estimates account for
-one copy of each pinned pre-converted checkpoint plus 8 GiB for download/compiler
+the pre-converted checkpoints, Hy-MT3 source and output, plus 8 GiB for download/compiler
 headroom, with completed checkpoints excluded. Downloads go directly into resumable
-staging directories; there is no second HF weight cache or conversion output. Filesystem space reports on shared storage may not
+staging directories; Hy-MT3 source files are removed after the converted model is activated. Filesystem space reports on shared storage may not
 reflect per-volume quotas; verify the provisioned capacity in RunPod as well.
 Storage errors are shown to the authenticated owner on the preparation page.
 
@@ -159,15 +159,22 @@ Add `--public` only when publishing a separate tested template. Never include
 actual passwords, API keys or HF tokens in template metadata; keep the Secret
 placeholder so each deploying account supplies its own credential.
 
-## Pre-converted checkpoint catalog
+## Checkpoint catalog
 
 `models.json` records public Eole repositories, immutable commit pins, expected
 file sizes and upstream attribution for INT4 Qwen, BF16 Qwen, Hy-MT2 and DeepSeek-OCR.
-All four packages passed a fresh private-Hub download, complete SHA256 comparison
+These four packages passed a fresh private-Hub download, complete SHA256 comparison
 and offline inference before publication. INT4 (with MTP), translation and OCR
 were tested on RTX 5090; the original BF16 checkpoint was tested on CPU using
 Eole's PyTorch fallback. These checks do not constitute GPU validation of a
 newly built release image.
+
+Nano and Hy-MT3 have pinned file lists, sizes and SHA256 hashes in `models.json`.
+Update the file metadata and revision together. Nano needs the nested alignment
+tokenizer. Hy-MT3 uses the upstream Transformers checkpoint and a versioned
+conversion cache. Bump the conversion identity in `model_options` if a converter
+change invalidates existing output. The wrapper checks for FFmpeg, TorchCodec
+and the subtitle API in the parent and installs yt-dlp and Deno.
 
 To update a model, validate the new Eole package first, then change its catalog
 commit and size together and rebuild the RunPod wrapper. The Eole parent image
@@ -188,16 +195,18 @@ The entrypoint starts the gateway immediately, then prepares the backend:
   uses `MAX_JOBS=2` by default. Triton/Inductor compilation remains separate.
 - Download the selected Qwen variant(s), Hy-MT2-7B and DeepSeek-OCR from public
   `eole-nlp/*-eole` repositories, pinned by full commit SHA in `models.json`.
-  No HF token is required. Original HF weights are not downloaded or converted.
+  Also fetch converted Cohere Transcribe 2 Nano and Tencent Hy-MT3-1.8B.
+  Verify the pinned files before converting Hy-MT3 with `--check-tensors`.
+  No HF token is required.
 - Download directly into a `.partial` model directory; interrupted transfers resume
-  in place. Verify every manifest file's size and SHA256, plus the shard index,
+  in place. For manifest packages, verify every manifest file's size and SHA256, plus the shard index,
   before writing the completion marker and atomically renaming the directory.
   Published configs use `${MODEL_PATH}` for portable tokenizer paths.
   Cached complete checkpoints skip downloading and hashing on restart. Older
   source-conversion caches are preserved but not selected by the new cache identity.
 - Run the existing `recipes/ui/serve-showcase.yaml` settings privately: BF16, FlashAttention,
   packed projections, 28,672-token context, 4,096 output tokens, three MTP drafts
-  and chunked prefill for Qwen. Translation/OCR retain their own recipe settings.
+  and chunked prefill for Qwen. Load Hy-MT3 settings from `recipes/ui/serve-subtitles.yaml`.
   `model_policy: single` and lazy loading keep only one inference model resident.
   FP32 normalization is unchanged.
 - Stream requests through the authenticated gateway, with SSE heartbeats during
@@ -206,7 +215,7 @@ The entrypoint starts the gateway immediately, then prepares the backend:
   on shutdown. Preparation failures remain visible on the status page; detailed
   errors stay in private Pod logs.
 
-`/workspace/eole` holds model weights, kernels and compiler caches. Reusing it
+`/workspace/eole` holds subtitle jobs, model weights, kernels and compiler caches. Reusing it
 avoids another download and reuses matching kernels. One startup
 writer owns this directory; use different `EOLE_DEPLOY_DIR` values if multiple
 Pods share a network volume. Container-local `/eole` can be recreated safely.
@@ -219,6 +228,9 @@ Pods share a network volume. Container-local `/eole` can be recreated safely.
 | `EOLE_QWEN_VARIANT` | `int4`, `bf16`, or `both`; selects which Qwen checkpoints to prepare |
 | `EOLE_BF16_MODEL_PATH` / `EOLE_BF16_MODEL_REVISION` | Existing BF16 checkpoint / HF revision when selecting `both` |
 | `EOLE_TRANSLATION_MODEL_PATH` / `EOLE_TRANSLATION_MODEL_REVISION` | Existing Hy-MT2 checkpoint / full Hub commit SHA |
+| `EOLE_AUDIO_MODEL_PATH` | Existing converted Nano checkpoint with alignment tokenizer |
+| `EOLE_MT3_MODEL_PATH` | Existing converted Hy-MT3-1.8B checkpoint, skips first-use conversion |
+| `EOLE_MEDIA_URLS` | Template enables authenticated public media imports with `1`. Set `0` for uploads only. |
 | `EOLE_OCR_MODEL_PATH` / `EOLE_OCR_MODEL_REVISION` | Existing DeepSeek-OCR checkpoint / full Hub commit SHA |
 | `EOLE_MODEL_REVISION` | Full Hub commit SHA; defaults to the catalog pin for the selected Qwen variant |
 | `EOLE_MODEL_PATH` | Optional converted default Qwen (INT4, or BF16 when selected alone); skips its download/verification |
@@ -246,8 +258,8 @@ curl -H "Authorization: Bearer $EOLE_PASSWORD" "$EOLE_URL/v1/models"
 
 ## Local end-to-end test
 
-The current launcher prepares all three workspaces. To reuse local checkpoints,
-set `EOLE_MODEL_PATH`, `EOLE_TRANSLATION_MODEL_PATH` and `EOLE_OCR_MODEL_PATH`
+To reuse local checkpoints, set `EOLE_MODEL_PATH`, `EOLE_TRANSLATION_MODEL_PATH`,
+`EOLE_AUDIO_MODEL_PATH`, `EOLE_MT3_MODEL_PATH` and `EOLE_OCR_MODEL_PATH`
 to their mounted container paths; otherwise missing models are downloaded.
 For `both`, also set `EOLE_BF16_MODEL_PATH` if reusing the BF16 checkpoint.
 
