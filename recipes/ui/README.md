@@ -574,3 +574,26 @@ for public YouTube videos. Use a current release and its required JS runtime.
 Import requires a downloadable single stream. Live streams, playlists, pages
 requiring login and DRM are unsupported. Downloads pass through the browser,
 then use the same upload path. Restrict outbound access on shared networks.
+
+### Translate and resume
+
+Configure an instruction model alongside the speech model. Set
+`model_policy: single` to unload the speech checkpoint before translation.
+The translation workspace recognizes `hy-mt3` in the model ID or path.
+For a custom ID, use `translation: {profile: hy-mt3, prompt_style: instruction}`.
+The default profile has 38 Hy-MT2 targets. Hy-MT3 has 102, following
+[Tencent's language table](https://huggingface.co/tencent/Hy-MT3-7B#supported-languages).
+An explicit `translation.languages` list takes precedence.
+
+Select the source language to omit it from Select all. With Auto, all targets
+are available. Save a selection in the browser or specify shared glossary
+entries as `source = translation` lines. Use **Translate cues** to start a
+background job. Set the model's inference batch size as well as cues per batch
+for throughput. Pause between batches, resume unfinished languages after a
+restart, or download completed SRT and VTT tracks in a ZIP while work continues.
+
+Run one server process per job directory. The server stores plain-text cues,
+glossary and outputs in `EOLE_SUBTITLE_DIR` (default `~/.cache/eole/subtitles`)
+until you delete the job. The browser remembers job IDs. Anyone with workspace
+access and the job URL can retrieve the results. Use private storage and keep
+model IDs consistent across restarts. The media itself is not retained there.

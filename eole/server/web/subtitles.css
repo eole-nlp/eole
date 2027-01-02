@@ -12,6 +12,12 @@
   border-radius: var(--radius);
   padding: 22px;
 }
+#sub-settings {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .sub-card h2 {
   margin: 0;
   font-size: 20px;
@@ -59,4 +65,30 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   line-height: 1.55;
+}
+#sub-targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
+  gap: 10px;
+  padding: 12px 0;
+  max-height: 200px;
+  overflow: auto;
+  margin-bottom: 12px;
+  font-size: 14px;
+}
+#view-subtitles :is(input, progress) {
+  accent-color: var(--accent);
+}
+#sub-progress {
+  width: 100%;
+  margin: 16px 0 8px;
+}
+#sub-jobs {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+#sub-jobstate,
+#sub-message {
+  font-size: 14px;
+  color: var(--muted);
 }
