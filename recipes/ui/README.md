@@ -600,6 +600,7 @@ model IDs consistent across restarts. The media itself is not retained there.
 
 ### Review subtitles with the player
 
+Cohere uses word timings to split long decoding windows into display cues automatically.
 Click a cue time to seek. Playback highlights the current cue. Edit original
 text and start/end seconds before translating. **Reflow cues** uses word
 timings where possible and estimates other boundaries. Set width, speed and

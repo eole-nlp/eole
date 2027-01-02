@@ -608,6 +608,15 @@
         }),
       );
       transcript = await response.json();
+      // Cohere segments are decoding windows. Use word timings to create display cues.
+      const speech = speechModels.find((m) => m.id === params.get("model"));
+      if (speech?.speech?.words && transcript.words.length) {
+        transcript.segments = EoleCues.segment(
+          transcript.segments,
+          transcript.words,
+          limits(),
+        );
+      }
       track = null;
       dirty = false;
       attach(input, transcript);
