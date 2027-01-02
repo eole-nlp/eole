@@ -139,7 +139,23 @@
       report(e);
     }
   }
-  $("history").onchange = refresh;
+  let reviewVersion = 0;
+  function switchJob() {
+    if (track && track.jobId !== key()) {
+      if (!canLeave()) {
+        $("history").value = track.jobId;
+        return;
+      }
+      clearReview();
+    }
+    // A previous job's track request may still be in flight.
+    reviewVersion++;
+    $("track").replaceChildren();
+    $("open").disabled = true;
+    $("zip").disabled = true;
+    return refresh();
+  }
+  $("history").onchange = switchJob;
   $("translate").onclick = async () => {
     if (!valid(transcript.segments)) return;
     $("translate").disabled = true;
@@ -182,7 +198,7 @@
       localStorage.setItem("eole.sub.jobs", JSON.stringify(jobs));
       historyList();
       $("message").textContent = "Job saved on this server.";
-      refresh();
+      switchJob();
     } catch (e) {
       report(e);
     } finally {
@@ -200,6 +216,9 @@
     };
   $("delete").onclick = async () => {
     if (!confirm("Delete this saved job and its subtitle tracks?")) return;
+    if (!canLeave()) return;
+    if (track) clearReview();
+    reviewVersion++;
     const id = key();
     try {
       const response = await fetch(url(), { method: "DELETE" });
@@ -209,7 +228,7 @@
         JSON.stringify(historyList().filter((j) => j.id !== id)),
       );
       historyList();
-      refresh();
+      switchJob();
     } catch (e) {
       report(e);
     }
@@ -468,21 +487,35 @@
   }
   const canLeave = () =>
     !dirty || confirm("Discard unsaved translation edits?");
-  $("original").onclick = () => {
-    if (canLeave()) {
-      track = null;
-      dirty = false;
-      notice("");
-      display();
+  function clearReview() {
+    track = null;
+    dirty = false;
+    notice("");
+    if (transcript) display();
+    else {
+      $("results").hidden = true;
+      $("commit").hidden = true;
+      $("rows").replaceChildren();
+      $("caption").textContent = "";
+      player.pause();
     }
+  }
+  $("original").onclick = () => {
+    if (!canLeave()) return;
+    reviewVersion++;
+    clearReview();
   };
   $("open").onclick = async () => {
     if (!canLeave()) return;
+    const jobId = key(),
+      version = ++reviewVersion;
     const language = $("track").value,
       path = url() + "/track?language=" + encodeURIComponent(language);
     try {
       const data = await (await checked(await fetch(path))).json();
+      if (version !== reviewVersion || jobId !== key()) return;
       track = {
+        jobId,
         path,
         language,
         source: data.segments,
@@ -500,7 +533,7 @@
     }
   };
   $("commit").onclick = async () => {
-    if (!valid(track.cues)) return;
+    if (!track || track.jobId !== key() || !valid(track.cues)) return;
     const snapshot = track,
       text = JSON.stringify(track.cues.map((c) => c.text));
     try {
@@ -608,6 +641,7 @@
         }),
       );
       transcript = await response.json();
+      reviewVersion++;
       // Cohere segments are decoding windows. Use word timings to create display cues.
       const speech = speechModels.find((m) => m.id === params.get("model"));
       if (speech?.speech?.words && transcript.words.length) {

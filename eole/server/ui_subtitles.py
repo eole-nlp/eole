@@ -162,7 +162,7 @@ def register_subtitles(app, server, workspace):
                                 end = min(start / rate + cue["end"], boundary)
                                 if round(begin * 1000) >= round(end * 1000):
                                     # A recognizer can emit trailing text against padded silence.
-                                    if target and cue["text"].strip():
+                                    if target is segments and segments and cue["text"].strip():
                                         target[-1]["text"] += " " + cue["text"].strip()
                                     continue
                                 target.append(
