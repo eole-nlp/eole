@@ -538,11 +538,31 @@ provisioning or rebuilding; local Docker still uses the checkpoint you provide.
 
 ## Video subtitles
 
-Install FFmpeg on the server and configure a 16 kHz audio checkpoint with
-`config: {data_type: audio, beam_size: 1, top_k: 1}`. Open **Subtitles**, choose
-the model and upload a video or recording. Set a spoken language code if the
-model requires one. Word timings and voice detection require model support and
-a configured detector for VAD. Download the original SRT, WebVTT or transcript JSON.
+Open **Subtitles** in the [local showcase](serve-showcase.yaml) or start the
+[subtitle workspace](serve-subtitles.yaml) directly. Both use **Cohere
+Transcribe 2 Nano** for speech and dictation. The server downloads the converted
+`eole-nlp/cohere-transcribe-2.0-nano-eole` checkpoint on first use. Install
+`eole[audio]` and the FFmpeg executable. From the repository root run
+
+```bash
+export EOLE_MODEL_DIR=/path/to/models
+eole serve -c recipes/ui/serve-subtitles.yaml --host 127.0.0.1 --port 5000
+```
+
+Upload a recording or video. FFmpeg resamples the audio for the selected model.
+Nano defaults to automatic language selection, clean transcripts and native word
+timings. Download the original SRT, WebVTT or transcript JSON. Voice detection
+requires a configured VAD model. You can select Whisper or any other configured
+speech model. Subtitles remembers your selection. In custom recipes set
+`workspace.models.audio` to share a preferred model with dictation.
+
+The subtitle recipe loads one model at a time. Speech works independently of
+the optional chat and translation checkpoints. For Chat use the Qwen3.8 INT4
+checkpoint from the quick start above. For Translate prepare Hy-MT3 once
+
+```bash
+eole convert HF --model_dir tencent/Hy-MT3-1.8B --output "$EOLE_MODEL_DIR/Hy-MT3-1.8B"
+```
 
 Uploads are bounded to 1 GiB and four hours. The server decodes the first audio
 track in temporary storage and transcribes five-minute windows. Speech crossing

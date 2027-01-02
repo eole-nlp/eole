@@ -2,6 +2,15 @@
 (() => {
   const $ = (name) => document.getElementById("sub-" + name);
   let media, transcript, controller;
+  let speechModels = [];
+  function resetTimings() {
+    const selected = speechModels.find((m) => m.id === $("model").value);
+    $("words").checked = !!selected?.speech?.words;
+  }
+  $("model").onchange = () => {
+    EoleUI.rememberModel("audio", $("model").value);
+    resetTimings();
+  };
   window.addEventListener("eole:state", ({ detail }) => {
     const choices = detail.models.filter((m) => m.audio);
     const model = EoleUI.chooseModel(
@@ -10,11 +19,20 @@
       choices,
       $("model").value,
     );
-    $("model").replaceChildren(...choices.map((m) => new Option(m.id, m.id)));
+    const previous = $("model").value;
+    if (
+      JSON.stringify(choices.map((m) => m.id)) !==
+      JSON.stringify(speechModels.map((m) => m.id))
+    ) {
+      $("model").replaceChildren(...choices.map((m) => new Option(m.id, m.id)));
+    }
+    speechModels = choices;
     $("model").value = model;
+    if (previous !== model) resetTimings();
     $("go").disabled = !model || !!controller;
     if (!model)
-      $("status").textContent = "Configure a speech model to transcribe media.";
+      $("status").textContent =
+        "Start with recipes/ui/serve-subtitles.yaml to use Cohere Transcribe 2 Nano.";
   });
   async function checked(response) {
     if (!response.ok) {

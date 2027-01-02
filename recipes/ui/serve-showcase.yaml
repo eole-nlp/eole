@@ -6,6 +6,7 @@ workspace:
   models:
     chat: qwen3.8-27B
     translate: hy-mt2-7b
+    audio: cohere-transcribe-nano
     ocr: deepseek-ocr
     knowledge: qwen3.8-27B
 knowledge:
@@ -89,3 +90,12 @@ models:
     fuse_kvq: true
     fuse_gate: false
     report_time: true
+- id: cohere-transcribe-nano
+  path: eole-nlp/cohere-transcribe-2.0-nano-eole
+  config:
+    data_type: audio
+    compute_dtype: bf16
+    language: auto
+    transcript_mode: clean
+    beam_size: 1
+    batch_size: 1

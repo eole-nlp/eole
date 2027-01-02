@@ -118,7 +118,11 @@ def qwen_variants():
 def workspace_settings(source, models):
     settings = yaml.safe_load((source / "recipes/ui/serve-showcase.yaml").read_text())
     settings["models_root"] = str(next(iter(models.values())).parent)
-    qwen, translation, ocr = settings["models"]
+    # The local showcase also includes speech. Keep this deployment on its provisioned models.
+    roles = settings["workspace"]["models"]
+    roles.pop("audio", None)
+    by_id = {entry["id"]: entry for entry in settings["models"]}
+    qwen, translation, ocr = (by_id[roles[role]] for role in ("chat", "translate", "ocr"))
     entries = []
     for variant in qwen_variants():
         entry = json.loads(json.dumps(qwen))

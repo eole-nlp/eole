@@ -80,8 +80,8 @@ class Server(object):
             )
         if "audio" in defaults and models[defaults["audio"]].get("config", {}).get("data_type") != "audio":
             raise ValueError("workspace.models.audio requires a model configured with data_type: audio")
-        if self.workspace.get("default_view", "chat") not in ("chat", "translate", "ocr", "knowledge"):
-            raise ValueError("workspace.default_view must be chat, translate, ocr or knowledge")
+        if self.workspace.get("default_view", "chat") not in ("chat", "translate", "ocr", "knowledge", "subtitles"):
+            raise ValueError("workspace.default_view must be chat, translate, ocr, knowledge or subtitles")
         if self.model_policy == "single" and sum(bool(m.get("preload")) for m in server_config["models"]) > 1:
             raise ValueError("single model policy permits at most one preloaded model")
         for model in server_config["models"]:

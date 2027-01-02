@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, model_validator
 import eole
 from eole.predict.streamer import GenerationCancelled
 from eole.server import audio
-from eole.server.ui_subtitles import register_subtitles
+from eole.server.ui_subtitles import register_subtitles, speech_defaults
 from eole.server.model import is_audio_model, require_model
 from eole.server.ui_images import ChatImage, chat_prompt, image_capabilities
 from eole.server.ui_runtime import Workspace, event
@@ -160,6 +160,7 @@ class UIRoutes:
                     "id": model_id,
                     "loaded": model.loaded,
                     "audio": is_audio,
+                    **({"speech": speech_defaults(model)} if is_audio else {}),
                     "translation": {**translation, "available": accepts_text and translation["available"]},
                     "chat_available": chat,
                     "images_supported": image_capabilities(model),

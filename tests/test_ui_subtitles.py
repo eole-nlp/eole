@@ -47,3 +47,45 @@ def test_long_audio_offsets(client):
     result = client.post("/ui/subtitles/transcribe?model=asr", content=audio)
     assert result.status_code == 200, result.text
     assert [s["start"] for s in result.json()["segments"]] == [0, 300]
+
+
+def test_workspace_speech_defaults():
+    from eole.server.model import Server
+
+    for recipe in ("serve-showcase", "serve-subtitles", "serve-dictation"):
+        server = Server()
+        server.start(f"recipes/ui/{recipe}.yaml", load_preloaded=False)
+        model = server.models[server.workspace["models"]["audio"]]
+        assert ui_subtitles.speech_defaults(model) == {"nano": True, "words": True}
+        assert not model.loaded
+    whisper = SimpleNamespace(model_id="whisper", model_path="models/whisper")
+    assert ui_subtitles.speech_defaults(whisper) == {"nano": False, "words": False}
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="requires FFmpeg")
+def test_native_sample_rate_and_word_timing_override():
+    audio = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", "1", "-f", "flac", "pipe:1"]
+    )
+    cue = dict(start=0, end=1, text="Hello")
+
+    async def predict(inputs, settings):
+        assert len(inputs[0]) == 22050
+        data = {"segments": [cue], "words": [cue]} if settings["timestamps"] == "both" else [cue]
+        return None, [[json.dumps(data)]]
+
+    model = SimpleNamespace(
+        loaded=True,
+        model_id="speech",
+        infer_async=predict,
+        engine=SimpleNamespace(
+            config=SimpleNamespace(data_type="audio", model=SimpleNamespace(architecture="cohere_asr_v2")),
+            predictor=SimpleNamespace(sample_rate=22050),
+        ),
+    )
+    app = FastAPI()
+    ui_subtitles.register_subtitles(app, SimpleNamespace(models={"speech": model}), Workspace())
+    with TestClient(app) as session:
+        path = "/ui/subtitles/transcribe?model=speech"
+        assert session.post(path, content=audio).json()["words"] == [cue]
+        assert session.post(path + "&words=false", content=audio).json()["words"] == []

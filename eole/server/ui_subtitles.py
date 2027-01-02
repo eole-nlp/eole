@@ -52,9 +52,18 @@ async def remote(request: Request):
         raise
 
 
-async def decode(request, folder, rate):
+def speech_defaults(model):
+    """Recognize converted Cohere checkpoints before the first lazy load."""
+    identity = f"{getattr(model, 'model_id', '')} {os.path.expandvars(str(getattr(model, 'model_path', '')))}"
+    identity = identity.lower().replace("_", "-")
+    config = getattr(getattr(model, "engine", None), "config", None)
+    architecture = getattr(getattr(config, "model", None), "architecture", None)
+    cohere = architecture == "cohere_asr_v2" if architecture else "cohere-transcribe" in identity
+    return {"nano": cohere and "nano" in identity, "words": cohere}
+
+
+async def upload(request, folder):
     source = folder / "input"
-    audio = folder / "audio.f32"
     size = 0
     with source.open("wb") as output:
         async for part in request.stream():
@@ -62,6 +71,13 @@ async def decode(request, folder, rate):
             if size > LIMIT:
                 raise HTTPException(413, "Upload at most 1 GiB.")
             await asyncio.to_thread(output.write, part)
+    if not size:
+        raise HTTPException(422, "Upload a nonempty media file.")
+    return source
+
+
+async def decode(source, rate):
+    audio = source.with_suffix(".f32")
     await run_child(
         [
             "ffmpeg",
@@ -107,19 +123,22 @@ def register_subtitles(app, server, workspace):
     app.post("/ui/subtitles/import")(remote)
 
     @app.post("/ui/subtitles/transcribe")
-    async def transcribe(request: Request, model: str, language: str = "", vad: str = "none", words: bool = False):
+    async def transcribe(
+        request: Request, model: str, language: str = "", vad: str = "none", words: bool | None = None
+    ):
         import torch
 
         speech = require_model(server, model)
         if not is_audio_model(speech) or vad not in ("none", "chunk_skip", "segment"):
             raise HTTPException(422, "Choose an audio model and valid VAD mode.")
         with TemporaryDirectory() as folder:
-            rate = 16000
-            audio = await decode(request, Path(folder), rate)
+            source = await upload(request, Path(folder))
             async with workspace.track(model, "subtitles") as row, workspace.lock:
                 await workspace.prepare(model, speech, row)
-                if speech.engine.predictor.sample_rate != rate:
-                    raise HTTPException(422, "Select a 16 kHz speech checkpoint.")
+                rate = speech.engine.predictor.sample_rate
+                if words is None:
+                    words = speech_defaults(speech)["words"]
+                audio = await decode(source, rate)
                 row["status"] = "transcribing"
                 samples = torch.from_file(str(audio), size=audio.stat().st_size // 4)
                 settings = dict(timestamps="both" if words else "segment", task="transcribe", n_best=1, vad_mode=vad)

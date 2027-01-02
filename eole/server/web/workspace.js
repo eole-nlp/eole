@@ -14,6 +14,7 @@ window.EoleUI = {
         view === "translate"
           ? candidates.find((m) => m.translation?.preferred)?.id
           : null,
+        view === "audio" ? candidates.find((m) => m.speech?.nano)?.id : null,
         ids[0],
       ].find((id) => ids.includes(id)) || ""
     );
