@@ -139,7 +139,7 @@ Create a new engine after a worker failure. Call `terminate()` in a
   leaves it unchanged.
 
 `TranslationPipeline` uses the native engine for single-host data and tensor
-parallelism. Both public pipelines validate consecutive visible devices in
+parallelism. Public pipelines validate consecutive visible devices in
 `eole/api/execution.py`. The translation pipeline prepares prompts before
 dispatch. It checks completion and validates the ordered translations before
 scoring them once in the parent and reconstructing the document. Native
@@ -311,9 +311,9 @@ streaming, CT2 and generation-time reranking still require one process.
   and `translate_subtitles` from `eole.api`. See the [translation recipe](../recipes/translation/python.md).
   `TrainingPipeline` validates independent recipe copies and delegates to
   `eole.training.train`. The training runtime delivers progress from the lowest local rank
-  to the parent process. The top-level `eole` package lazily exposes both
+  to the parent process. The top-level `eole` package lazily exposes the public
   pipelines, their results and `TrainingProgress`. See the
-  [training recipe](../recipes/wmt17/python.md).
+  [training recipe](../recipes/wmt17/python.md) and [transcription, generation and scoring examples](../recipes/python-pipelines.md).
 
 `eole/server/`
 : FastAPI application. `app.py::create_app` builds the app and calls the

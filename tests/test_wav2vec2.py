@@ -206,6 +206,16 @@ def test_hf_conversion_and_engine_roundtrip(hf, modern):
                 engine.infer_list([audio * float("nan")])
         finally:
             engine.terminate()
+    from eole.api.transcription import TranscriptionPipeline
+
+    with TranscriptionPipeline(converted) as pipeline:
+        results = pipeline.transcribe_batch([audio, audio[:43]], timestamps="both")
+        assert [r.text for r in results] == ["A", "A"]
+        assert results[0].words[0].end == 80 / 16000
+        assert pipeline.transcribe(audio, timestamps="segment").segments[0].text == "A"
+        assert pipeline.align(audio, "a!").words[0].text == "a!"
+        with pytest.raises(ValueError, match="Whisper"):
+            pipeline.transcribe(audio, task="translate")
     torch.testing.assert_close(*features)
     os.environ["MODEL_PATH"] = "whisper"
     with pytest.raises(ValueError, match="sample rate"):

@@ -8,6 +8,7 @@ from typing import Literal
 
 from .document_batches import translate_batches
 from .translation import TranslationPipeline
+from .transcription import TimedText, Transcript
 
 
 def _milliseconds(value, index):
@@ -28,7 +29,7 @@ def _timestamp(ms, separator):
 
 def translate_subtitles(
     pipeline: TranslationPipeline,
-    transcript: dict | list,
+    transcript: dict | list | Transcript | tuple[TimedText, ...],
     *,
     format: Literal["srt", "vtt"] = "srt",
     source_lang: str = "auto",
@@ -43,24 +44,7 @@ def translate_subtitles(
     Times are absolute seconds rounded to milliseconds. Reject invalid or
     overlapping cues before inference. No word-level retiming is performed.
     """
-    if format not in ("srt", "vtt"):
-        raise ValueError("Expected srt or vtt")
-    segments = transcript.get("segments") if isinstance(transcript, dict) else transcript
-    if not isinstance(segments, list) or not segments:
-        raise ValueError("Expected a nonempty list of timed segments")
-    sources, times = [], []
-    previous_end = 0
-    separator = "," if format == "srt" else "."
-    for i, segment in enumerate(segments, 1):
-        if not isinstance(segment, dict) or not isinstance(segment.get("text"), str) or not segment["text"].strip():
-            raise ValueError(f"Missing text in segment {i}")
-        start = _milliseconds(segment.get("start"), i)
-        end = _milliseconds(segment.get("end"), i)
-        if start < previous_end or end <= start:
-            raise ValueError(f"Overlapping or empty time range in segment {i}")
-        previous_end = end
-        times.append(f"{_timestamp(start, separator)} --> {_timestamp(end, separator)}")
-        sources.append(segment["text"].strip())
+    sources, times = _cue_data(transcript, format)
     results = translate_batches(
         sources,
         lambda batch: pipeline.translate_batch(
@@ -71,9 +55,44 @@ def translate_subtitles(
         checkpoint_dir=checkpoint_dir,
         identity=lambda: [sources, times, format, source_lang, target_lang, glossary, pipeline._document_config()],
     )
+    return _render(times, [row.translation for row in results], format)
+
+
+def render_subtitles(segments, format):
+    sources, times = _cue_data(segments, format)
+    return _render(times, sources, format)
+
+
+def _cue_data(transcript, format):
+    if isinstance(transcript, Transcript):
+        transcript = transcript.segments
+    if format not in ("srt", "vtt"):
+        raise ValueError("Expected srt or vtt")
+    segments = transcript.get("segments") if isinstance(transcript, dict) else transcript
+    if not isinstance(segments, (list, tuple)) or not segments:
+        raise ValueError("Expected a nonempty list of timed segments")
+    sources, times = [], []
+    previous_end = 0
+    separator = "," if format == "srt" else "."
+    for i, segment in enumerate(segments, 1):
+        if isinstance(segment, TimedText):
+            segment = dict(text=segment.text, start=segment.start, end=segment.end)
+        if not isinstance(segment, dict) or not isinstance(segment.get("text"), str) or not segment["text"].strip():
+            raise ValueError(f"Missing text in segment {i}")
+        start = _milliseconds(segment.get("start"), i)
+        end = _milliseconds(segment.get("end"), i)
+        if start < previous_end or end <= start:
+            raise ValueError(f"Overlapping or empty time range in segment {i}")
+        previous_end = end
+        times.append(f"{_timestamp(start, separator)} --> {_timestamp(end, separator)}")
+        sources.append(segment["text"].strip())
+    return sources, times
+
+
+def _render(times, texts, format):
     cues = ["WEBVTT"] if format == "vtt" else []
-    for i, (time_range, result) in enumerate(zip(times, results, strict=True), 1):
+    for i, (time_range, value) in enumerate(zip(times, texts, strict=True), 1):
         # Keep plain text from injecting cue separators, arrows or markup.
-        text = escape(" ".join(result.translation.split()), quote=False)
+        text = escape(" ".join(value.split()), quote=False)
         cues.append(f"{i}\n{time_range}\n{text}")
     return "\n\n".join(cues) + "\n"

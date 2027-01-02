@@ -68,7 +68,9 @@ class GenerationStreamer:
         eos_token_ids=(),
         cancel_event=None,
         preserve_special_tokens=False,
+        id_tokenization=True,
     ):
+        self.id_tokenization = id_tokenization
         self.raw_tokenizer = None
         if preserve_special_tokens:
             from eole.transforms.tokenize_id import HuggingfaceTokenizer
@@ -192,10 +194,14 @@ class GenerationStreamer:
         if self.transform_pipe is not None:
             # Incremental decode: decode everything and yield the new suffix
             self._token_ids.append(token_id)
+            tokens = list(self._token_ids)
+            if not self.id_tokenization:
+                vocab = self.vocabs["tgt"].ids_to_tokens
+                tokens = " ".join(vocab[i] for i in tokens)
             new_text: str = (
                 self.raw_tokenizer.decode(self._token_ids, skip_special_tokens=False)
                 if self.raw_tokenizer is not None
-                else self.transform_pipe.apply_reverse(list(self._token_ids))
+                else self.transform_pipe.apply_reverse(tokens)
             )
             new_chunk: str = new_text[len(self._decoded_so_far) :]
             if new_chunk:

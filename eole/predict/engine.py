@@ -382,6 +382,7 @@ class InferenceEnginePY(InferenceEngine):
         streamer = GenerationStreamer(
             vocabs=self.vocabs,
             transform_pipe=self.transform_pipe,
+            id_tokenization=getattr(self.predictor, "id_tokenization", True),
             eos_token_ids=self.predictor._tgt_eos_idx if generation_stats is not None else (),
             cancel_event=cancel_event,
             preserve_special_tokens=preserve_special_tokens,
@@ -472,6 +473,12 @@ class InferenceEnginePY(InferenceEngine):
 
     def infer_list_parallel(self, src: List[str], settings: Optional[Dict[str, Any]] = None):
         return self._parallel.run(InferenceConstants.INFER_LIST, src, settings)
+
+    @property
+    def generation_usage(self):
+        """Ordered (source tokens, generated tokens excluding EOS, hit limit) for collect_usage calls."""
+        worker = self._parallel if self.config.world_size > 1 else self.predictor
+        return worker.generation_usage
 
     @property
     def output_limit_reached(self) -> bool:
