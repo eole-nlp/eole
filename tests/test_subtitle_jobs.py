@@ -39,7 +39,9 @@ def test_retry_and_archive(tmp_path, monkeypatch):
         engine=SimpleNamespace(config=SimpleNamespace(data_type="text"), predictor=None, output_limit_reached=False),
         apply_chat_template=lambda messages: messages[0]["content"],
         get_model_limits=lambda: (512, 0),
-        infer_async=AsyncMock(side_effect=[(None, [["B"], ["AAA"]]), ValueError("retry"), (None, [["D"], ["CCC"]])]),
+        infer_async=AsyncMock(
+            side_effect=[(None, [["B"], ["A｟newline｠AA"]]), ValueError("retry"), (None, [["D"], ["CCC"]])]
+        ),
     )
     workspace = Workspace()
     workspace.prepare = AsyncMock()
@@ -61,7 +63,7 @@ def test_retry_and_archive(tmp_path, monkeypatch):
         assert wait(client, url)["count"] == 4
         assert model.infer_async.call_count == 3
         track = url + "/track?language=French"
-        assert client.get(track).json()["translations"] == ["AAA", "B"]
+        assert client.get(track).json()["translations"] == ["A\nAA", "B"]
         assert client.put(track, json=[""]).status_code == 422
         assert client.put(track, json=["AAA\n& edited", "B"]).status_code == 204
         with ZipFile(BytesIO(client.get(url + "/download").content)) as z:
@@ -124,3 +126,15 @@ def test_pause_and_resume_partial_language(tmp_path, monkeypatch):
         assert client.post(url + "/resume").status_code == 200
         assert wait(client, url)["done"] == ["French"]
         assert len(calls) == 2
+
+
+def test_sentence_continuations():
+    from eole.server.subtitle_jobs import TranslationJob, finish_track
+
+    source = ["un mois de", "janvier. Peggy avec", "nos équipes.", "nos amis", "et", "à Paris"]
+    job = TranslationJob(
+        model="mt", targets=["English"], segments=[dict(start=i, end=i + 1, text=t) for i, t in enumerate(source)]
+    )
+    texts = ["a month of", "January. Peggy with", "Our teams.", "Our friends", "And", "Paris"]
+    finish_track(job, "English", texts)
+    assert texts == ["a month of", "January. Peggy with", "our teams.", "Our friends", "and", "Paris"]

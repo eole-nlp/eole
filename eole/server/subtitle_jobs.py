@@ -16,6 +16,7 @@ from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
 from eole.api.subtitles import render_subtitles
+from eole.constants import DefaultTokens
 from eole.predict.translation_utils import Term, TranslationRequest, check_placeholders, translation_prompt
 from eole.server.model import is_audio_model, require_model
 from eole.server.ui_subtitles import infer
@@ -48,8 +49,39 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def decode_breaks(text):
+    return text.replace(DefaultTokens.SEP, "\n")
+
+
+def continues_sentence(job, i):
+    return (
+        i > 0
+        and job.segments[i].text.lstrip()[:1].islower()
+        and not job.segments[i - 1].text.rstrip().endswith(tuple(".!?…。！？:"))
+    )
+
+
+# Keep names, months, acronyms and "I" intact when the model ignores the cue hint.
+_ENGLISH_OPENERS = frozenset(
+    "A An The My Your His Her Its Our Their This These Those And Or But With Of For From To At On In By As".split()
+)
+
+
+def finish_track(job, target, values):
+    if target != "English" or job.glossary:
+        return
+    for i, text in enumerate(values):
+        if not continues_sentence(job, i) or values[i - 1].rstrip()[-1:] in ".!?…。！？:":
+            continue
+        if text.split(maxsplit=1)[0] in _ENGLISH_OPENERS:
+            values[i] = text[0].lower() + text[1:]
+
+
 def translated(job, outputs):
-    return [dict(start=cue.start, end=cue.end, text=text) for cue, text in zip(job.segments, outputs, strict=True)]
+    return [
+        dict(start=cue.start, end=cue.end, text=decode_breaks(text))
+        for cue, text in zip(job.segments, outputs, strict=True)
+    ]
 
 
 def archive(folder, job, done):
@@ -94,15 +126,19 @@ async def batch(model, job, target, indices, *, contextual=False):
     )
     prompts = []
     for i in indices:
+        neighbors = []
         if contextual:
-            neighbors = []
             if i:
                 neighbors.append("Previous cue: " + job.segments[i - 1].text[:1000])
             if i + 1 < len(job.segments):
                 neighbors.append("Next cue: " + job.segments[i + 1].text[:1000])
             if neighbors:
                 neighbors.append("Use these cues for context only. Translate only the requested text.")
-            request.context = "\n".join(neighbors)
+        if continues_sentence(job, i):
+            neighbors.append(
+                "This subtitle continues a sentence. Start in lowercase unless the target language requires a capital."
+            )
+        request.context = "\n".join(neighbors)
         prompt = translation_prompt(request, job.segments[i].text)
         prompt = model.apply_chat_template([dict(role="user", content=prompt)])
         if context and model.count_tokens(prompt, is_chat_prompt=True) > context:
@@ -126,10 +162,11 @@ async def batch(model, job, target, indices, *, contextual=False):
         raise ValueError("Model reached its output limit. Shorten long cues.")
     values = []
     for i, (text,) in zip(indices, outputs, strict=True):
-        if not text.strip():
+        text = decode_breaks(text).strip()
+        if not text:
             raise ValueError("Empty translation.")
         check_placeholders(job.segments[i].text, text, i + 1)
-        values.append(text.strip())
+        values.append(text)
     return values
 
 
@@ -212,6 +249,9 @@ class SubtitleJobs:
                             state["count"] += len(indices)
                             write(path, state)
                             await asyncio.sleep(0)
+                        # Length-sorted batches can finish before their preceding cue.
+                        finish_track(job, target, values)
+                        await asyncio.to_thread(write, dest, values)
                         state["done"].append(target)
                     except (ValueError, HTTPException) as exc:
                         state["errors"][target] = str(exc)
@@ -278,7 +318,7 @@ def register_jobs(app, server, workspace):
     @app.get(base + "/{key}/track")
     async def get_track(key: str, language: str):
         job, dest = track(key, language)
-        return dict(segments=job.segments, translations=read(dest), source=job.source)
+        return dict(segments=job.segments, translations=[decode_breaks(t) for t in read(dest)], source=job.source)
 
     @app.put(base + "/{key}/track")
     async def save_track(key: str, language: str, texts: list[str]):
