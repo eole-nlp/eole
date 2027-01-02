@@ -535,3 +535,42 @@ RunPod images built from this source download and SHA256-verify the pinned
 DFlash2 drafter during preparation. INT4 and BF16 targets share one copy on the
 volume, and the selector is available after startup. Older images require manual
 provisioning or rebuilding; local Docker still uses the checkpoint you provide.
+
+## Video subtitles
+
+Open **Subtitles** in the [local showcase](serve-showcase.yaml) or start the
+[subtitle workspace](serve-subtitles.yaml) directly. Both use **Cohere
+Transcribe 2 Nano** for speech and dictation. The server downloads the converted
+`eole-nlp/cohere-transcribe-2.0-nano-eole` checkpoint on first use. Install
+`eole[audio]` and the FFmpeg executable. From the repository root run
+
+```bash
+export EOLE_MODEL_DIR=/path/to/models
+eole serve -c recipes/ui/serve-subtitles.yaml --host 127.0.0.1 --port 5000
+```
+
+Upload a recording or video. FFmpeg resamples the audio for the selected model.
+Nano defaults to automatic language selection, clean transcripts and native word
+timings. Download the original SRT, WebVTT or transcript JSON. Voice detection
+requires a configured VAD model. You can select Whisper or any other configured
+speech model. Subtitles remembers your selection. In custom recipes set
+`workspace.models.audio` to share a preferred model with dictation.
+
+The subtitle recipe loads one model at a time. Speech works independently of
+the optional chat and translation checkpoints. For Chat use the Qwen3.8 INT4
+checkpoint from the quick start above. For Translate prepare Hy-MT3 once
+
+```bash
+eole convert HF --model_dir tencent/Hy-MT3-1.8B --output "$EOLE_MODEL_DIR/Hy-MT3-1.8B"
+```
+
+Uploads are bounded to 1 GiB and four hours. The server decodes the first audio
+track in temporary storage and transcribes five-minute windows. Speech crossing
+a window boundary can be split. Cancellation takes effect between windows.
+
+Only on trusted local deployments, set `EOLE_MEDIA_URLS=1` before startup for
+direct public HTTP(S) links. Install `yt-dlp` in the server Python environment
+for public YouTube videos. Use a current release and its required JS runtime.
+Import requires a downloadable single stream. Live streams, playlists, pages
+requiring login and DRM are unsupported. Downloads pass through the browser,
+then use the same upload path. Restrict outbound access on shared networks.

@@ -1,0 +1,62 @@
+#view-subtitles {
+  overflow: auto;
+  padding: clamp(12px, 3vw, 40px);
+  height: 100%;
+  min-height: 0;
+}
+.sub-card {
+  max-width: 1100px;
+  margin: 0 auto 18px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 22px;
+}
+.sub-card h2 {
+  margin: 0;
+  font-size: 20px;
+}
+.sub-card p,
+#sub-status {
+  color: var(--muted);
+  font-size: 14px;
+}
+.sub-line,
+.sub-actions {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+.sub-line label {
+  flex: 1 1 175px;
+  font-size: 13px;
+  font-weight: 600;
+  min-width: 0;
+}
+.sub-card :is(input:not([type="checkbox"]), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  background: var(--bg);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 10px;
+  border-radius: 8px;
+  margin-top: 6px;
+  font: inherit;
+}
+.sub-card button:not(.primary-button) {
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.sub-card button:disabled {
+  opacity: 0.55;
+}
+#sub-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}

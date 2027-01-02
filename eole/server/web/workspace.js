@@ -14,6 +14,7 @@ window.EoleUI = {
         view === "translate"
           ? candidates.find((m) => m.translation?.preferred)?.id
           : null,
+        view === "audio" ? candidates.find((m) => m.speech?.nano)?.id : null,
         ids[0],
       ].find((id) => ids.includes(id)) || ""
     );
@@ -22,6 +23,14 @@ window.EoleUI = {
     try {
       localStorage.setItem(`eole.workspace.model.${view}`, id);
     } catch {}
+  },
+  subtitleText(text, format) {
+    // The preview uses textContent. Only WebVTT parses cue markup and entities.
+    if (format !== "vtt") return text;
+    return text
+      .replaceAll("&", "&amp;")
+      .replaceAll("<", "&lt;")
+      .replaceAll("-->", "--&gt;");
   },
   escape(value) {
     return String(value ?? "").replace(

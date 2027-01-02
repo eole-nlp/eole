@@ -42,3 +42,18 @@ assert.equal(
 console.log(
   "Independent workspace model defaults, remembered choices and stale selection checks passed",
 );
+
+const speech = [{ id: "whisper" }, { id: "nano", speech: { nano: true } }];
+assert.equal(ui.chooseModel({}, "audio", speech, ""), "nano");
+assert.equal(
+  ui.chooseModel(
+    { workspace: { models: { audio: "whisper" } } },
+    "audio",
+    speech,
+    "",
+  ),
+  "whisper",
+);
+assert.equal(ui.chooseModel({}, "audio", speech, "whisper"), "whisper");
+ui.rememberModel("audio", "whisper");
+assert.equal(ui.chooseModel({}, "audio", speech, ""), "whisper");
