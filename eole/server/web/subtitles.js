@@ -71,7 +71,7 @@
           [
             i + 1,
             timestamp(c.start, format) + " --> " + timestamp(c.end, format),
-            EoleUI.escape(c.text.trim().replace(/\s+/g, " ")),
+            EoleUI.subtitleText(c.text.trim().replace(/\s+/g, " "), format),
           ].join("\n"),
         )
         .join("\n\n") +
