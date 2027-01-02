@@ -92,3 +92,91 @@
   font-size: 14px;
   color: var(--muted);
 }
+.sub-review {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr);
+  gap: 22px;
+}
+.sub-review > div {
+  min-width: 0;
+}
+#sub-screen {
+  position: relative;
+  background: #141a19;
+  border-radius: 12px;
+  overflow: hidden;
+}
+#sub-player {
+  width: 100%;
+  display: block;
+  max-height: 360px;
+  min-height: 180px;
+}
+#sub-caption {
+  position: absolute;
+  bottom: 25%;
+  left: 5%;
+  width: 90%;
+  text-align: center;
+  white-space: pre-line;
+  font-size: clamp(14px, 1.25vw, 19px);
+  font-weight: 600;
+  line-height: 1.4;
+  color: white;
+  text-shadow: 0 1px 3px black;
+  pointer-events: none;
+  background: #0009;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+}
+#sub-rows {
+  overflow: auto;
+  max-height: 60vh;
+  scrollbar-gutter: stable;
+}
+.sub-cue {
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+  border-left: 3px solid transparent;
+}
+.sub-cue.active {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+.sub-cue header {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.sub-cue header input[type="number"] {
+  width: 85px;
+  margin: 0;
+  padding: 5px;
+}
+.sub-cue small {
+  color: var(--muted);
+}
+.sub-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+.sub-pair textarea {
+  resize: vertical;
+  min-height: 85px;
+}
+.sub-review details {
+  margin-top: 16px;
+}
+#sub-notice {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 900px) {
+  .sub-review {
+    grid-template-columns: 1fr;
+  }
+}

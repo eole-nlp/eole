@@ -20,7 +20,17 @@ def client():
         engine=SimpleNamespace(config=SimpleNamespace(data_type="audio"), predictor=SimpleNamespace(sample_rate=16000)),
         infer_async=AsyncMock(),
     )
-    model.infer_async.return_value = (None, [[json.dumps([dict(start=0, end=0.5, text="Hello")])]])
+
+    async def predict(inputs, settings):
+        duration = len(inputs[0]) / 16000
+        cues = [
+            dict(start=duration - 0.5, end=duration + 0.1, text="Hello"),
+            dict(start=duration, end=duration + 0.5, text="world"),
+        ]
+        data = {"segments": cues, "words": cues} if settings["timestamps"] == "both" else cues
+        return None, [[json.dumps(data)]]
+
+    model.infer_async.side_effect = predict
     ui_subtitles.register_subtitles(app, SimpleNamespace(models={"asr": model}), Workspace())
     with TestClient(app) as session:
         yield session
@@ -44,9 +54,17 @@ def test_long_audio_offsets(client):
     audio = subprocess.check_output(
         ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=16000:cl=mono", "-t", "301", "-f", "flac", "pipe:1"]
     )
-    result = client.post("/ui/subtitles/transcribe?model=asr", content=audio)
+    result = client.post("/ui/subtitles/transcribe?model=asr&words=true", content=audio)
     assert result.status_code == 200, result.text
-    assert [s["start"] for s in result.json()["segments"]] == [0, 300]
+    # Clip a word that crosses the boundary, but never merge padded words into its text.
+    assert result.json()["words"] == [
+        dict(start=299.5, end=300, text="Hello"),
+        dict(start=300.5, end=301, text="Hello"),
+    ]
+    assert result.json()["segments"] == [
+        dict(start=299.5, end=300, text="Hello world"),
+        dict(start=300.5, end=301, text="Hello world"),
+    ]
 
 
 def test_workspace_speech_defaults():

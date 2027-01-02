@@ -11,6 +11,7 @@
     <script src="/ui/assets/benchmark.js" defer></script>
     <script src="/ui/assets/app.js?v=dictation" defer></script>
     <link rel="stylesheet" href="/ui/assets/subtitles.css" />
+    <script src="/ui/assets/subtitle_cues.js" defer></script>
     <script src="/ui/assets/subtitles.js" defer></script>
     <script src="/ui/assets/translator.js?v=dictation" defer></script>
     <script src="/ui/assets/knowledge.js" defer></script>
@@ -479,6 +480,10 @@
                 ></textarea>
               </details>
               <div class="sub-actions">
+                <label
+                  ><input id="sub-context" type="checkbox" /> Use neighboring
+                  cues</label
+                >
                 <button class="primary-button" id="sub-translate" disabled>
                   Translate cues</button
                 ><span id="sub-message" role="status"
@@ -488,6 +493,10 @@
             </fieldset>
             <div id="sub-jobs" hidden>
               <label>Saved jobs<select id="sub-history"></select></label>
+              <div class="sub-line">
+                <label>Completed tracks<select id="sub-track"></select></label
+                ><button id="sub-open">Review track</button>
+              </div>
               <progress id="sub-progress"></progress>
               <div id="sub-jobstate" role="status"></div>
               <div class="sub-actions">
@@ -500,11 +509,81 @@
           </div>
           <div id="sub-results" class="sub-card" hidden>
             <div class="sub-actions">
-              <strong>Original</strong><button id="sub-srt">Save SRT</button
+              <h2 id="sub-title">Review subtitles</h2>
+              <button id="sub-original">Original</button
+              ><button id="sub-srt">Save SRT</button
               ><button id="sub-vtt">Save VTT</button
               ><button id="sub-json">Transcript JSON</button>
             </div>
-            <pre id="sub-text" dir="auto"></pre>
+            <div class="sub-review">
+              <div>
+                <div id="sub-screen">
+                  <video id="sub-player" playsinline controls></video
+                  ><span id="sub-caption" dir="auto"></span>
+                </div>
+                <p id="sub-hint">
+                  Choose a time to seek. Changes to the original apply to new
+                  jobs.
+                </p>
+                <label
+                  >Reconnect local video or audio<input
+                    id="sub-reconnect"
+                    type="file"
+                    accept="video/*,audio/*"
+                /></label>
+                <details>
+                  <summary>Readability and timing</summary>
+                  <div class="sub-line">
+                    <label
+                      >Characters per line<input
+                        type="number"
+                        id="sub-width"
+                        min="10"
+                        max="120"
+                        value="42"
+                    /></label>
+                    <label
+                      >Characters per second<input
+                        type="number"
+                        id="sub-speed"
+                        min="1"
+                        max="80"
+                        value="20"
+                    /></label>
+                    <label
+                      >Min seconds<input
+                        type="number"
+                        id="sub-min"
+                        min="0"
+                        max="10"
+                        step=".1"
+                        value="1"
+                    /></label>
+                    <label
+                      >Max seconds<input
+                        type="number"
+                        id="sub-max"
+                        min="1"
+                        max="60"
+                        step=".1"
+                        value="7"
+                    /></label>
+                  </div>
+                  <p>
+                    Split originals at word timings where available. Other times
+                    are estimated. Translations retain the original timing.
+                  </p>
+                  <button id="sub-wrap">Reflow cues</button>
+                </details>
+              </div>
+              <div>
+                <div class="sub-actions">
+                  <button id="sub-commit" hidden>Save translation to ZIP</button
+                  ><span id="sub-notice" role="status"></span>
+                </div>
+                <div id="sub-rows"></div>
+              </div>
+            </div>
           </div>
         </section>
         <section id="view-translate" class="view translation-view" hidden>
