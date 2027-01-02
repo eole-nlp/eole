@@ -21,9 +21,11 @@
     $("translate").disabled = !transcript || !selected().length;
   }
   function languages() {
-    const current = models.find((m) => m.id === $("mt").value);
-    const options = current?.translation.languages || [];
-    const codes = current?.translation.codes || {};
+    const translation = models.find((m) => m.id === $("mt").value)?.translation;
+    $("settings").disabled = !translation;
+    $("unavailable").hidden = !!translation;
+    const options = translation?.languages || [];
+    const codes = translation?.codes || {};
     const source =
       options.find((l) => codes[l] === $("lang").value.trim()) || "auto";
     $("source").replaceChildren(
@@ -36,7 +38,7 @@
           box = document.createElement("input");
         box.type = "checkbox";
         box.value = name;
-        box.checked = name === current.translation.target;
+        box.checked = name === translation?.target;
         label.append(box, " " + name);
         return label;
       }),
@@ -60,17 +62,16 @@
       "auto";
     $("source").onchange();
   };
+  let lastModels;
   window.addEventListener("eole:state", ({ detail }) => {
     const next = detail.models.filter(
       (m) =>
         m.translation?.available &&
         m.translation.prompt_style === "instruction",
     );
-    if (
-      JSON.stringify(next.map((m) => [m.id, m.translation])) ===
-      JSON.stringify(models.map((m) => [m.id, m.translation]))
-    )
-      return;
+    const signature = JSON.stringify(next.map((m) => [m.id, m.translation]));
+    if (signature === lastModels) return;
+    lastModels = signature;
     models = next;
     const id = EoleUI.chooseModel(detail, "translate", models, $("mt").value);
     $("mt").replaceChildren(...models.map((m) => new Option(m.id, m.id)));

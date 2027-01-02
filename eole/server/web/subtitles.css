@@ -12,6 +12,12 @@
   border-radius: var(--radius);
   padding: 22px;
 }
+#sub-settings {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
 .sub-card h2 {
   margin: 0;
   font-size: 20px;
