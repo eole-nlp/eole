@@ -11,6 +11,200 @@
     EoleUI.rememberModel("audio", $("model").value);
     resetTimings();
   };
+  let models = [],
+    timer;
+  const endpoint = "/ui/subtitles/jobs";
+  const selected = () =>
+    Array.from($("targets").querySelectorAll(":checked"), (c) => c.value);
+  function count() {
+    $("count").textContent = selected().length + " targets";
+    $("translate").disabled = !transcript || !selected().length;
+  }
+  function languages() {
+    const current = models.find((m) => m.id === $("mt").value);
+    const options = current?.translation.languages || [];
+    const codes = current?.translation.codes || {};
+    const source =
+      options.find((l) => codes[l] === $("lang").value.trim()) || "auto";
+    $("source").replaceChildren(
+      ...["auto", ...options].map((l) => new Option(l, l)),
+    );
+    $("source").value = source;
+    $("targets").replaceChildren(
+      ...options.map((name) => {
+        const label = document.createElement("label"),
+          box = document.createElement("input");
+        box.type = "checkbox";
+        box.value = name;
+        box.checked = name === current.translation.target;
+        label.append(box, " " + name);
+        return label;
+      }),
+    );
+    $("source").onchange();
+  }
+  $("source").onchange = () => {
+    for (const box of $("targets").querySelectorAll("input")) {
+      box.disabled = box.value === $("source").value;
+      if (box.disabled) box.checked = false;
+    }
+    count();
+  };
+  $("mt").onchange = languages;
+  $("targets").onchange = count;
+  $("lang").onchange = () => {
+    const codes =
+      models.find((m) => m.id === $("mt").value)?.translation.codes || {};
+    $("source").value =
+      Object.keys(codes).find((l) => codes[l] === $("lang").value.trim()) ||
+      "auto";
+    $("source").onchange();
+  };
+  window.addEventListener("eole:state", ({ detail }) => {
+    const next = detail.models.filter(
+      (m) =>
+        m.translation?.available &&
+        m.translation.prompt_style === "instruction",
+    );
+    if (
+      JSON.stringify(next.map((m) => [m.id, m.translation])) ===
+      JSON.stringify(models.map((m) => [m.id, m.translation]))
+    )
+      return;
+    models = next;
+    const id = EoleUI.chooseModel(detail, "translate", models, $("mt").value);
+    $("mt").replaceChildren(...models.map((m) => new Option(m.id, m.id)));
+    $("mt").value = id;
+    languages();
+  });
+  function choose(list) {
+    for (const box of $("targets").querySelectorAll("input"))
+      box.checked = !box.disabled && (!list || list.includes(box.value));
+    count();
+  }
+  $("all").onclick = () => choose();
+  $("none").onclick = () => choose([]);
+  $("preset").onclick = () =>
+    localStorage.setItem("eole.sub.targets", JSON.stringify(selected()));
+  $("restore").onclick = () =>
+    choose(JSON.parse(localStorage.getItem("eole.sub.targets") || "[]"));
+  const key = () => $("history").value;
+  const url = () => endpoint + "/" + key();
+  function historyList() {
+    const jobs = JSON.parse(localStorage.getItem("eole.sub.jobs") || "[]");
+    $("history").replaceChildren(...jobs.map((j) => new Option(j.label, j.id)));
+    $("jobs").hidden = !jobs.length;
+    return jobs;
+  }
+  function report(e) {
+    $("message").textContent = e.message;
+  }
+  async function refresh() {
+    clearTimeout(timer);
+    if (!key()) return;
+    const id = key();
+    try {
+      const state = await (await checked(await fetch(url()))).json();
+      if (key() !== id) return;
+      const active = ["queued", "running"].includes(state.status);
+      $("progress").max = state.total || 1;
+      $("progress").value = state.count || 0;
+      $("jobstate").textContent = [
+        state.status,
+        state.current,
+        state.done.length + " languages complete",
+        (state.count || 0) + " / " + (state.total || 0) + " cues",
+        ...Object.entries(state.errors).map(([l, e]) => l + " — " + e),
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      $("zip").disabled = !state.done.length;
+      $("resume").hidden = active || state.status === "complete";
+      $("pause").hidden = !active;
+      $("delete").disabled = active;
+      if (active) timer = setTimeout(refresh, 1200);
+    } catch (e) {
+      report(e);
+    }
+  }
+  $("history").onchange = refresh;
+  $("translate").onclick = async () => {
+    $("translate").disabled = true;
+    try {
+      const glossary = $("glossary")
+        .value.split("\n")
+        .filter((x) => x.trim())
+        .map((line) => {
+          const [source, ...rest] = line.split("=");
+          return { source: source.trim(), target: rest.join("=").trim() };
+        });
+      const spec = {
+        model: $("mt").value,
+        source: $("source").value,
+        targets: selected(),
+        segments: transcript.segments,
+        glossary,
+        batch_size: Number($("batch").value),
+      };
+      const { id } = await (
+        await checked(
+          await fetch(endpoint, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(spec),
+          }),
+        )
+      ).json();
+      const jobs = historyList();
+      jobs.unshift({
+        id,
+        label: [
+          spec.model,
+          new Date().toLocaleString(),
+          spec.targets.length + " targets",
+        ].join(" · "),
+      });
+      localStorage.setItem("eole.sub.jobs", JSON.stringify(jobs));
+      historyList();
+      $("message").textContent = "Job saved on this server.";
+      refresh();
+    } catch (e) {
+      report(e);
+    } finally {
+      count();
+    }
+  };
+  for (const action of ["resume", "pause"])
+    $(action).onclick = async () => {
+      try {
+        await checked(await fetch(url() + "/" + action, { method: "POST" }));
+        refresh();
+      } catch (e) {
+        report(e);
+      }
+    };
+  $("delete").onclick = async () => {
+    if (!confirm("Delete this saved job and its subtitle tracks?")) return;
+    const id = key();
+    try {
+      const response = await fetch(url(), { method: "DELETE" });
+      if (response.status !== 404) await checked(response);
+      localStorage.setItem(
+        "eole.sub.jobs",
+        JSON.stringify(historyList().filter((j) => j.id !== id)),
+      );
+      historyList();
+      refresh();
+    } catch (e) {
+      report(e);
+    }
+  };
+  $("zip").onclick = () => {
+    location.href = url() + "/download";
+  };
+  historyList();
+  refresh();
+
   window.addEventListener("eole:state", ({ detail }) => {
     const choices = detail.models.filter((m) => m.audio);
     const model = EoleUI.chooseModel(
@@ -133,6 +327,8 @@
       );
       transcript = await response.json();
       media = input;
+      count();
+      $("message").textContent = "";
       $("text").textContent = render(transcript.segments, "srt");
       $("results").hidden = false;
       $("status").textContent =

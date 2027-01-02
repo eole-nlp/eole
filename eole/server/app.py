@@ -109,6 +109,7 @@ def create_app(config_file):
             yield
         finally:
             server.traffic.stopping = True
+            await app.state.subtitle_jobs.close()
             for model_id in server.models:
                 await server.unload_model(model_id)
 

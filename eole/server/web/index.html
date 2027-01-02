@@ -444,6 +444,55 @@
               ><span id="sub-status" role="status"></span>
             </div>
           </div>
+          <div id="sub-translation" class="sub-card">
+            <h2>Translate subtitles</h2>
+            <div class="sub-line">
+              <label>Translation model<select id="sub-mt"></select></label>
+              <label>Source language<select id="sub-source"></select></label>
+              <label
+                >Cues per batch<input
+                  id="sub-batch"
+                  type="number"
+                  min="1"
+                  max="64"
+                  value="8"
+              /></label>
+            </div>
+            <div class="sub-actions">
+              <strong id="sub-count">Target languages</strong
+              ><button id="sub-all">Select all</button
+              ><button id="sub-none">Clear</button
+              ><button id="sub-preset">Save selection</button
+              ><button id="sub-restore">Restore</button>
+            </div>
+            <div id="sub-targets"></div>
+            <details>
+              <summary>Shared glossary</summary>
+              <textarea
+                id="sub-glossary"
+                rows="3"
+                placeholder="One source = translation per line"
+              ></textarea>
+            </details>
+            <div class="sub-actions">
+              <button class="primary-button" id="sub-translate" disabled>
+                Translate cues</button
+              ><span id="sub-message" role="status"
+                >Generate subtitles first.</span
+              >
+            </div>
+            <div id="sub-jobs" hidden>
+              <label>Saved jobs<select id="sub-history"></select></label>
+              <progress id="sub-progress"></progress>
+              <div id="sub-jobstate" role="status"></div>
+              <div class="sub-actions">
+                <button id="sub-pause">Pause</button
+                ><button id="sub-resume">Resume / retry failed</button
+                ><button id="sub-zip">Download completed ZIP</button
+                ><button id="sub-delete">Delete job</button>
+              </div>
+            </div>
+          </div>
           <div id="sub-results" class="sub-card" hidden>
             <div class="sub-actions">
               <strong>Original</strong><button id="sub-srt">Save SRT</button
